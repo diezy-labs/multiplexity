@@ -16,9 +16,9 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-const DEFAULT_ADMIN: &str = "http://172.18.139.190:4567";
-const DEFAULT_CONSOLE: &str = "https://console-openshift-console.apps.ocp-new-dev.bri.co.id";
-const DEFAULT_API: &str = "https://api.ocp-new-dev.bri.co.id:6443";
+fn default_env(key: &str) -> String {
+    std::env::var(key).unwrap_or_default()
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -50,9 +50,9 @@ fn bad(message: &str) -> AppError {
 }
 pub fn valid_url(raw: &str) -> Result<String, AppError> {
     if raw.len() > 500 {
-        return Err(bad("URL tidak valid."));
+        return Err(bad("Invalid URL."));
     }
-    let parsed = url::Url::parse(raw.trim()).map_err(|_| bad("URL tidak valid."))?;
+    let parsed = url::Url::parse(raw.trim()).map_err(|_| bad("Invalid URL."))?;
     let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
     if !matches!(parsed.scheme(), "http" | "https")
         || host.is_empty()
@@ -65,7 +65,7 @@ pub fn valid_url(raw: &str) -> Result<String, AppError> {
         || host.starts_with("[fe80:")
         || host.starts_with("[fd00:ec2:")
     {
-        return Err(bad("URL tidak valid."));
+        return Err(bad("Invalid URL."));
     }
     Ok(parsed.to_string().trim_end_matches('/').to_string())
 }
@@ -91,7 +91,7 @@ fn k8s_name(value: &str) -> Result<&str, AppError> {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
     {
-        return Err(bad("Nama resource tidak valid."));
+        return Err(bad("Invalid resource name."));
     }
     Ok(value)
 }
@@ -100,28 +100,10 @@ fn encoded(value: &str) -> String {
 }
 
 fn client(insecure: bool) -> Result<reqwest::Client, AppError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(10))
-        .danger_accept_invalid_certs(insecure)
-        .build()
-        .map_err(|_| AppError::internal("HTTP client tidak tersedia."))
+    crate::shared_http_client(insecure)
 }
 async fn body_limited(response: reqwest::Response, limit: usize) -> Result<String, AppError> {
-    if response.content_length().is_some_and(|n| n > limit as u64) {
-        return Err(bad("Respons API terlalu besar."));
-    }
-    let mut stream = response.bytes_stream();
-    let mut body = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|_| bad("Respons API terputus."))?;
-        if body.len() + chunk.len() > limit {
-            return Err(bad("Respons API terlalu besar."));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    String::from_utf8(body).map_err(|_| bad("Respons API bukan UTF-8."))
+    crate::body_limited(response, limit).await
 }
 #[expect(
     clippy::too_many_arguments,
@@ -137,7 +119,28 @@ async fn remote_json(
     insecure: bool,
     content_type: &str,
 ) -> Result<Value, AppError> {
-    let client = client(insecure)?;
+    remote_json_ca(base, token, endpoint, method, data, kong, insecure, "", content_type).await
+}
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve explicit remote authentication and enterprise CA policy"
+)]
+async fn remote_json_ca(
+    base: &str,
+    token: &str,
+    endpoint: &str,
+    method: Method,
+    data: Option<&Value>,
+    kong: bool,
+    insecure: bool,
+    ca_pem: &str,
+    content_type: &str,
+) -> Result<Value, AppError> {
+    let client = if ca_pem.trim().is_empty() {
+        client(insecure)?
+    } else {
+        crate::tls_client(insecure, ca_pem)?
+    };
     let mut request = client
         .request(method, format!("{}{}", valid_url(base)?, endpoint))
         .header("Accept", "application/json");
@@ -163,13 +166,13 @@ async fn remote_json(
     let response = request
         .send()
         .await
-        .map_err(|_| bad("API tidak dapat dihubungi. Periksa URL, jaringan, token, dan TLS."))?;
+        .map_err(|_| bad("API unreachable. Check the URL, network, token, and TLS."))?;
     if !response.status().is_success() {
         return Err(bad(match response.status().as_u16() {
-            401 | 403 => "Akses API ditolak. Periksa token atau izin.",
-            404 => "Resource API tidak ditemukan.",
-            400 | 409 => "API menolak data. Periksa nama unik dan konfigurasi.",
-            _ => "Permintaan API gagal.",
+            401 | 403 => "API access denied. Check your token or permissions.",
+            404 => "API resource not found.",
+            400 | 409 => "API rejected the payload. Check unique names and configuration.",
+            _ => "API request failed.",
         }));
     }
     if response.status() == StatusCode::NO_CONTENT {
@@ -177,7 +180,7 @@ async fn remote_json(
     }
     let body = body_limited(response, 4_000_000).await?;
     serde_json::from_str(&body)
-        .map_err(|_| bad("Endpoint bukan JSON API. Gunakan URL Admin/API, bukan halaman console."))
+        .map_err(|_| bad("Endpoint is not a JSON API. Use the Admin/API URL rather than the console web page."))
 }
 fn connection(
     state: &AppState,
@@ -212,21 +215,21 @@ fn token(state: &AppState, row: &Value) -> Result<String, AppError> {
 fn entity_data(entity: &str, data: &Value) -> Result<Value, AppError> {
     let name = string(data, "name");
     if !safe_name(name) {
-        return Err(bad("Nama tidak valid."));
+        return Err(bad("Invalid name."));
     }
     if entity == "services" {
         let value = valid_url(string(data, "url"))?;
-        let url = url::Url::parse(&value).map_err(|_| bad("Upstream URL tidak valid."))?;
+        let url = url::Url::parse(&value).map_err(|_| bad("Invalid upstream URL."))?;
         return Ok(
             json!({"name":name,"protocol":url.scheme(),"host":url.host_str().unwrap_or("").trim_matches(['[',']']),"port":url.port_or_known_default(),"path":if url.path()=="/" {Value::Null} else {json!(url.path())}}),
         );
     }
     let paths = data["paths"]
         .as_array()
-        .ok_or_else(|| bad("paths tidak valid."))?;
+        .ok_or_else(|| bad("Invalid paths."))?;
     let hosts = data["hosts"]
         .as_array()
-        .ok_or_else(|| bad("hosts tidak valid."))?;
+        .ok_or_else(|| bad("Invalid hosts."))?;
     if paths.len() > 32
         || hosts.len() > 32
         || paths.iter().any(|v| {
@@ -246,7 +249,7 @@ fn entity_data(entity: &str, data: &Value) -> Result<Value, AppError> {
         || !data["strip_path"].is_boolean()
         || !data["preserve_host"].is_boolean()
     {
-        return Err(bad("Opsi route tidak valid."));
+        return Err(bad("Invalid route options."));
     }
     Ok(
         json!({"name":name,"service":{"id":data["serviceId"]},"paths":if paths.is_empty(){Value::Null}else{json!(paths)},"hosts":if hosts.is_empty(){Value::Null}else{json!(hosts)},"strip_path":data["strip_path"],"preserve_host":data["preserve_host"]}),
@@ -259,23 +262,24 @@ async fn kong_get(
 ) -> ApiResult {
     let row = connection(&state, &user, "kong_connections", None)?;
     if param(&q, "entity") == "connection" {
+        let default_admin = default_env("MULTIPLEXITY_DEFAULT_KONG_URL");
         return Ok(Json(
-            json!({"adminUrl":row.as_ref().map(|r|string(r,"admin_url")).unwrap_or(DEFAULT_ADMIN),"connected":row.is_some(),"hasToken":row.as_ref().is_some_and(|r|!string(r,"token_encrypted").is_empty())}),
+            json!({"adminUrl":row.as_ref().map(|r|string(r,"admin_url").to_owned()).unwrap_or(default_admin),"connected":row.is_some(),"hasToken":row.as_ref().is_some_and(|r|!string(r,"token_encrypted").is_empty())}),
         ));
     }
     let row = row.ok_or_else(|| {
         AppError::new(
             StatusCode::CONFLICT,
-            "Hubungkan Kong Admin API terlebih dahulu.",
+            "Connect Kong Admin API first.",
         )
     })?;
     let entity = param(&q, "entity");
     if !matches!(entity, "services" | "routes") {
-        return Err(bad("Entity tidak valid."));
+        return Err(bad("Invalid entity."));
     }
     let offset = param(&q, "offset");
     if offset.len() > 512 || offset.contains(['\r', '\n']) {
-        return Err(bad("Offset tidak valid."));
+        return Err(bad("Invalid offset."));
     }
     let endpoint = format!(
         "/{entity}?size=100{}",
@@ -309,7 +313,7 @@ async fn kong_save(
     let previous = connection(&state, &user, "kong_connections", None)?;
     let entered = string(&body, "token");
     if entered.len() > 4000 || entered.contains(['\r', '\n']) {
-        return Err(bad("Token tidak valid."));
+        return Err(bad("Invalid token."));
     }
     let secret = if body["clearToken"] == true {
         String::new()
@@ -332,7 +336,7 @@ async fn kong_save(
     )
     .await?;
     if !result["version"].is_string() {
-        return Err(bad("Endpoint bukan Kong Admin API."));
+        return Err(bad("Endpoint is not a Kong Admin API."));
     }
     let encrypted = state.db.encrypt(&secret)?;
     state.db.execute("INSERT INTO kong_connections(user_id,admin_url,token_encrypted,token_iv,token_auth_tag) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET admin_url=excluded.admin_url,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag", &[json!(user.id),json!(url),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag)])?;
@@ -361,18 +365,18 @@ async fn kong_delete(
 }
 pub(crate) async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -> ApiResult {
     if body.to_string().len() > 16000 {
-        return Err(bad("Data terlalu besar."));
+        return Err(bad("Payload is too large."));
     }
     let entity = string(&body, "entity");
     if !matches!(entity, "services" | "routes") {
-        return Err(bad("Entity tidak valid."));
+        return Err(bad("Invalid entity."));
     }
     let id = string(&body, "id");
     if method != Method::POST && !safe_name(id) {
-        return Err(bad("ID tidak valid."));
+        return Err(bad("Invalid ID."));
     }
     let row = connection(&state, &user, "kong_connections", None)?
-        .ok_or_else(|| bad("Hubungkan Kong Admin API terlebih dahulu."))?;
+        .ok_or_else(|| bad("Connect Kong Admin API first."))?;
     let data = if method == Method::DELETE {
         None
     } else {
@@ -401,7 +405,7 @@ pub(crate) async fn kong_mutate(state: AppState, user: User, body: Value, method
     ))
 }
 fn public_cluster(row: &Value) -> Value {
-    json!({"id":row["id"],"label":row["label"],"apiUrl":row["api_url"],"consoleUrl":row["console_url"],"authType":row["auth_type"],"idp":row["idp"],"username":row["username"],"insecureTls":row["insecure_tls"]==1,"hasToken":!string(row,"token_encrypted").is_empty()})
+    json!({"id":row["id"],"label":row["label"],"apiUrl":row["api_url"],"consoleUrl":row["console_url"],"authType":row["auth_type"],"idp":row["idp"],"username":row["username"],"insecureTls":row["insecure_tls"]==1,"hasToken":!string(row,"token_encrypted").is_empty(),"hasCa":!string(row,"ca_pem").is_empty()})
 }
 async fn ocp_get(
     State(state): State<AppState>,
@@ -416,8 +420,10 @@ async fn ocp_get(
             .iter()
             .find(|r| string(r, "id") == param(&q, "clusterId"))
             .or(clusters.first());
+        let default_api = default_env("MULTIPLEXITY_DEFAULT_OCP_API");
+        let default_console = default_env("MULTIPLEXITY_DEFAULT_OCP_CONSOLE");
         return Ok(Json(
-            json!({"clusters":clusters,"connected":!rows.is_empty(),"apiUrl":active.map(|r|string(r,"apiUrl")).unwrap_or(DEFAULT_API),"consoleUrl":active.map(|r|string(r,"consoleUrl")).unwrap_or(DEFAULT_CONSOLE),"hasToken":active.map(|r|r["hasToken"].clone()).unwrap_or(json!(false)),"insecureTls":active.map(|r|r["insecureTls"].clone()).unwrap_or(json!(true))}),
+            json!({"clusters":clusters,"connected":!rows.is_empty(),"apiUrl":active.map(|r|string(r,"apiUrl").to_owned()).unwrap_or(default_api),"consoleUrl":active.map(|r|string(r,"consoleUrl").to_owned()).unwrap_or(default_console),"hasToken":active.map(|r|r["hasToken"].clone()).unwrap_or(json!(false)),"insecureTls":active.map(|r|r["insecureTls"].clone()).unwrap_or(json!(false))}),
         ));
     }
     let row = connection(
@@ -429,14 +435,15 @@ async fn ocp_get(
     .ok_or_else(|| {
         AppError::new(
             StatusCode::CONFLICT,
-            "Hubungkan OpenShift API terlebih dahulu.",
+            "Connect OpenShift API first.",
         )
     })?;
     let secret = token(&state, &row)?;
     let base = string(&row, "api_url");
     let insecure = row["insecure_tls"] == 1;
+    let ca_pem = string(&row, "ca_pem");
     if entity == "projects" {
-        let result = match remote_json(
+        let result = match remote_json_ca(
             base,
             &secret,
             "/apis/project.openshift.io/v1/projects",
@@ -444,13 +451,14 @@ async fn ocp_get(
             None,
             false,
             insecure,
+            ca_pem,
             "",
         )
         .await
         {
             Ok(r) => r,
             Err(_) => {
-                remote_json(
+                remote_json_ca(
                     base,
                     &secret,
                     "/api/v1/namespaces",
@@ -458,6 +466,7 @@ async fn ocp_get(
                     None,
                     false,
                     insecure,
+                    ca_pem,
                     "",
                 )
                 .await?
@@ -469,14 +478,14 @@ async fn ocp_get(
     }
     let project = k8s_name(param(&q, "project"))?;
     let endpoint = match entity {
-        "pods" | "services" | "configmaps" => format!("/api/v1/namespaces/{project}/{entity}"),
+        "pods" | "services" | "configmaps" | "events" => format!("/api/v1/namespaces/{project}/{entity}"),
         "routes" => format!("/apis/route.openshift.io/v1/namespaces/{project}/routes"),
         "deployments" => {
             let deployments_path = format!("/apis/apps/v1/namespaces/{project}/deployments");
             let configs_path =
                 format!("/apis/apps.openshift.io/v1/namespaces/{project}/deploymentconfigs");
             let (deps, dcs) = tokio::join!(
-                remote_json(
+                remote_json_ca(
                     base,
                     &secret,
                     &deployments_path,
@@ -484,9 +493,10 @@ async fn ocp_get(
                     None,
                     false,
                     insecure,
+                    ca_pem,
                     ""
                 ),
-                remote_json(
+                remote_json_ca(
                     base,
                     &secret,
                     &configs_path,
@@ -494,6 +504,7 @@ async fn ocp_get(
                     None,
                     false,
                     insecure,
+                    ca_pem,
                     ""
                 )
             );
@@ -521,24 +532,29 @@ async fn ocp_get(
             } else {
                 format!("&container={}", k8s_name(container)?)
             };
-            let response = client(insecure)?
+            let http = if ca_pem.trim().is_empty() {
+                client(insecure)?
+            } else {
+                crate::tls_client(insecure, ca_pem)?
+            };
+            let response = http
                 .get(format!(
                     "{base}/api/v1/namespaces/{project}/pods/{pod}/log?tailLines={tail}{suffix}"
                 ))
                 .bearer_auth(secret)
                 .send()
                 .await
-                .map_err(|_| bad("Log OpenShift tidak dapat dibaca."))?;
+                .map_err(|_| bad("Unable to read OpenShift logs."))?;
             if !response.status().is_success() {
-                return Err(bad("Log OpenShift ditolak cluster."));
+                return Err(bad("Cluster rejected OpenShift log request."));
             }
             return Ok(Json(
                 json!({"logs":body_limited(response,4_000_000).await?}),
             ));
         }
-        _ => return Err(bad("Entity tidak valid.")),
+        _ => return Err(bad("Invalid entity.")),
     };
-    let result = remote_json(
+    let result = remote_json_ca(
         base,
         &secret,
         &endpoint,
@@ -546,6 +562,7 @@ async fn ocp_get(
         None,
         false,
         insecure,
+        ca_pem,
         "",
     )
     .await?;
@@ -556,7 +573,7 @@ async fn ocp_get(
     }))
 }
 fn derived_url(console: &str, oauth: bool) -> Result<String, AppError> {
-    let url = url::Url::parse(console).map_err(|_| bad("URL tidak valid."))?;
+    let url = url::Url::parse(console).map_err(|_| bad("Invalid URL."))?;
     let host = url.host_str().unwrap_or("");
     if let Some(suffix) = host.strip_prefix("console-openshift-console.apps.") {
         Ok(if oauth {
@@ -630,7 +647,7 @@ async fn oauth_login(
         .header("X-CSRF-Token", "1")
         .send()
         .await
-        .map_err(|_| bad("OAuth OpenShift tidak dapat dihubungi."))?;
+        .map_err(|_| bad("OpenShift OAuth server unreachable."))?;
     if let Some(secret) = direct
         .headers()
         .get("location")
@@ -647,7 +664,7 @@ async fn oauth_login(
         .header("Cookie", cookie_header(&jar))
         .send()
         .await
-        .map_err(|_| bad("Login OpenShift gagal."))?;
+        .map_err(|_| bad("OpenShift login failed."))?;
     merge_cookies(&mut jar, page.headers());
     let page = body_limited(page, 1_000_000).await?;
     let csrf = regex::Regex::new(r#"name=["']csrf["'][^>]*value=["']([^"']+)["']"#)
@@ -688,7 +705,7 @@ async fn oauth_login(
         let response = req
             .send()
             .await
-            .map_err(|_| bad("Login OpenShift gagal."))?;
+            .map_err(|_| bad("OpenShift login failed."))?;
         merge_cookies(&mut jar, response.headers());
         if let Some(location) = response
             .headers()
@@ -701,9 +718,9 @@ async fn oauth_login(
             if response.status().is_redirection() {
                 let next = url::Url::parse(&current)
                     .and_then(|u| u.join(location))
-                    .map_err(|_| bad("Redirect OAuth tidak valid."))?;
+                    .map_err(|_| bad("Invalid OAuth redirect."))?;
                 if next.origin().ascii_serialization() != auth {
-                    return Err(bad("Redirect OAuth lintas origin ditolak."));
+                    return Err(bad("Cross-origin OAuth redirect rejected."));
                 }
                 current = next.to_string();
                 post = false;
@@ -713,7 +730,7 @@ async fn oauth_login(
         break;
     }
     Err(bad(
-        "Login OpenShift gagal. Periksa username/password atau gunakan Bearer Token.",
+        "OpenShift login failed. Check username/password or use a Bearer Token.",
     ))
 }
 async fn ocp_save(
@@ -721,10 +738,12 @@ async fn ocp_save(
     Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    let console = valid_url(if string(&body, "consoleUrl").is_empty() {
-        DEFAULT_CONSOLE
+    let default_console = default_env("MULTIPLEXITY_DEFAULT_OCP_CONSOLE");
+    let raw_console = string(&body, "consoleUrl");
+    let console = valid_url(if raw_console.trim().is_empty() {
+        &default_console
     } else {
-        string(&body, "consoleUrl")
+        raw_console
     })?;
     let api = if string(&body, "apiUrl").trim().is_empty() {
         derived_url(&console, false)?
@@ -742,9 +761,15 @@ async fn ocp_save(
         )?
     };
     if !string(&body, "clusterId").is_empty() && previous.is_none() {
-        return Err(AppError::not_found("Cluster tidak ditemukan."));
+        return Err(AppError::not_found("Cluster not found."));
     }
-    let insecure = body["insecureTls"] != false;
+    let insecure = body["insecureTls"].as_bool().unwrap_or(false);
+    let ca_pem = body
+        .get("caPem")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_else(|| previous.as_ref().map(|r| string(r, "ca_pem")).unwrap_or(""));
+    let _ = crate::tls_client(insecure, ca_pem)?;
     let username = string(&body, "username").trim();
     let idp = if string(&body, "idp").trim().is_empty() {
         "Local Login"
@@ -792,7 +817,7 @@ async fn ocp_save(
             "Masukkan Bearer Token atau Username & Password OpenShift.",
         ));
     }
-    let projects = match remote_json(
+    let projects = match remote_json_ca(
         &api,
         &secret,
         "/apis/project.openshift.io/v1/projects?limit=1",
@@ -800,13 +825,14 @@ async fn ocp_save(
         None,
         false,
         insecure,
+        ca_pem,
         "",
     )
     .await
     {
         Ok(v) => v,
         Err(_) => {
-            remote_json(
+            remote_json_ca(
                 &api,
                 &secret,
                 "/api/v1/namespaces?limit=1",
@@ -814,6 +840,7 @@ async fn ocp_save(
                 None,
                 false,
                 insecure,
+                ca_pem,
                 "",
             )
             .await?
@@ -831,12 +858,12 @@ async fn ocp_save(
         string(&body, "label").trim().to_string()
     };
     if label.len() > 200 || idp.len() > 200 || username.len() > 300 {
-        return Err(bad("Data cluster terlalu panjang."));
+        return Err(bad("Cluster fields exceed maximum length."));
     }
     let encrypted = state.db.encrypt(&secret)?;
-    state.db.execute("INSERT INTO openshift_clusters(id,user_id,label,api_url,console_url,auth_type,idp,username,token_encrypted,token_iv,token_auth_tag,insecure_tls) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,api_url=excluded.api_url,console_url=excluded.console_url,auth_type=excluded.auth_type,idp=excluded.idp,username=excluded.username,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,insecure_tls=excluded.insecure_tls,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(label),json!(api),json!(console),json!(auth_type),json!(idp),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(if insecure{1}else{0})])?;
+    state.db.execute("INSERT INTO openshift_clusters(id,user_id,label,api_url,console_url,auth_type,idp,username,token_encrypted,token_iv,token_auth_tag,insecure_tls,ca_pem) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,api_url=excluded.api_url,console_url=excluded.console_url,auth_type=excluded.auth_type,idp=excluded.idp,username=excluded.username,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,insecure_tls=excluded.insecure_tls,ca_pem=excluded.ca_pem,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(label),json!(api),json!(console),json!(auth_type),json!(idp),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(if insecure{1}else{0}),json!(ca_pem)])?;
     let row = connection(&state, &user, "openshift_clusters", Some(&id))?
-        .ok_or_else(|| AppError::internal("Cluster tidak tersimpan."))?;
+        .ok_or_else(|| AppError::internal("Failed to save cluster."))?;
     Ok(Json(
         json!({"success":true,"cluster":public_cluster(&row),"apiUrl":api,"consoleUrl":console,"projectCount":projects["items"].as_array().map(Vec::len).unwrap_or(0)}),
     ))
@@ -848,7 +875,7 @@ async fn ocp_delete(
 ) -> ApiResult {
     let id = param(&q, "clusterId");
     if id.is_empty() {
-        return Err(bad("clusterId diperlukan."));
+        return Err(bad("clusterId is required."));
     }
     let removed = state.db.execute(
         "DELETE FROM openshift_clusters WHERE id=? AND user_id=?",
@@ -873,7 +900,7 @@ pub(crate) async fn ocp_rollout_restart(
     .ok_or_else(|| {
         AppError::new(
             StatusCode::CONFLICT,
-            "Hubungkan OpenShift API terlebih dahulu.",
+            "Connect OpenShift API first.",
         )
     })?;
     let project = k8s_name(project)?;
@@ -895,7 +922,7 @@ pub(crate) async fn ocp_rollout_restart(
             "application/strategic-merge-patch+json",
         )
     };
-    remote_json(
+    remote_json_ca(
         string(&row, "api_url"),
         &token(state, &row)?,
         &endpoint,
@@ -903,7 +930,52 @@ pub(crate) async fn ocp_rollout_restart(
         Some(&data),
         false,
         row["insecure_tls"] == 1,
+        string(&row, "ca_pem"),
         content_type,
+    )
+    .await
+}
+
+pub(crate) async fn ocp_save_configmap(
+    state: &AppState,
+    user: &User,
+    cluster_id: &str,
+    project: &str,
+    name: &str,
+    raw_data: &Value,
+) -> Result<Value, AppError> {
+    let row = connection(
+        state,
+        user,
+        "openshift_clusters",
+        (!cluster_id.is_empty()).then_some(cluster_id),
+    )?
+    .ok_or_else(|| AppError::new(StatusCode::CONFLICT, "Connect OpenShift API first."))?;
+    let project = k8s_name(project)?;
+    let name = k8s_name(name)?;
+    let data = raw_data
+        .as_object()
+        .ok_or_else(|| bad("Invalid ConfigMap data."))?;
+    if data.iter().any(|(k, v)| {
+        k.is_empty()
+            || k.len() > 253
+            || !k
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+            || !(v.is_string() || v.is_null())
+    }) {
+        return Err(bad("Invalid ConfigMap data."));
+    }
+    remote_json_ca(
+        string(&row, "api_url"),
+        &token(state, &row)?,
+        &format!("/api/v1/namespaces/{project}/configmaps/{name}"),
+        Method::PATCH,
+        Some(&json!({"data": data})),
+        false,
+        row["insecure_tls"] == 1,
+        string(&row, "ca_pem"),
+        "application/merge-patch+json",
     )
     .await
 }
@@ -922,7 +994,7 @@ async fn ocp_action(
     .ok_or_else(|| {
         AppError::new(
             StatusCode::CONFLICT,
-            "Hubungkan OpenShift API terlebih dahulu.",
+            "Connect OpenShift API first.",
         )
     })?;
     let project = k8s_name(string(&body, "project"))?;
@@ -945,7 +1017,7 @@ async fn ocp_action(
         "save-configmap" => {
             let data = body["data"]
                 .as_object()
-                .ok_or_else(|| bad("Data ConfigMap tidak valid."))?;
+                .ok_or_else(|| bad("Invalid ConfigMap data."))?;
             if data.iter().any(|(k, v)| {
                 k.is_empty()
                     || k.len() > 253
@@ -954,7 +1026,7 @@ async fn ocp_action(
                         .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
                     || !(v.is_string() || v.is_null())
             }) {
-                return Err(bad("Data ConfigMap tidak valid."));
+                return Err(bad("Invalid ConfigMap data."));
             }
             (
                 format!("/api/v1/namespaces/{project}/configmaps/{name}"),
@@ -963,9 +1035,9 @@ async fn ocp_action(
                 "application/merge-patch+json",
             )
         }
-        _ => return Err(bad("Aksi tidak dikenal.")),
+        _ => return Err(bad("Unknown action.")),
     };
-    let result = remote_json(
+    let result = remote_json_ca(
         string(&row, "api_url"),
         &token(&state, &row)?,
         &endpoint,
@@ -973,6 +1045,7 @@ async fn ocp_action(
         Some(&data),
         false,
         row["insecure_tls"] == 1,
+        string(&row, "ca_pem"),
         content_type,
     )
     .await?;
@@ -1010,7 +1083,7 @@ pub fn register_ocp(socket: SocketRef, state: AppState, user: User) {
             if let Err(_error) = result {
                 let _ = socket.emit(
                     "ocp:exec:error",
-                    "Pod exec gagal. Periksa cluster, pod, token, dan TLS.",
+                    "Pod exec failed. Check cluster, pod, token, and TLS.",
                 );
             }
         }
@@ -1081,13 +1154,13 @@ async fn open_exec(
         "openshift_clusters",
         body.get("clusterId").and_then(Value::as_str),
     )?
-    .ok_or_else(|| bad("Cluster tidak ditemukan."))?;
+    .ok_or_else(|| bad("Cluster not found."))?;
     let secret = token(state, &row)?;
     let mut url =
-        url::Url::parse(string(&row, "api_url")).map_err(|_| bad("URL cluster tidak valid."))?;
+        url::Url::parse(string(&row, "api_url")).map_err(|_| bad("Invalid cluster URL."))?;
     let scheme = if url.scheme() == "http" { "ws" } else { "wss" };
     url.set_scheme(scheme)
-        .map_err(|_| bad("URL cluster tidak valid."))?;
+        .map_err(|_| bad("Invalid cluster URL."))?;
     url.set_path(&format!("/api/v1/namespaces/{namespace}/pods/{pod}/exec"));
     {
         let mut query = url.query_pairs_mut();
@@ -1111,18 +1184,18 @@ async fn open_exec(
     let mut request = url
         .as_str()
         .into_client_request()
-        .map_err(|_| bad("URL exec tidak valid."))?;
+        .map_err(|_| bad("Invalid exec URL."))?;
     request.headers_mut().insert(
         "Authorization",
         format!("Bearer {secret}")
             .parse()
-            .map_err(|_| bad("Token tidak valid."))?,
+            .map_err(|_| bad("Invalid token."))?,
     );
     request.headers_mut().insert(
         "Sec-WebSocket-Protocol",
         "v4.channel.k8s.io"
             .parse()
-            .map_err(|_| AppError::internal("WebSocket protocol tidak valid."))?,
+            .map_err(|_| AppError::internal("Invalid WebSocket protocol."))?,
     );
     let mut tls = native_tls::TlsConnector::builder();
     if row["insecure_tls"] == 1 {
@@ -1131,7 +1204,7 @@ async fn open_exec(
     }
     let connector = tls
         .build()
-        .map_err(|_| AppError::internal("TLS tidak tersedia."))?;
+        .map_err(|_| AppError::internal("TLS unavailable."))?;
     let (mut ws, _) = tokio::time::timeout(
         Duration::from_secs(15),
         tokio_tungstenite::connect_async_tls_with_config(
@@ -1142,15 +1215,15 @@ async fn open_exec(
         ),
     )
     .await
-    .map_err(|_| bad("Pod exec timeout."))?
-    .map_err(|_| bad("Pod exec ditolak cluster."))?;
+    .map_err(|_| bad("Pod exec timed out."))?
+    .map_err(|_| bad("Cluster rejected pod exec."))?;
     let cols = body["cols"].as_u64().unwrap_or(80).clamp(10, 500);
     let rows = body["rows"].as_u64().unwrap_or(24).clamp(4, 300);
     let mut resize = vec![4];
     resize.extend_from_slice(json!({"Width":cols,"Height":rows}).to_string().as_bytes());
     ws.send(Message::Binary(resize.into()))
         .await
-        .map_err(|_| bad("Resize exec gagal."))?;
+        .map_err(|_| bad("Exec resize failed."))?;
     let (sender, mut receiver) = mpsc::channel::<Vec<u8>>(64);
     if let Ok(mut active) = current.lock() {
         if active.generation != generation {

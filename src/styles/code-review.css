@@ -1,16 +1,16 @@
 .review-workspace {
   container-type: inline-size;
   color: var(--ui-text);
-  --review-accent: var(--custom-button, #2563eb);
-  --review-positive: #16774b;
-  --review-negative: #a72c41;
-  --review-pending: #866000;
+  --review-accent: var(--custom-button, var(--ui-brand));
+  --review-positive: var(--ui-success);
+  --review-negative: var(--ui-danger);
+  --review-pending: var(--ui-warning);
 }
 .dark .review-workspace {
-  --review-accent: var(--custom-button, #7cb5fa);
-  --review-positive: #79dca8;
-  --review-negative: #ffa4ad;
-  --review-pending: #edc574;
+  --review-accent: var(--custom-button, var(--ui-brand));
+  --review-positive: var(--ui-success);
+  --review-negative: var(--ui-danger);
+  --review-pending: var(--ui-warning);
 }
 .review-muted { color: var(--ui-text); opacity: .78; }
 .review-positive { color: var(--review-positive, #16834f); }

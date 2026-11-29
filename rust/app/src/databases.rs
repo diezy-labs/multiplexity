@@ -11,8 +11,8 @@ use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 use sqlx::{
     Column, Row, TypeInfo, ValueRef,
-    mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlRow},
-    postgres::{PgConnectOptions, PgPoolOptions, PgRow},
+    mysql::{MySqlConnectOptions, MySqlPoolOptions, MySqlRow, MySqlSslMode},
+    postgres::{PgConnectOptions, PgPoolOptions, PgRow, PgSslMode},
 };
 use std::{
     collections::HashMap,
@@ -82,18 +82,53 @@ pub fn router() -> Router<AppState> {
 fn config(state: &AppState, user: &str, id: &str) -> Result<Value, AppError> {
     state.db.one("SELECT dc.*,v.label AS vm_label FROM database_connections dc LEFT JOIN vms v ON v.id=dc.vm_id AND v.user_id=dc.user_id WHERE dc.id=? AND dc.user_id=?",&[json!(id),json!(user)])?.ok_or_else(||AppError::not_found("Database connection not found"))
 }
-fn public(row: Value) -> Value {
-    json!({"id":row["id"],"vmId":row["vm_id"],"vmLabel":row["vm_label"],"dbType":row["db_type"],"host":row["host"],"port":row["port"],"username":row["db_username"],"label":row["label"],"status":"disconnected","createdAt":row["created_at"],"updatedAt":row["updated_at"]})
+fn public(row: Value, status: &str) -> Value {
+    json!({
+        "id": row["id"],
+        "vmId": row["vm_id"],
+        "vmLabel": row["vm_label"],
+        "dbType": row["db_type"],
+        "host": row["host"],
+        "port": row["port"],
+        "username": row["db_username"],
+        "label": row["label"],
+        "sslMode": row["ssl_mode"],
+        "status": status,
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    })
 }
 async fn list(State(state): State<AppState>, Extension(user): Extension<User>) -> ApiResult {
-    Ok(Json(json!(state.db.query("SELECT dc.*,v.label AS vm_label FROM database_connections dc LEFT JOIN vms v ON v.id=dc.vm_id AND v.user_id=dc.user_id WHERE dc.user_id=? ORDER BY dc.created_at DESC",&[json!(user.id)])?.into_iter().map(public).collect::<Vec<_>>())))
+    let rows = state.db.query("SELECT dc.*,v.label AS vm_label FROM database_connections dc LEFT JOIN vms v ON v.id=dc.vm_id AND v.user_id=dc.user_id WHERE dc.user_id=? ORDER BY dc.created_at DESC",&[json!(user.id)])?;
+    let map = connections().lock().await;
+    Ok(Json(json!(
+        rows.into_iter()
+            .map(|row| {
+                let id = text(&row, "id");
+                let status = if map.contains_key(&key(&state, &user.id, id, "")) {
+                    "connected"
+                } else {
+                    "disconnected"
+                };
+                public(row, status)
+            })
+            .collect::<Vec<_>>()
+    )))
 }
 async fn detail(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    Ok(Json(public(config(&state, &user.id, &id)?)))
+    let row = config(&state, &user.id, &id)?;
+    let connected = connections()
+        .lock()
+        .await
+        .contains_key(&key(&state, &user.id, &id, ""));
+    Ok(Json(public(
+        row,
+        if connected { "connected" } else { "disconnected" },
+    )))
 }
 fn nonempty(value: &Value, key: &str) -> Result<String, AppError> {
     let x = text(value, key).trim();
@@ -110,6 +145,14 @@ fn validate_type(value: &str) -> Result<(), AppError> {
         Err(AppError::bad_request("Invalid database type"))
     }
 }
+fn valid_ssl_mode(raw: &str) -> Result<String, AppError> {
+    let value = raw.trim().to_ascii_lowercase();
+    if ["", "disable", "prefer", "require", "verify-ca", "verify-full"].contains(&value.as_str()) {
+        Ok(value)
+    } else {
+        Err(AppError::bad_request("Invalid sslMode"))
+    }
+}
 async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -121,6 +164,7 @@ async fn create(
     let password = body["password"]
         .as_str()
         .ok_or_else(|| AppError::bad_request("password is required"))?;
+    let ssl_mode = valid_ssl_mode(text(&body, "sslMode"))?;
     let host = if text(&body, "host").is_empty() {
         "localhost"
     } else {
@@ -140,10 +184,10 @@ async fn create(
     }
     let secret = state.db.encrypt(password)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    state.db.execute("INSERT INTO database_connections(id,user_id,vm_id,db_type,host,port,db_username,encrypted_password,encryption_iv,encryption_auth_tag,label) VALUES(?,?,?,?,?,?,?,?,?,?,?)",&[json!(id),json!(user.id),vm_id,json!(kind),json!(host),json!(port),json!(username),json!(secret.ciphertext),json!(secret.iv),json!(secret.auth_tag),body.get("label").cloned().unwrap_or(Value::Null)])?;
+    state.db.execute("INSERT INTO database_connections(id,user_id,vm_id,db_type,host,port,db_username,encrypted_password,encryption_iv,encryption_auth_tag,label,ssl_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id),json!(user.id),vm_id,json!(kind),json!(host),json!(port),json!(username),json!(secret.ciphertext),json!(secret.iv),json!(secret.auth_tag),body.get("label").cloned().unwrap_or(Value::Null),json!(ssl_mode)])?;
     Ok((
         StatusCode::CREATED,
-        Json(public(config(&state, &user.id, &id)?)),
+        Json(public(config(&state, &user.id, &id)?, "disconnected")),
     ))
 }
 async fn update(
@@ -169,6 +213,11 @@ async fn update(
             columns.push(format!("{column}=?"));
             values.push(json!(value));
         }
+    }
+    if body.get("sslMode").is_some() {
+        let mode = valid_ssl_mode(text(&body, "sslMode"))?;
+        columns.push("ssl_mode=?".into());
+        values.push(json!(mode));
     }
     if body.get("port").is_some() {
         values.push(json!(super::machines::port(body.get("port"), 3306)?));
@@ -203,7 +252,7 @@ async fn update(
     values.extend([json!(id), json!(user.id)]);
     state.db.execute(&format!("UPDATE database_connections SET {},updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",columns.join(",")),&values)?;
     close_pools(&state, &user.id, &id).await;
-    Ok(Json(public(config(&state, &user.id, &id)?)))
+    Ok(Json(public(config(&state, &user.id, &id)?, "disconnected")))
 }
 async fn close_pools(state: &AppState, user: &str, id: &str) {
     let prefix = key(state, user, id, "");
@@ -263,12 +312,21 @@ async fn active(
     } else {
         (text(&row, "host"), port)
     };
+    let ssl_mode = text(&row, "ssl_mode");
     let pool = if text(&row, "db_type") == "postgresql" {
         let mut options = PgConnectOptions::new()
             .host(host)
             .port(port)
             .username(text(&row, "db_username"))
             .password(&password);
+        options = match ssl_mode {
+            "disable" => options.ssl_mode(PgSslMode::Disable),
+            "prefer" => options.ssl_mode(PgSslMode::Prefer),
+            "require" => options.ssl_mode(PgSslMode::Require),
+            "verify-ca" => options.ssl_mode(PgSslMode::VerifyCa),
+            "verify-full" => options.ssl_mode(PgSslMode::VerifyFull),
+            _ => options,
+        };
         options = options.database(if database.is_empty() {
             "postgres"
         } else {
@@ -288,6 +346,14 @@ async fn active(
             .port(port)
             .username(text(&row, "db_username"))
             .password(&password);
+        options = match ssl_mode {
+            "disable" => options.ssl_mode(MySqlSslMode::Disabled),
+            "prefer" => options.ssl_mode(MySqlSslMode::Preferred),
+            "require" => options.ssl_mode(MySqlSslMode::Required),
+            "verify-ca" => options.ssl_mode(MySqlSslMode::VerifyCa),
+            "verify-full" => options.ssl_mode(MySqlSslMode::VerifyIdentity),
+            _ => options,
+        };
         if !database.is_empty() {
             options = options.database(database);
         }
@@ -356,6 +422,7 @@ async fn status(
     };
     Ok(Json(json!({"id":id,"status":status})))
 }
+// Ignore semicolons inside quotes or comments when enforcing single-statement queries.
 fn single_statement(sql: &str) -> Result<(), AppError> {
     if sql.trim().is_empty() {
         return Err(AppError::bad_request("SQL query is required"));
@@ -363,53 +430,236 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
     if sql.len() > 1_000_000 {
         return Err(AppError::bad_request("SQL exceeds 1 MB"));
     }
-    if let Some((_, rest)) = sql.split_once(';')
-        && !rest.trim().is_empty()
-    {
-        return Err(AppError::bad_request(
-            "Multiple statements are not allowed in a single execution",
+    let bytes = sql.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut ended_at: Option<usize> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let next = bytes.get(i + 1).copied();
+        if in_line_comment {
+            if b == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if b == b'*' && next == Some(b'/') {
+                in_block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if in_single {
+            if (b == b'\\' && next.is_some()) || (b == b'\'' && next == Some(b'\'')) {
+                i += 2;
+            } else {
+                if b == b'\'' {
+                    in_single = false;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if in_double {
+            if b == b'"' && next == Some(b'"') {
+                i += 2;
+            } else {
+                if b == b'"' {
+                    in_double = false;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if ended_at.is_some() && !b.is_ascii_whitespace() {
+            if b == b'-' && next == Some(b'-') {
+                in_line_comment = true;
+                i += 2;
+                continue;
+            }
+            if b == b'/' && next == Some(b'*') {
+                in_block_comment = true;
+                i += 2;
+                continue;
+            }
+            return Err(AppError::bad_request(
+                "Multiple statements are not allowed in a single execution",
+            ));
+        }
+        match b {
+            b'-' if next == Some(b'-') => {
+                in_line_comment = true;
+                i += 2;
+            }
+            b'/' if next == Some(b'*') => {
+                in_block_comment = true;
+                i += 2;
+            }
+            b'\'' => {
+                in_single = true;
+                i += 1;
+            }
+            b'"' => {
+                in_double = true;
+                i += 1;
+            }
+            b';' => {
+                ended_at = Some(i);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(())
+}
+fn validate_read_only(sql: &str) -> Result<(), AppError> {
+    let mut trimmed = sql.trim_start();
+    loop {
+        if let Some(rest) = trimmed.strip_prefix("--") {
+            trimmed = rest.split_once('\n').map(|x| x.1).unwrap_or("").trim_start();
+        } else if let Some(rest) = trimmed.strip_prefix("/*") {
+            trimmed = rest.split_once("*/").map(|x| x.1).unwrap_or("").trim_start();
+        } else {
+            break;
+        }
+    }
+    let keyword = trimmed
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .next()
+        .unwrap_or("")
+        .to_ascii_uppercase();
+    if matches!(
+        keyword.as_str(),
+        "INSERT"
+            | "UPDATE"
+            | "DELETE"
+            | "REPLACE"
+            | "MERGE"
+            | "CREATE"
+            | "ALTER"
+            | "DROP"
+            | "TRUNCATE"
+            | "GRANT"
+            | "REVOKE"
+            | "RENAME"
+            | "LOCK"
+            | "CALL"
+            | "DO"
+            | "SET"
+    ) {
+        return Err(AppError::forbidden(
+            "Write and DDL statements are blocked in Read-Only mode",
         ));
     }
     Ok(())
 }
 async fn execute_query(active: &Active, sql: &str) -> Result<Value, AppError> {
+    execute_query_mode(active, sql, false).await
+}
+async fn execute_query_mode(active: &Active, sql: &str, read_only: bool) -> Result<Value, AppError> {
     single_statement(sql)?;
+    if read_only {
+        validate_read_only(sql)?;
+    }
     let start = Instant::now();
     let mut columns = Vec::<String>::new();
     let mut rows = Vec::new();
     let mut affected = 0u64;
     match &active.pool {
         Pool::Mysql(pool) => {
-            let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(pool);
-            while let Some(item) = stream.try_next().await.map_err(db_error)? {
-                match item {
-                    sqlx::Either::Left(result) => affected += result.rows_affected(),
-                    sqlx::Either::Right(row) => {
-                        if columns.is_empty() {
-                            columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+            if read_only {
+                let mut conn = pool.acquire().await.map_err(db_error)?;
+                sqlx::query("START TRANSACTION READ ONLY")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(db_error)?;
+                let res = {
+                    let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(&mut *conn);
+                    while let Some(item) = stream.try_next().await.map_err(db_error)? {
+                        match item {
+                            sqlx::Either::Left(result) => affected += result.rows_affected(),
+                            sqlx::Either::Right(row) => {
+                                if columns.is_empty() {
+                                    columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+                                }
+                                if rows.len() < 1001 {
+                                    rows.push(mysql_row(&row)?);
+                                } else {
+                                    break;
+                                }
+                            }
                         }
-                        if rows.len() < 1001 {
-                            rows.push(mysql_row(&row)?);
-                        } else {
-                            break;
+                    }
+                    Ok::<(), AppError>(())
+                };
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                res?;
+            } else {
+                let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(pool);
+                while let Some(item) = stream.try_next().await.map_err(db_error)? {
+                    match item {
+                        sqlx::Either::Left(result) => affected += result.rows_affected(),
+                        sqlx::Either::Right(row) => {
+                            if columns.is_empty() {
+                                columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+                            }
+                            if rows.len() < 1001 {
+                                rows.push(mysql_row(&row)?);
+                            } else {
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
         Pool::Postgres(pool) => {
-            let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(pool);
-            while let Some(item) = stream.try_next().await.map_err(db_error)? {
-                match item {
-                    sqlx::Either::Left(result) => affected += result.rows_affected(),
-                    sqlx::Either::Right(row) => {
-                        if columns.is_empty() {
-                            columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+            if read_only {
+                let mut tx = pool.begin().await.map_err(db_error)?;
+                sqlx::query("SET TRANSACTION READ ONLY")
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+                {
+                    let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(&mut *tx);
+                    while let Some(item) = stream.try_next().await.map_err(db_error)? {
+                        match item {
+                            sqlx::Either::Left(result) => affected += result.rows_affected(),
+                            sqlx::Either::Right(row) => {
+                                if columns.is_empty() {
+                                    columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+                                }
+                                if rows.len() < 1001 {
+                                    rows.push(pg_row(&row)?);
+                                } else {
+                                    break;
+                                }
+                            }
                         }
-                        if rows.len() < 1001 {
-                            rows.push(pg_row(&row)?);
-                        } else {
-                            break;
+                    }
+                }
+                let _ = tx.rollback().await;
+            } else {
+                let mut stream = sqlx::raw_sql(sqlx::AssertSqlSafe(sql)).fetch_many(pool);
+                while let Some(item) = stream.try_next().await.map_err(db_error)? {
+                    match item {
+                        sqlx::Either::Left(result) => affected += result.rows_affected(),
+                        sqlx::Either::Right(row) => {
+                            if columns.is_empty() {
+                                columns = row.columns().iter().map(|x| x.name().to_owned()).collect();
+                            }
+                            if rows.len() < 1001 {
+                                rows.push(pg_row(&row)?);
+                            } else {
+                                break;
+                            }
                         }
                     }
                 }
@@ -432,12 +682,13 @@ async fn query(
     let sql = body["sql"]
         .as_str()
         .ok_or_else(|| AppError::bad_request("SQL query is required"))?;
+    let read_only = body["readOnly"].as_bool().unwrap_or(false);
     single_statement(sql)?;
     let database = text(&body, "database");
     let started = Instant::now();
     let result = async {
         let pool = active(&state, &user.id, &id, database).await?;
-        tokio::time::timeout(Duration::from_secs(30), execute_query(&pool, sql))
+        tokio::time::timeout(Duration::from_secs(30), execute_query_mode(&pool, sql, read_only))
             .await
             .map_err(|_| AppError::internal("Query timed out after 30 seconds"))?
     }
@@ -446,7 +697,8 @@ async fn query(
         Ok(value) => ("success", Value::Null, value["rowCount"].clone()),
         Err(_) => ("error", json!("Query failed"), Value::Null),
     };
-    state.db.execute("INSERT INTO query_history(connection_id,database_name,query_text,status,error_message,execution_time_ms,row_count) VALUES(?,?,?,?,?,?,?)",&[json!(id),json!(database),json!(sql),json!(status),error,json!(started.elapsed().as_millis()as u64),count])?;
+    let redacted_sql = crate::pilot::policies::redact_for_user(&state, &user.id, sql);
+    state.db.execute("INSERT INTO query_history(connection_id,database_name,query_text,status,error_message,execution_time_ms,row_count) VALUES(?,?,?,?,?,?,?)",&[json!(id),json!(database),json!(redacted_sql),json!(status),error,json!(started.elapsed().as_millis()as u64),count])?;
     result.map(Json)
 }
 fn mysql_row(row: &MySqlRow) -> Result<Value, AppError> {

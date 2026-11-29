@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { Archive, ArchiveRestore, Check, MessageSquare, Pencil, Plus, Search, X } from 'lucide-react';
 import Dialog from './Dialog';
+import { AppIcon, Badge, PanelTabs } from './ui';
 import type { Conversation } from '@/lib/ai/conversations';
 
 type FilterTab = 'all' | 'active' | 'archived';
@@ -37,7 +37,7 @@ export default function ConversationPicker({
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Percakapan gagal dimuat.');
+      setError(err instanceof Error ? err.message : 'Failed to load conversations.');
     } finally {
       setPending(false);
     }
@@ -94,8 +94,8 @@ export default function ConversationPicker({
           })
         }
       >
-        <Plus aria-hidden="true" size={14} />
-        Chat baru
+        <AppIcon name="add-small" size={14} />
+        New chat
       </button>
       <button
         type="button"
@@ -107,24 +107,24 @@ export default function ConversationPicker({
           void run(load);
         }}
       >
-        <MessageSquare aria-hidden="true" size={14} />
-        Percakapan
+        <AppIcon name="chats" size={14} />
+        Conversations
       </button>
 
       {error && !open && (
-        <span role="alert" className="text-xs text-red-500">
+        <span role="alert" className="text-xs text-[var(--ui-danger-fg)]">
           {error}
         </span>
       )}
 
       {open && (
-        <Dialog title="Percakapan" onClose={() => setOpen(false)} className="max-w-xl">
+        <Dialog title="Conversations" onClose={() => setOpen(false)} className="max-w-xl">
           <div className="space-y-4">
             <div className="relative">
-              <Search aria-hidden="true" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <AppIcon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none" />
               <input
-                aria-label="Cari percakapan"
-                placeholder="Cari percakapan…"
+                aria-label="Search conversations"
+                placeholder="Search conversations…"
                 value={search}
                 onChange={event => setSearch(event.target.value)}
                 className="ui-field w-full pl-9"
@@ -132,39 +132,21 @@ export default function ConversationPicker({
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <div role="tablist" aria-label="Filter percakapan" className="panel-tabs">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === 'active'}
-                  onClick={() => setFilter('active')}
-                  className="panel-tab text-xs"
-                >
-                  Aktif ({activeCount})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === 'archived'}
-                  onClick={() => setFilter('archived')}
-                  className="panel-tab text-xs"
-                >
-                  Arsip ({archivedCount})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === 'all'}
-                  onClick={() => setFilter('all')}
-                  className="panel-tab text-xs"
-                >
-                  Semua ({items.length})
-                </button>
-              </div>
+              <PanelTabs
+                ariaLabel="Filter conversations"
+                size="sm"
+                value={filter}
+                onChange={setFilter}
+                tabs={[
+                  { id: 'active', label: `Active (${activeCount})` },
+                  { id: 'archived', label: `Archived (${archivedCount})` },
+                  { id: 'all', label: `All (${items.length})` },
+                ]}
+              />
             </div>
 
             {error && (
-              <p role="alert" className="text-xs text-red-500">
+              <p role="alert" className="text-xs text-[var(--ui-danger-fg)]">
                 {error}
               </p>
             )}
@@ -179,8 +161,8 @@ export default function ConversationPicker({
                     key={item.id}
                     className={`group flex items-center gap-2 rounded-xl border px-3 py-2.5 transition-colors ${
                       isActive
-                        ? 'border-blue-500/60 bg-blue-500/10'
-                        : 'border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/40'
+                        ? 'border-[var(--ui-accent)] bg-[var(--ui-accent-soft)]'
+                        : 'border-[var(--ui-border)] hover:bg-[var(--ui-hover)]'
                     }`}
                   >
                     {isEditing ? (
@@ -195,7 +177,7 @@ export default function ConversationPicker({
                       >
                         <input
                           autoFocus
-                          aria-label={`Ubah nama ${item.title}`}
+                          aria-label={`Rename ${item.title}`}
                           className="ui-field min-w-0 flex-1 py-1 text-sm"
                           value={editingTitle}
                           maxLength={120}
@@ -203,20 +185,20 @@ export default function ConversationPicker({
                         />
                         <button
                           type="submit"
-                          aria-label="Simpan nama"
+                          aria-label="Save name"
                           disabled={pending || !editingTitle.trim()}
-                          className="icon-action text-emerald-500"
+                          className="icon-action text-[var(--ui-success-fg)]"
                         >
-                          <Check aria-hidden="true" size={15} />
+                          <AppIcon name="check" size={15} />
                         </button>
                         <button
                           type="button"
-                          aria-label="Batal ubah nama"
+                          aria-label="Cancel rename"
                           disabled={pending}
                           onClick={() => setEditingId(null)}
-                          className="icon-action text-gray-400"
+                          className="icon-action text-[var(--ui-text-muted)]"
                         >
-                          <X aria-hidden="true" size={15} />
+                          <AppIcon name="x" size={15} />
                         </button>
                       </form>
                     ) : (
@@ -236,14 +218,14 @@ export default function ConversationPicker({
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="truncate text-sm font-medium">{item.title}</span>
                             {isActive && (
-                              <span className="shrink-0 rounded-full bg-blue-500/20 px-2 py-0.5 text-xs font-medium text-blue-400">
-                                Aktif
-                              </span>
+                              <Badge tone="neutral">
+                                Active
+                              </Badge>
                             )}
                             {item.archived ? (
-                              <span className="shrink-0 rounded-full bg-gray-500/20 px-2 py-0.5 text-xs text-gray-400">
-                                Arsip
-                              </span>
+                              <Badge tone="neutral">
+                                Archived
+                              </Badge>
                             ) : null}
                           </div>
                         </button>
@@ -251,30 +233,26 @@ export default function ConversationPicker({
                         <div className="flex items-center gap-1 shrink-0 opacity-75 group-hover:opacity-100 focus-within:opacity-100">
                           <button
                             type="button"
-                            aria-label={`Ubah nama ${item.title}`}
-                            title="Ubah nama"
+                            aria-label={`Rename ${item.title}`}
+                            title="Rename"
                             disabled={pending}
                             onClick={() => {
                               setEditingId(item.id);
                               setEditingTitle(item.title);
                             }}
-                            className="icon-action text-gray-400 hover:text-gray-200"
+                            className="icon-action text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]"
                           >
-                            <Pencil aria-hidden="true" size={14} />
+                            <AppIcon name="edit" size={14} />
                           </button>
                           <button
                             type="button"
-                            aria-label={item.archived ? `Pulihkan ${item.title}` : `Arsipkan ${item.title}`}
-                            title={item.archived ? 'Pulihkan' : 'Arsipkan'}
+                            aria-label={item.archived ? `Restore ${item.title}` : `Archive ${item.title}`}
+                            title={item.archived ? 'Restore' : 'Archive'}
                             disabled={pending}
                             onClick={() => void run(() => update(item, { archived: !item.archived }))}
-                            className="icon-action text-gray-400 hover:text-amber-400"
+                            className="icon-action text-[var(--ui-text-muted)] hover:text-[var(--ui-warning-fg)]"
                           >
-                            {item.archived ? (
-                              <ArchiveRestore aria-hidden="true" size={14} />
-                            ) : (
-                              <Archive aria-hidden="true" size={14} />
-                            )}
+                            <AppIcon name={item.archived ? 'reload' : 'archive'} size={14} />
                           </button>
                         </div>
                       </>
@@ -284,9 +262,9 @@ export default function ConversationPicker({
               })}
 
               {!filteredItems.length && (
-                <div className="rounded-xl border border-dashed border-gray-200 dark:border-gray-700 py-8 text-center">
-                  <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {search ? 'Tidak ada percakapan yang cocok.' : 'Belum ada percakapan di kategori ini.'}
+                <div className="rounded-xl border border-dashed border-[var(--ui-border)] py-8 text-center">
+                  <p className="text-sm text-[var(--ui-text-muted)]">
+                    {search ? 'No matching conversations.' : 'No conversations in this category yet.'}
                   </p>
                 </div>
               )}

@@ -151,7 +151,7 @@ fn register(socket: SocketRef, state: AppState, user: User) {
     let list_state = state.clone();
     let list_user = user.clone();
     socket.on("terminal:list-logs",move|socket:SocketRef,Data((id,directory)):Data<(String,Option<String>)>|{let state=list_state.clone();let user=list_user.clone();async move{
-        let path=directory.unwrap_or_else(||".".into());let command=format!("find {} -maxdepth 1 -printf '%f|%y|%s\\n' | head -250",quote(&path));
+        let path=directory.unwrap_or_else(||".".into());let command=format!("d={}; for e in \"$d\"/* \"$d\"/.[!.]* \"$d\"/..?*; do [ -e \"$e\" ] || continue; t=f; [ -d \"$e\" ] && t=d; s=0; [ \"$t\" = f ] && s=$(wc -c < \"$e\" 2>/dev/null | tr -d ' '); printf '%s|%s|%s\\n' \"${{e##*/}}\" \"$t\" \"${{s:-0}}\"; done | head -250",quote(&path));
         match execute(&state,&user.id,&id,&command).await{Ok(raw)=>{let entries:Vec<_>=raw.lines().filter_map(|line|{let p:Vec<_>=line.split('|').collect();if p.len()!=3||p[0]=="."||p[0]==".."{return None;}Some(json!({"name":p[0],"isDir":p[1]=="d","isDirectory":p[1]=="d","size":p[2].parse::<u64>().unwrap_or(0),"path":format!("{}/{}",path.trim_end_matches('/'),p[0])}))}).collect();let _=socket.emit("terminal:log-files",&json!({"directory":path,"entries":entries}));},Err(_)=>{let _=socket.emit("terminal:error",&"Could not list remote files");}}
     }});
     let git_state = state.clone();

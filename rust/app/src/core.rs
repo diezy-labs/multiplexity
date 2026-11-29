@@ -4,7 +4,7 @@ use axum::{
     extract::{Query, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
                 .delete(snippets_delete),
         )
         .route("/api/artifacts", get(artifacts_get).post(artifacts_post))
+        .route("/api/external/open", post(external_open))
 }
 pub fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str, AppError> {
     value[key]
@@ -42,9 +43,68 @@ async fn account(State(state): State<AppState>, Extension(user): Extension<User>
         "SELECT username,created_at FROM users WHERE id=?",
         &[json!(user.id)],
     )?;
-    Ok(Json(
-        json!({"account":account,"windowsHello":false,"windowsHelloAvailable":false}),
-    ))
+    Ok(Json(json!({
+        "account": account,
+        "windowsHello": false,
+        "windowsHelloAvailable": false,
+        "desktop": state.external_open.is_some(),
+    })))
+}
+fn url_origin(raw: &str) -> Option<(String, String, u16)> {
+    let parsed = url::Url::parse(raw.trim()).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let port = parsed.port_or_known_default()?;
+    Some((parsed.scheme().to_owned(), host, port))
+}
+async fn external_open(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let raw = string(&body, "url")?.trim();
+    if raw.is_empty() || raw.len() > 2048 || raw.chars().any(char::is_control) {
+        return Err(AppError::bad_request("Invalid external URL."));
+    }
+    let parsed = url::Url::parse(raw).map_err(|_| AppError::bad_request("Invalid external URL."))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::bad_request("Credentials are not allowed in external URLs."));
+    }
+    let allowed = match parsed.scheme() {
+        "https" => true,
+        // Allow saved HTTP internal console/gateway origins while blocking arbitrary plaintext links.
+        "http" => {
+            let target = url_origin(parsed.as_str())
+                .ok_or_else(|| AppError::bad_request("Invalid external URL."))?;
+            let mut saved = Vec::new();
+            for sql in [
+                "SELECT console_url AS u1, api_url AS u2 FROM openshift_clusters WHERE user_id=?",
+                "SELECT admin_url AS u1, '' AS u2 FROM kong_connections WHERE user_id=?",
+                "SELECT base_url AS u1, '' AS u2 FROM pilot_connectors WHERE user_id=?",
+                "SELECT target AS u1, '' AS u2 FROM mcp_servers WHERE user_id=? AND transport='http'",
+            ] {
+                for row in state.db.query(sql, &[json!(user.id)])? {
+                    if let Some(u1) = row["u1"].as_str().and_then(url_origin) {
+                        saved.push(u1);
+                    }
+                    if let Some(u2) = row["u2"].as_str().and_then(url_origin) {
+                        saved.push(u2);
+                    }
+                }
+            }
+            saved.into_iter().any(|origin| origin == target)
+        }
+        _ => false,
+    };
+    if !allowed {
+        return Err(AppError::forbidden(
+            "External URL must use HTTPS or match a saved cluster/service origin.",
+        ));
+    }
+    if let Some(open) = state.external_open {
+        open(parsed.as_str()).map_err(|_| AppError::internal("Failed to open external URL."))?;
+        return Ok(Json(json!({ "opened": true, "desktop": true })));
+    }
+    Ok(Json(json!({ "opened": false, "desktop": false })))
 }
 async fn change_password(
     State(state): State<AppState>,
@@ -54,7 +114,7 @@ async fn change_password(
     let new = string(&body, "newPassword")?;
     if !auth::valid_password(new) {
         return Err(AppError::bad_request(
-            "Password minimal 12 karakter dan maksimal 72 byte.",
+            "Password must be at least 12 characters and at most 72 bytes.",
         ));
     }
     let current = string(&body, "currentPassword")?.to_owned();
@@ -70,13 +130,13 @@ async fn change_password(
     let old = encoded.clone();
     let result = tokio::task::spawn_blocking(move || {
         if !bcrypt::verify(current, &encoded).unwrap_or(false) {
-            return Err(AppError::forbidden("Password saat ini salah."));
+            return Err(AppError::forbidden("Current password is incorrect."));
         }
         bcrypt::hash(new, 12).map_err(|_| AppError::internal("Password operation failed"))
     })
     .await
     .map_err(|_| AppError::internal("Password operation failed"))??;
-    state.db.with_connection(|connection|{let transaction=connection.transaction().map_err(|_|AppError::internal("Password change failed"))?;let changed=transaction.execute("UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND password_hash=?",rusqlite::params![result,user.id,old]).map_err(|_|AppError::internal("Password change failed"))?;if changed!=1{return Err(AppError::new(StatusCode::CONFLICT,"Password telah berubah."));}transaction.execute("DELETE FROM rust_sessions WHERE user_id=?",[&user.id]).map_err(|_|AppError::internal("Session revocation failed"))?;transaction.commit().map_err(|_|AppError::internal("Password change failed"))})?;
+    state.db.with_connection(|connection|{let transaction=connection.transaction().map_err(|_|AppError::internal("Password change failed"))?;let changed=transaction.execute("UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND password_hash=?",rusqlite::params![result,user.id,old]).map_err(|_|AppError::internal("Password change failed"))?;if changed!=1{return Err(AppError::new(StatusCode::CONFLICT,"Password has already changed."));}transaction.execute("DELETE FROM rust_sessions WHERE user_id=?",[&user.id]).map_err(|_|AppError::internal("Session revocation failed"))?;transaction.commit().map_err(|_|AppError::internal("Password change failed"))})?;
     Ok(Json(json!({"success":true,"signInRequired":true})))
 }
 fn scope_valid(scope: &str) -> bool {
@@ -150,7 +210,7 @@ async fn appearance_put(
 ) -> ApiResult {
     let colors = body["colors"]
         .as_object()
-        .ok_or_else(|| AppError::bad_request("Tampilan tidak valid."))?;
+        .ok_or_else(|| AppError::bad_request("Invalid appearance settings."))?;
     let fonts = [
         "Segoe UI",
         "Arial",
@@ -217,7 +277,7 @@ async fn appearance_put(
                 })
         });
     if !valid {
-        return Err(AppError::bad_request("Tampilan tidak valid."));
+        return Err(AppError::bad_request("Invalid appearance settings."));
     }
     state.db.execute("INSERT INTO app_preferences(user_id,value) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET value=excluded.value",&[json!(user.id),json!(body.to_string())])?;
     Ok(Json(json!({"success":true})))
@@ -238,7 +298,7 @@ async fn snippets_get(
             "SELECT * FROM snippets WHERE id=? AND user_id=?",
             &[json!(id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Snipet tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Snippet not found."))?;
     let content = state.db.decrypt(
         string(&row, "ciphertext")?,
         string(&row, "iv")?,
@@ -261,7 +321,7 @@ async fn snippets_post(
         || !["credential", "path", "script"].contains(&kind)
         || content.len() > 64000
     {
-        return Err(AppError::bad_request("Snipet tidak valid."));
+        return Err(AppError::bad_request("Invalid snippet."));
     }
     let id = body["id"]
         .as_str()
@@ -276,7 +336,7 @@ async fn snippets_post(
             )?
             .is_none()
     {
-        return Err(AppError::not_found("Tidak ditemukan."));
+        return Err(AppError::not_found("Not found."));
     }
     let secret = state.db.encrypt(content)?;
     state.db.execute("INSERT INTO snippets(id,user_id,title,kind,ciphertext,iv,auth_tag) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,kind=excluded.kind,ciphertext=excluded.ciphertext,iv=excluded.iv,auth_tag=excluded.auth_tag,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(title),json!(kind),json!(secret.ciphertext),json!(secret.iv),json!(secret.auth_tag)])?;
@@ -295,7 +355,7 @@ async fn snippets_delete(
 }
 
 fn file_error(_: std::io::Error) -> AppError {
-    AppError::bad_request("File tidak tersedia atau path tidak diizinkan.")
+    AppError::bad_request("File unavailable or path not allowed.")
 }
 pub fn content_hash(content: &str) -> String {
     hex::encode(Sha256::digest(content.as_bytes()))
@@ -315,7 +375,7 @@ pub fn workspace_root(state: &AppState, user: &str) -> Result<PathBuf, AppError>
     ] {
         std::fs::create_dir_all(&path).map_err(file_error)?;
         if is_link(&std::fs::symlink_metadata(&path).map_err(file_error)?) {
-            return Err(AppError::bad_request("Workspace symlink tidak diizinkan."));
+            return Err(AppError::bad_request("Workspace symlink is not allowed."));
         }
     }
     for (name, text) in [
@@ -329,7 +389,7 @@ pub fn workspace_root(state: &AppState, user: &str) -> Result<PathBuf, AppError>
         ),
         (
             "steering.md",
-            "# Steering\nRespond in concise technical Indonesian. Distinguish facts, hypotheses and unverified claims.\n",
+            "# Steering\nRespond in concise technical English. Distinguish facts, hypotheses and unverified claims.\n",
         ),
     ] {
         match std::fs::OpenOptions::new()
@@ -383,7 +443,7 @@ pub fn is_text_artifact(name: &str) -> bool {
         })
 }
 pub fn workspace_file(state: &AppState, user: &str, name: &str) -> Result<PathBuf, AppError> {
-    let invalid = || AppError::bad_request("Nama atau path file tidak valid.");
+    let invalid = || AppError::bad_request("Invalid file name or path.");
     if name.is_empty()
         || name.len() > 240
         || name
@@ -512,7 +572,7 @@ pub(crate) fn move_workspace_file(
     {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "Skill berubah. Muat ulang sebelum menghapus.",
+            "Skill changed. Reload before deleting.",
         ));
     }
     let source = workspace_file(state, user, from)?;
@@ -520,12 +580,12 @@ pub(crate) fn move_workspace_file(
     if dest.exists() {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "File tujuan sudah ada.",
+            "Destination file already exists.",
         ));
     }
     std::fs::create_dir_all(
         dest.parent()
-            .ok_or_else(|| AppError::bad_request("Path skill tidak valid."))?,
+            .ok_or_else(|| AppError::bad_request("Invalid skill path."))?,
     )
     .map_err(file_error)?;
     let dest = workspace_file(state, user, to)?;
@@ -540,7 +600,7 @@ pub fn write_workspace(
     expected_hash: Option<&str>,
 ) -> Result<String, AppError> {
     if !is_text_artifact(name) || content.len() > 512000 {
-        return Err(AppError::bad_request("Nama atau isi file tidak valid."));
+        return Err(AppError::bad_request("Invalid file name or content."));
     }
     let _lock = WORKSPACE_WRITE
         .get_or_init(Default::default)
@@ -555,7 +615,7 @@ pub fn write_workspace(
     if expected_hash.is_some_and(|value| value != content_hash(&previous)) {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "File telah berubah. Muat ulang sebelum menyimpan.",
+            "File has changed. Reload before saving.",
         ));
     }
     std::fs::create_dir_all(
@@ -617,13 +677,13 @@ async fn artifacts_get(
         return Ok(Json(json!({"versions":state.db.query("SELECT id,hash,created_at FROM artifact_versions WHERE user_id=? AND name=? ORDER BY rowid DESC LIMIT 20",&[json!(user.id),json!(name)])?})).into_response());
     }
     if let Some(id) = query.get("version") {
-        let mut row=state.db.one("SELECT content,hash,created_at FROM artifact_versions WHERE user_id=? AND name=? AND id=?",&[json!(user.id),json!(name),json!(id)])?.ok_or_else(||AppError::not_found("Versi tidak ditemukan."))?;
+        let mut row=state.db.one("SELECT content,hash,created_at FROM artifact_versions WHERE user_id=? AND name=? AND id=?",&[json!(user.id),json!(name),json!(id)])?.ok_or_else(||AppError::not_found("Version not found."))?;
         row["name"] = json!(name);
         return Ok(Json(row).into_response());
     }
     if query.contains_key("download") {
         if std::fs::metadata(&path).map_err(file_error)?.len() > 20 * 1024 * 1024 {
-            return Err(AppError::bad_request("File melebihi 20 MB."));
+            return Err(AppError::bad_request("File exceeds 20 MB limit."));
         }
         let bytes = tokio::fs::read(path).await.map_err(file_error)?;
         let filename = name.rsplit('/').next().unwrap_or("artifact");
@@ -647,7 +707,7 @@ async fn artifacts_get(
     }
     if !is_text_artifact(name) {
         if !path.is_file() {
-            return Err(AppError::not_found("File tidak ditemukan."));
+            return Err(AppError::not_found("File not found."));
         }
         return Ok(Json(json!({"name":name,"content":"","downloadOnly":true})).into_response());
     }

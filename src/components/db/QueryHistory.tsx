@@ -23,15 +23,15 @@ export default function QueryHistory({
   return (
     <div
       data-testid="query-history"
-      className="flex flex-col border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden"
+      className="flex flex-col border border-[var(--ui-border)] rounded-xl overflow-hidden bg-[var(--ui-surface)]"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 bg-gray-100 dark:bg-gray-800 border-b border-gray-300 dark:border-gray-600">
-        <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
+        <span className="text-sm font-medium">
           Query History
         </span>
         {entries.length > 0 && !isLoading && (
-          <span className="text-xs text-gray-500 dark:text-gray-400">
+          <span className="text-xs text-[var(--ui-text-muted)]">
             {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
           </span>
         )}
@@ -45,7 +45,7 @@ export default function QueryHistory({
             data-testid="history-loading"
             className="flex items-center justify-center py-8"
           >
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+            <div className="flex items-center gap-2 text-[var(--ui-text-muted)]">
               <svg
                 className="animate-spin h-4 w-4"
                 xmlns="http://www.w3.org/2000/svg"
@@ -76,7 +76,7 @@ export default function QueryHistory({
         {!isLoading && entries.length === 0 && (
           <div
             data-testid="history-empty"
-            className="flex items-center justify-center py-8 text-gray-500 dark:text-gray-400"
+            className="flex items-center justify-center py-8 text-[var(--ui-text-muted)]"
           >
             <p className="text-sm">No query history yet.</p>
           </div>
@@ -86,7 +86,7 @@ export default function QueryHistory({
         {!isLoading && entries.length > 0 && (
           <ul
             data-testid="history-list"
-            className="divide-y divide-gray-100 dark:divide-gray-700"
+            className="divide-y divide-[var(--ui-border)]"
             role="list"
           >
             {entries.map((entry) => {
@@ -96,12 +96,12 @@ export default function QueryHistory({
                   <button
                     type="button"
                     onClick={() => onSelectQuery(entry.queryText)}
-                    className="w-full text-left px-3 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors focus:outline-none focus:bg-gray-50 dark:focus:bg-gray-700/50"
+                    className="w-full text-left px-3 py-2 hover:bg-[var(--ui-hover)] transition-colors focus:outline-none focus:bg-[var(--ui-hover)]"
                     aria-label={`Load query: ${truncateQuery(entry.queryText, 40)}`}
                     data-testid={`history-entry-${entry.id}`}
                   >
                     {/* Query text */}
-                    <p className="text-xs font-mono text-gray-900 dark:text-gray-100 truncate">
+                    <p className="text-xs font-mono truncate">
                       {truncateQuery(entry.queryText)}
                     </p>
 
@@ -116,30 +116,30 @@ export default function QueryHistory({
 
                       {/* Database name */}
                       {entry.databaseName && (
-                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                        <span className="text-xs text-[var(--ui-text-muted)]">
                           {entry.databaseName}
                         </span>
                       )}
 
                       {/* Separator */}
                       {entry.databaseName && (
-                        <span className="text-xs text-gray-300 dark:text-gray-600">
+                        <span className="text-xs text-[var(--ui-text-muted)] opacity-50">
                           •
                         </span>
                       )}
 
                       {/* Timestamp */}
-                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                      <span className="text-xs text-[var(--ui-text-muted)]">
                         {formatTimestamp(entry.executedAt)}
                       </span>
 
                       {/* Execution time (if available) */}
                       {entry.executionTimeMs !== null && (
                         <>
-                          <span className="text-xs text-gray-300 dark:text-gray-600">
+                          <span className="text-xs text-[var(--ui-text-muted)] opacity-50">
                             •
                           </span>
-                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                          <span className="text-xs text-[var(--ui-text-muted)]">
                             {entry.executionTimeMs}ms
                           </span>
                         </>
@@ -148,7 +148,7 @@ export default function QueryHistory({
 
                     {/* Error message (if error) */}
                     {entry.status === 'error' && entry.errorMessage && (
-                      <p className="text-xs text-red-600 dark:text-red-400 mt-1 truncate">
+                      <p className="text-xs text-[var(--ui-danger-fg)] mt-1 truncate">
                         {entry.errorMessage}
                       </p>
                     )}

@@ -3,8 +3,8 @@ use axum::{
     Extension, Json,
     extract::{Path, State},
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::time::Duration;
 use uuid::Uuid;
 
 fn sanitize_connector(row: &Value) -> Value {
@@ -24,14 +24,26 @@ fn sanitize_connector(row: &Value) -> Value {
     })
 }
 
-fn http_client(insecure: bool) -> Result<reqwest::Client, AppError> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(12))
-        .connect_timeout(Duration::from_secs(8))
-        .danger_accept_invalid_certs(insecure)
-        .build()
-        .map_err(|_| AppError::internal("HTTP client tidak tersedia."))
+fn http_client_for(row: &Value) -> Result<reqwest::Client, AppError> {
+    let insecure = row["insecure_tls"].as_i64().unwrap_or(0) != 0;
+    let ca = row["ghes_ca_pem"].as_str().unwrap_or("");
+    if ca.trim().is_empty() {
+        crate::shared_http_client(insecure)
+    } else {
+        crate::tls_client(insecure, ca)
+    }
+}
+
+fn apply_auth(req: reqwest::RequestBuilder, auth_type: &str, token: &str) -> reqwest::RequestBuilder {
+    if auth_type == "basic" {
+        req.header("Authorization", format!("Basic {}", STANDARD.encode(token)))
+    } else {
+        req.bearer_auth(token)
+    }
+}
+
+fn encode_segment(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
 pub async fn list_connectors(
@@ -56,7 +68,7 @@ pub async fn save_connector(
         kind,
         "bamboo" | "sonarqube" | "jira" | "bitbucket" | "ghes" | "checkmarx" | "confluent"
     ) {
-        return Err(AppError::bad_request("Jenis konektor tidak didukung."));
+        return Err(AppError::bad_request("Unsupported connector type."));
     }
     let label = body
         .get("label")
@@ -70,12 +82,12 @@ pub async fn save_connector(
         .trim()
         .trim_end_matches('/');
     if label.is_empty() || base_url.is_empty() {
-        return Err(AppError::bad_request("Label dan Base URL wajib diisi."));
+        return Err(AppError::bad_request("Label and Base URL are required."));
     }
     let parsed =
-        url::Url::parse(base_url).map_err(|_| AppError::bad_request("Base URL tidak valid."))?;
+        url::Url::parse(base_url).map_err(|_| AppError::bad_request("Invalid Base URL."))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::bad_request("Base URL harus http atau https."));
+        return Err(AppError::bad_request("Base URL must use http or https."));
     }
     let auth_type = body
         .get("authType")
@@ -112,9 +124,13 @@ pub async fn save_connector(
         }
     }
 
+    if let Some(pem) = ca {
+        crate::tls_client(insecure != 0, pem)?;
+    }
+
     let connector_id = if id.is_empty() {
         if token.is_empty() {
-            return Err(AppError::bad_request("Token autentikasi wajib diisi."));
+            return Err(AppError::bad_request("Authentication token is required."));
         }
         let enc = state.db.encrypt(token)?;
         let new_id = Uuid::new_v4().to_string();
@@ -133,14 +149,14 @@ pub async fn save_connector(
                 json!(enc.iv),
                 json!(enc.auth_tag),
                 json!(insecure),
-                json!(ca.filter(|_| scm).unwrap_or("")),
+                json!(ca.unwrap_or("")),
                 json!(kind),
                 json!(user.id),
             ],
         )?;
         if inserted == 0 {
             return Err(AppError::bad_request(
-                "Profil GitHub Enterprise aktif sudah tersedia. Edit atau nonaktifkan profil tersebut.",
+                "An active GitHub Enterprise profile already exists. Edit or disable that profile.",
             ));
         }
         new_id
@@ -151,24 +167,20 @@ pub async fn save_connector(
                 "SELECT * FROM pilot_connectors WHERE id=? AND user_id=?",
                 &[json!(id), json!(user.id)],
             )?
-            .ok_or_else(|| AppError::not_found("Konektor tidak ditemukan."))?;
+            .ok_or_else(|| AppError::not_found("Connector not found."))?;
         if (scm || existing["kind"] == "ghes" || existing["kind"] == "bitbucket")
             && existing["kind"] != kind
         {
             return Err(AppError::bad_request(
-                "Jenis profil SCM tidak dapat diubah.",
+                "SCM profile type cannot be changed.",
             ));
         }
         if scm && existing["base_url"] != base_url && token.is_empty() {
             return Err(AppError::bad_request(
-                "Masukkan token baru saat base URL SCM berubah.",
+                "Enter a new token when changing the SCM base URL.",
             ));
         }
-        let ca = if scm {
-            ca.unwrap_or_else(|| existing["ghes_ca_pem"].as_str().unwrap_or(""))
-        } else {
-            ""
-        };
+        let ca = ca.unwrap_or_else(|| existing["ghes_ca_pem"].as_str().unwrap_or(""));
         let (ct, iv, tag) = if token.is_empty() {
             (
                 existing["token_encrypted"]
@@ -210,7 +222,7 @@ pub async fn save_connector(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=?",
             &[json!(connector_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::internal("Konektor gagal disimpan."))?;
+        .ok_or_else(|| AppError::internal("Failed to save connector."))?;
     Ok(Json(json!({ "connector": sanitize_connector(&saved) })))
 }
 
@@ -223,7 +235,7 @@ pub async fn toggle_connector(
     let enabled = body
         .get("enabled")
         .and_then(Value::as_bool)
-        .ok_or_else(|| AppError::bad_request("Status enabled wajib diisi."))?;
+        .ok_or_else(|| AppError::bad_request("Enabled status is required."))?;
     let updated = state.db.execute(
         "UPDATE pilot_connectors SET enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND
          (?=0 OR kind!='ghes' OR NOT EXISTS
@@ -240,10 +252,10 @@ pub async fn toggle_connector(
             .is_some()
         {
             return Err(AppError::bad_request(
-                "Nonaktifkan profil GitHub Enterprise yang lain terlebih dahulu.",
+                "Disable the other GitHub Enterprise profile first.",
             ));
         }
-        return Err(AppError::not_found("Konektor tidak ditemukan."));
+        return Err(AppError::not_found("Connector not found."));
     }
     let row = state
         .db
@@ -251,7 +263,7 @@ pub async fn toggle_connector(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=?",
             &[json!(id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Konektor tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Connector not found."))?;
     Ok(Json(json!({ "connector": sanitize_connector(&row) })))
 }
 
@@ -265,7 +277,7 @@ pub async fn delete_connector(
         &[json!(id), json!(user.id)],
     )?;
     if deleted == 0 {
-        return Err(AppError::not_found("Konektor tidak ditemukan."));
+        return Err(AppError::not_found("Connector not found."));
     }
     Ok(Json(json!({ "deleted": true })))
 }
@@ -281,9 +293,9 @@ pub async fn test_connector(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=?",
             &[json!(id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Konektor tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Connector not found."))?;
     if row["enabled"].as_i64().unwrap_or(1) == 0 {
-        return Err(AppError::bad_request("Konektor sedang dinonaktifkan."));
+        return Err(AppError::bad_request("Connector is disabled."));
     }
     if row["kind"] == "ghes" || row["kind"] == "bitbucket" {
         let result = if row["kind"] == "ghes" {
@@ -292,7 +304,7 @@ pub async fn test_connector(
             crate::scm::probe_bitbucket(&state, &row).await
         };
         let (status, version, message) = match result {
-            Ok(version) => ("ok", version, "Versi API dan identitas token terverifikasi. Izin repository diperiksa saat PR dibuka.".to_owned()),
+            Ok(version) => ("ok", version, "API version and token identity verified. Repository permissions are checked when a PR is opened.".to_owned()),
             Err(error) => (if error.status == axum::http::StatusCode::FORBIDDEN { "denied" } else { "error" }, String::new(), error.message),
         };
         state.db.execute(
@@ -312,17 +324,18 @@ pub async fn test_connector(
     )?;
     let kind = row["kind"].as_str().unwrap_or("");
     let base = row["base_url"].as_str().unwrap_or("");
-    let client = http_client(row["insecure_tls"].as_i64().unwrap_or(0) != 0)?;
+    let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
+    let client = http_client_for(&row)?;
     let probe_path = match kind {
         "bamboo" => "/rest/api/latest/server",
         "sonarqube" => "/api/system/status",
         "jira" => "/rest/api/2/serverInfo",
         "checkmarx" => "/api/scans?limit=1",
         "confluent" => "/topics",
-        _ => return Err(AppError::bad_request("Konektor tidak dikenal.")),
+        _ => return Err(AppError::bad_request("Unknown connector.")),
     };
     let url = format!("{base}{probe_path}");
-    let resp = client.get(&url).bearer_auth(&token).send().await;
+    let resp = apply_auth(client.get(&url), auth_type, &token).send().await;
     let (status_label, version, detail) = match resp {
         Ok(r) if r.status().is_success() => {
             let ghes_ver = r
@@ -331,7 +344,7 @@ pub async fn test_connector(
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("")
                 .to_owned();
-            let text = r.text().await.unwrap_or_default();
+            let text = crate::body_limited(r, 1_000_000).await.unwrap_or_default();
             let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
             let ver = if !ghes_ver.is_empty() {
                 ghes_ver
@@ -345,26 +358,26 @@ pub async fn test_connector(
             (
                 "ok".to_owned(),
                 ver,
-                "Koneksi read-only berhasil.".to_owned(),
+                "Read-only connection succeeded.".to_owned(),
             )
         }
         Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => (
             "denied".to_owned(),
             String::new(),
-            format!("Izin ditolak ({}). Periksa token atau scope.", r.status()),
+            format!("Permission denied ({}). Check token or scopes.", r.status()),
         ),
         Ok(r) => (
             "error".to_owned(),
             String::new(),
-            format!("Instance merespons HTTP {}.", r.status()),
+            format!("Instance responded HTTP {}.", r.status()),
         ),
         Err(err) => {
             let msg = if err.to_string().to_ascii_lowercase().contains("tls")
                 || err.to_string().to_ascii_lowercase().contains("cert")
             {
-                "Verifikasi TLS gagal. Periksa CA perusahaan atau profil TLS."
+                "TLS verification failed. Check the enterprise CA or TLS settings."
             } else {
-                "Gagal menghubungi instance target."
+                "Failed to connect to target instance."
             };
             ("error".to_owned(), String::new(), msg.to_owned())
         }
@@ -405,7 +418,7 @@ pub fn format_bamboo_summary(parsed: &Value, run_key: &str) -> (String, Value) {
     let summary = format!(
         "Bamboo Run: {run_key}\nStatus: {state}\nBranch: {branch}\nCommit: {commit}\nReason: {reason}\nFailed Jobs: {}",
         if failed_jobs.is_empty() {
-            "tidak ada".to_owned()
+            "none".to_owned()
         } else {
             failed_jobs.join(", ")
         }
@@ -430,14 +443,14 @@ pub fn format_sonarqube_summary(parsed: &Value, project_key: &str) -> (String, V
                 let metric = cond["metricKey"].as_str().unwrap_or("metric");
                 let actual = cond["actualValue"].as_str().unwrap_or("");
                 let threshold = cond["errorThreshold"].as_str().unwrap_or("");
-                failed_conditions.push(format!("{metric}: {actual} (batas {threshold})"));
+                failed_conditions.push(format!("{metric}: {actual} (threshold {threshold})"));
             }
         }
     }
     let summary = format!(
-        "SonarQube Project: {project_key}\nQuality Gate: {status}\nKondisi Gagal: {}",
+        "SonarQube Project: {project_key}\nQuality Gate: {status}\nFailed Conditions: {}",
         if failed_conditions.is_empty() {
-            "tidak ada".to_owned()
+            "none".to_owned()
         } else {
             failed_conditions.join("; ")
         }
@@ -463,22 +476,23 @@ pub async fn fetch_ci_run(
             "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Evidence Case tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
     let connector_id = body
         .get("connectorId")
         .and_then(Value::as_str)
-        .ok_or_else(|| AppError::bad_request("connectorId wajib dipilih."))?;
+        .ok_or_else(|| AppError::bad_request("connectorId is required."))?;
     let key = body
         .get("runKey")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
     if key.is_empty()
+        || key.contains("..")
         || !key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
     {
-        return Err(AppError::bad_request("Target key tidak valid."));
+        return Err(AppError::bad_request("Invalid target key."));
     }
     let row = state
         .db
@@ -486,10 +500,10 @@ pub async fn fetch_ci_run(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=?",
             &[json!(connector_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Konektor tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Connector not found."))?;
     if row["enabled"].as_i64().unwrap_or(1) == 0 {
         return Err(AppError::bad_request(
-            "Konektor dinonaktifkan. Pengambilan baru dihentikan.",
+            "Connector is disabled. New evidence fetches are paused.",
         ));
     }
     let token = state.db.decrypt(
@@ -499,61 +513,72 @@ pub async fn fetch_ci_run(
     )?;
     let base = row["base_url"].as_str().unwrap_or("");
     let kind = row["kind"].as_str().unwrap_or("");
-    let client = http_client(row["insecure_tls"].as_i64().unwrap_or(0) != 0)?;
+    let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
+    let client = http_client_for(&row)?;
 
     let url = match kind {
-        "bamboo" => format!("{base}/rest/api/latest/result/{key}?expand=stages.stage.results"),
-        "sonarqube" => format!("{base}/api/qualitygates/project_status?projectKey={key}"),
+        "bamboo" => format!(
+            "{base}/rest/api/latest/result/{}?expand=stages.stage.results",
+            encode_segment(key)
+        ),
+        "sonarqube" => format!(
+            "{base}/api/qualitygates/project_status?projectKey={}",
+            encode_segment(key)
+        ),
         "bitbucket" => {
             let mut parts = key.split('/');
             let proj = parts.next().unwrap_or("");
             let slug = parts.next().unwrap_or("");
-            if proj.is_empty() || slug.is_empty() {
+            if proj.is_empty() || slug.is_empty() || parts.next().is_some() {
                 return Err(AppError::bad_request(
-                    "Format target Bitbucket harus PROJECT/repo.",
+                    "Bitbucket target format must be PROJECT/repo.",
                 ));
             }
             format!(
-                "{base}/rest/api/latest/projects/{proj}/repos/{slug}/pull-requests?state=OPEN&limit=10"
+                "{base}/rest/api/latest/projects/{}/repos/{}/pull-requests?state=OPEN&limit=10",
+                encode_segment(proj),
+                encode_segment(slug)
             )
         }
         "ghes" => {
             let mut parts = key.split('/');
             let owner = parts.next().unwrap_or("");
             let repo = parts.next().unwrap_or("");
-            if owner.is_empty() || repo.is_empty() {
+            if owner.is_empty() || repo.is_empty() || parts.next().is_some() {
                 return Err(AppError::bad_request(
-                    "Format target GHES harus owner/repo.",
+                    "GHES target format must be owner/repo.",
                 ));
             }
-            format!("{base}/api/v3/repos/{owner}/{repo}/pulls?state=open&per_page=10")
+            format!(
+                "{base}/api/v3/repos/{}/{}/pulls?state=open&per_page=10",
+                encode_segment(owner),
+                encode_segment(repo)
+            )
         }
-        "checkmarx" => format!("{base}/api/results?scan-id={key}&limit=25"),
-        "confluent" => format!("{base}/topics/{key}"),
+        "checkmarx" => format!("{base}/api/results?scan-id={}&limit=25", encode_segment(key)),
+        "confluent" => format!("{base}/topics/{}", encode_segment(key)),
         _ => {
             return Err(AppError::bad_request(
-                "Konektor tidak mendukung pengambilan evidence.",
+                "Connector does not support evidence retrieval.",
             ));
         }
     };
-    let resp = client
-        .get(&url)
-        .bearer_auth(&token)
+    let resp = apply_auth(client.get(&url), auth_type, &token)
         .send()
         .await
-        .map_err(|_| AppError::bad_request("Gagal menghubungi instance enterprise."))?;
+        .map_err(|_| AppError::bad_request("Failed to connect to enterprise instance."))?;
     if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
         return Err(AppError::forbidden(
-            "Izin baca ditolak oleh instance enterprise.",
+            "Read permission denied by enterprise instance.",
         ));
     }
     if !resp.status().is_success() {
         return Err(AppError::bad_request(format!(
-            "Instance mengembalikan HTTP {}.",
+            "Instance returned HTTP {}.",
             resp.status()
         )));
     }
-    let text = resp.text().await.unwrap_or_default();
+    let text = crate::body_limited(resp, 2_000_000).await?;
     let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
     let (formatted, mut meta) = match kind {
         "bamboo" => format_bamboo_summary(&parsed, key),
@@ -596,9 +621,9 @@ pub async fn confluent_metadata(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=? AND kind='confluent'",
             &[json!(connector_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Konektor Confluent tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Confluent connector not found."))?;
     if row["enabled"].as_i64().unwrap_or(1) == 0 {
-        return Err(AppError::bad_request("Konektor Confluent dinonaktifkan."));
+        return Err(AppError::bad_request("Confluent connector is disabled."));
     }
     let token = state.db.decrypt(
         row["token_encrypted"].as_str().unwrap_or(""),
@@ -606,20 +631,20 @@ pub async fn confluent_metadata(
         row["token_auth_tag"].as_str().unwrap_or(""),
     )?;
     let base = row["base_url"].as_str().unwrap_or("");
-    let client = http_client(row["insecure_tls"].as_i64().unwrap_or(0) != 0)?;
-    let resp = client
-        .get(format!("{base}/topics"))
-        .bearer_auth(&token)
+    let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
+    let client = http_client_for(&row)?;
+    let resp = apply_auth(client.get(format!("{base}/topics")), auth_type, &token)
         .send()
         .await
-        .map_err(|_| AppError::bad_request("Gagal mengambil metadata topic Confluent."))?;
+        .map_err(|_| AppError::bad_request("Failed to fetch Confluent topic metadata."))?;
     if !resp.status().is_success() {
         return Err(AppError::bad_request(format!(
-            "Confluent merespons HTTP {}.",
+            "Confluent returned HTTP {}.",
             resp.status()
         )));
     }
-    let topics: Value = resp.json().await.unwrap_or_else(|_| json!([]));
+    let text = crate::body_limited(resp, 2_000_000).await?;
+    let topics: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!([]));
     Ok(Json(json!({ "topics": topics })))
 }
 
@@ -647,14 +672,14 @@ pub async fn save_jira_draft(
             "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Evidence Case tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
     let summary = body
         .get("summary")
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
     if summary.is_empty() {
-        return Err(AppError::bad_request("Ringkasan draft Jira wajib diisi."));
+        return Err(AppError::bad_request("Jira draft summary is required."));
     }
     let project_key = body
         .get("projectKey")
@@ -710,7 +735,7 @@ pub async fn save_jira_draft(
             "SELECT * FROM jira_drafts WHERE id=? AND user_id=?",
             &[json!(draft_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::internal("Draft Jira tidak tersimpan."))?;
+        .ok_or_else(|| AppError::internal("Failed to save Jira draft."))?;
     Ok(Json(json!({ "draft": draft })))
 }
 
@@ -726,7 +751,7 @@ pub async fn submit_jira_draft(
             "SELECT * FROM jira_drafts WHERE id=? AND case_id=? AND user_id=?",
             &[json!(draft_id), json!(case_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Draft Jira tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Jira draft not found."))?;
     if let Some(existing_key) = draft["issue_key"].as_str().filter(|s| !s.is_empty()) {
         return Ok(Json(json!({
             "issueKey": existing_key,
@@ -736,16 +761,16 @@ pub async fn submit_jira_draft(
     let connector_id = body
         .get("connectorId")
         .and_then(Value::as_str)
-        .ok_or_else(|| AppError::bad_request("Konektor Jira wajib dipilih."))?;
+        .ok_or_else(|| AppError::bad_request("Jira connector is required."))?;
     let conn = state
         .db
         .one(
             "SELECT * FROM pilot_connectors WHERE id=? AND user_id=? AND kind='jira'",
             &[json!(connector_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Konektor Jira tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Jira connector not found."))?;
     if conn["enabled"].as_i64().unwrap_or(1) == 0 {
-        return Err(AppError::bad_request("Konektor Jira dinonaktifkan."));
+        return Err(AppError::bad_request("Jira connector is disabled."));
     }
     let token = state.db.decrypt(
         conn["token_encrypted"].as_str().unwrap_or(""),
@@ -755,7 +780,7 @@ pub async fn submit_jira_draft(
     let project_key = draft["project_key"].as_str().unwrap_or("").trim();
     if project_key.is_empty() {
         return Err(AppError::bad_request(
-            "Project key Jira wajib diisi sebelum submit.",
+            "Jira project key is required before submitting.",
         ));
     }
     let payload = json!({
@@ -774,14 +799,13 @@ pub async fn submit_jira_draft(
         "{}/rest/api/2/issue",
         conn["base_url"].as_str().unwrap_or("")
     );
-    let client = http_client(conn["insecure_tls"].as_i64().unwrap_or(0) != 0)?;
-    let resp = client
-        .post(&url)
-        .bearer_auth(&token)
+    let auth_type = conn["auth_type"].as_str().unwrap_or("bearer");
+    let client = http_client_for(&conn)?;
+    let resp = apply_auth(client.post(&url), auth_type, &token)
         .json(&payload)
         .send()
         .await
-        .map_err(|_| AppError::bad_request("Gagal mengirim draft ke Jira."))?;
+        .map_err(|_| AppError::bad_request("Failed to submit draft to Jira."))?;
     if !resp.status().is_success() {
         let status = resp.status();
         state.db.execute(
@@ -789,7 +813,7 @@ pub async fn submit_jira_draft(
             &[json!(draft_id), json!(user.id)],
         )?;
         return Err(AppError::bad_request(format!(
-            "Submit Jira gagal (HTTP {status})."
+            "Jira submission failed (HTTP {status})."
         )));
     }
     let resp_json: Value = resp.json().await.unwrap_or_else(|_| json!({}));

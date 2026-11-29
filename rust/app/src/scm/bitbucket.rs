@@ -14,7 +14,7 @@ const MAX_BODY: u64 = 2 * 1024 * 1024;
 fn invalid_data() -> AppError {
     AppError::new(
         StatusCode::BAD_GATEWAY,
-        "Respons Bitbucket Data Center tidak valid.",
+        "Invalid Bitbucket Data Center response.",
     )
 }
 
@@ -115,7 +115,7 @@ impl Bitbucket {
         };
         if !matches!(tail, [] | ["overview" | "diff" | "commits" | "activity"]) {
             return Err(AppError::bad_request(
-                "Path pull request Bitbucket tidak valid.",
+                "Invalid Bitbucket pull request path.",
             ));
         }
         PullRef {
@@ -157,14 +157,14 @@ impl Bitbucket {
                 if detail.contains("certificate") || detail.contains("tls") {
                     return AppError::new(
                         StatusCode::BAD_GATEWAY,
-                        "Verifikasi TLS Bitbucket gagal. Periksa CA perusahaan.",
+                        "Bitbucket TLS verification failed. Check the enterprise CA.",
                     );
                 }
                 source = cause.source();
             }
             AppError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Bitbucket tidak dapat dijangkau.",
+                "Bitbucket is unreachable.",
             )
         };
         let mut response = self
@@ -182,20 +182,20 @@ impl Bitbucket {
             let (code, message) = match status {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (
                     StatusCode::FORBIDDEN,
-                    "Bitbucket menolak akses. Periksa PAT dan izin baca repository.",
+                    "Bitbucket denied access. Check your PAT and repository read permissions.",
                 ),
                 StatusCode::NOT_FOUND => (
                     status,
-                    "Data Bitbucket tidak ditemukan atau berada di luar akses token.",
+                    "Bitbucket data not found or outside token access.",
                 ),
-                StatusCode::TOO_MANY_REQUESTS => (status, "Batas permintaan Bitbucket tercapai."),
+                StatusCode::TOO_MANY_REQUESTS => (status, "Bitbucket rate limit reached."),
                 status if status.is_redirection() => (
                     StatusCode::BAD_GATEWAY,
-                    "Redirect Bitbucket ditolak. Periksa base URL kanonis.",
+                    "Bitbucket redirect rejected. Check the canonical base URL.",
                 ),
                 _ => (
                     StatusCode::BAD_GATEWAY,
-                    "Bagian ini gagal dimuat dari Bitbucket.",
+                    "Failed to load this section from Bitbucket.",
                 ),
             };
             return Err(AppError::new(code, message));
@@ -280,7 +280,7 @@ impl Bitbucket {
             )
         } else {
             return Err(AppError::bad_request(
-                "Kursor antrean Bitbucket tidak valid.",
+                "Invalid Bitbucket queue cursor.",
             ));
         };
         let results = tokio::join!(
@@ -394,7 +394,7 @@ impl Bitbucket {
             Section::Files => {
                 if start != 0 {
                     return Err(AppError::bad_request(
-                        "Daftar perubahan Bitbucket tersedia dalam satu halaman.",
+                        "Bitbucket changed files list fits on a single page.",
                     ));
                 }
                 self.changes(&path).await?
@@ -409,7 +409,7 @@ impl Bitbucket {
                     &format!(
                         "{}/commits/{head}/builds",
                         repo_path(&source.ok_or_else(|| AppError::not_found(
-                            "Repository asal commit Bitbucket tidak tersedia."
+                            "Bitbucket commit source repository unavailable."
                         ))?)
                     ),
                     start,
@@ -494,7 +494,7 @@ impl Bitbucket {
         require_revision(&self.pull(reference.clone()).await?, head, base)?;
         let path = pull_path(reference);
         if page != 1 {
-            return Err(AppError::bad_request("Halaman file Bitbucket tidak valid."));
+            return Err(AppError::bad_request("Invalid Bitbucket file page."));
         }
         let changes = self.changes(&path).await?;
         let meta = changes
@@ -502,7 +502,7 @@ impl Bitbucket {
             .iter()
             .filter_map(change_meta)
             .find(|item| item.path == file)
-            .ok_or_else(|| AppError::not_found("File tidak ada pada halaman perubahan ini."))?;
+            .ok_or_else(|| AppError::not_found("File does not exist on this changed-files page."))?;
         let file = self.file_diff(&path, meta, page, head).await?;
         require_revision(&self.pull(reference.clone()).await?, head, base)?;
         Ok(file)
@@ -563,7 +563,7 @@ fn offset(page: u32) -> Result<u32, AppError> {
     (1..=MAX_OFFSET + 1)
         .contains(&page)
         .then(|| page - 1)
-        .ok_or_else(|| AppError::bad_request("Kursor bagian Bitbucket tidak valid."))
+        .ok_or_else(|| AppError::bad_request("Invalid Bitbucket section cursor."))
 }
 
 fn page_result(items: Value, next: Option<u32>, partial: bool, head: &str, base: &str) -> Value {
@@ -674,7 +674,7 @@ fn encode_path(file: &str) -> Result<String, AppError> {
         || file.chars().any(|c| c.is_control() || c == '\\')
         || file.split('/').any(|part| matches!(part, "" | "." | ".."))
     {
-        return Err(AppError::bad_request("Path diff Bitbucket tidak valid."));
+        return Err(AppError::bad_request("Invalid Bitbucket diff path."));
     }
     Ok(file
         .split('/')

@@ -18,10 +18,6 @@
 .ai-provider-entry small, .ai-provider-choice small, .ai-field small { display: block; opacity: .73; font-size: .75rem; }
 .ai-provider-entry > svg { flex: none; opacity: .6; }
 .ai-provider-glyph { display: grid; place-content: center; width: 2rem; height: 2rem; flex: none; border: 1px solid var(--ui-border); border-inline-start-width: 3px; border-radius: .45rem; background: var(--ui-surface); }
-.ai-switch { position: relative; width: 2.25rem; height: 1.25rem; border-radius: 99px !important; flex: none; border: 1px solid var(--ui-scroll); background: var(--ui-surface); }
-.ai-switch span { position: absolute; inset-inline-start: .15rem; inset-block-start: .13rem; width: .86rem; height: .86rem; border-radius: 50%; background: var(--ui-scroll); }
-.ai-switch[aria-checked="true"] { background: var(--custom-button,#2563eb); border-color: var(--custom-button,#2563eb); }
-.ai-switch[aria-checked="true"] span { inset-inline-start: 1.05rem; background: var(--custom-button-fg,#fff); }
 .ai-empty { text-align: center; padding: 2.5rem 1rem; }
 .ai-empty svg { margin: 0 auto .65rem; opacity: .7; }
 .ai-empty h3 { font-weight: 650; }

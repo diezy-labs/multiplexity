@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, ChevronRight, Plus, Search, Star, Trash2 } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
+import { AppIcon } from '@/components/ui';
 import { PROVIDERS, validModel, type Connection, type ProviderDefinition, type ProviderModel } from '@/lib/ai/catalog';
 import { enabledProvider, mergeModels, providerFetch, providerSettingsEvent, providerWrite, runtimeConfig, type Identity, type ProbeResult, type ProviderSettings } from '@/lib/ai/provider-settings';
 import AISettingsModal from './AISettingsModal';
@@ -19,7 +19,7 @@ export default function AIProviderSettings() {
     try {
       setSettings(await providerFetch<ProviderSettings>('/api/ai/settings', { signal }));
     } catch (failure) {
-      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : 'Provider tidak dapat dimuat.');
+      if (!signal?.aborted) setError(failure instanceof Error ? failure.message : 'Unable to load providers.');
     }
   }, []);
 
@@ -59,9 +59,9 @@ export default function AIProviderSettings() {
     try {
       const enabled = !enabledProvider(item);
       await providerWrite('/api/ai/settings', { provider: item.provider, enabled }, 'PATCH');
-      await refresh(enabled ? 'Provider diaktifkan.' : 'Provider dinonaktifkan.');
+      await refresh(enabled ? 'Provider enabled.' : 'Provider disabled.');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Status provider gagal disimpan.');
+      setError(failure instanceof Error ? failure.message : 'Failed to save provider status.');
     } finally {
       setPending(false);
     }
@@ -69,17 +69,17 @@ export default function AIProviderSettings() {
 
   return <section className="ai-provider-settings" aria-label="AI Provider">
     <header className="ai-page-heading">
-      <div><h2>AI Provider</h2><p>Kelola koneksi, runtime, dan model untuk Chat dan Code Review.</p></div>
-      <button type="button" className="ai-primary" disabled={!settings || saved.length === PROVIDERS.length} onClick={() => setShowWizard(true)}><Plus size={16} /> Tambah provider</button>
+      <div><h2>AI Provider</h2><p>Manage connections, runtimes, and models for Chat and Code Review.</p></div>
+      <button type="button" className="ai-primary" disabled={!settings || saved.length === PROVIDERS.length} onClick={() => setShowWizard(true)}><AppIcon name="add-small" size={16} /> Add provider</button>
     </header>
     {error && <p role="alert" className="ai-error">{error}</p>}
     {notice && <p role="status" className="ai-probe-ok">{notice}</p>}
-    {!settings && !error && <p role="status" className="ai-muted">Memuat provider…</p>}
-    {!settings && error && <button className="ui-button" type="button" onClick={() => { setError(''); void load(); }}>Coba lagi</button>}
-    {settings && !saved.length && <div className="ai-empty"><Bot size={27} /><h3>Belum ada provider</h3><p>Tambahkan provider untuk memilih model di Chat.</p></div>}
+    {!settings && !error && <p role="status" className="ai-muted">Loading providers…</p>}
+    {!settings && error && <button className="ui-button" type="button" onClick={() => { setError(''); void load(); }}>Retry</button>}
+    {settings && !saved.length && <div className="ai-empty"><AppIcon name="agent" size={27} /><h3>No providers configured</h3><p>Add a provider to select models in Chat.</p></div>}
     {selected && definition && <div className="ai-provider-layout">
-      <aside className="ai-provider-list" aria-label="Provider tersimpan">
-        <h3>Provider <span>{saved.length}</span></h3>
+      <aside className="ai-provider-list" aria-label="Saved providers">
+        <h3>Providers <span>{saved.length}</span></h3>
         {saved.map(item => {
           const entry = PROVIDERS.find(data => data.id === item.provider);
           if (!entry) return null;
@@ -88,18 +88,18 @@ export default function AIProviderSettings() {
           return <div key={item.provider} className="ai-provider-item" data-selected={selected.provider === item.provider}>
             <button type="button" className="ai-provider-entry" aria-current={selected.provider === item.provider ? 'true' : undefined} onClick={() => choose(item.provider)}>
               <span className="ai-provider-glyph" style={item.profile?.color ? { borderInlineStartColor: item.profile.color } : undefined}><ProviderBrandIcon provider={item.provider} size={18} /></span>
-              <span><strong>{label}</strong><small>{!on ? 'Nonaktif' : item.profile?.verified && item.configured ? 'Terverifikasi' : item.configured ? 'Konfigurasi tersimpan' : 'Perlu konfigurasi'}</small></span>
-              <ChevronRight size={14} />
+              <span><strong>{label}</strong><small>{!on ? 'Disabled' : item.profile?.verified && item.configured ? 'Verified' : item.configured ? 'Configured' : 'Needs setup'}</small></span>
+              <AppIcon name="caret-right" size={14} />
             </button>
-            <ProviderSwitch label={`Aktifkan provider ${label}`} enabled={on} disabled={pending} onChange={() => void toggle(item)} />
+            <ProviderSwitch label={`Enable provider ${label}`} enabled={on} disabled={pending} onChange={() => void toggle(item)} />
           </div>;
         })}
       </aside>
       <ProviderDetail key={selected.provider} definition={definition} item={selected} isDefault={settings?.provider === selected.provider && enabledProvider(selected)}
-        onSaved={refresh} onRemove={async () => { choose(); await refresh('Provider dihapus.'); }} />
+        onSaved={refresh} onRemove={async () => { choose(); await refresh('Provider removed.'); }} />
     </div>}
     {showWizard && <AISettingsModal connections={connections} makeDefault={!saved.some(item => item.configured && enabledProvider(item))} onClose={() => setShowWizard(false)}
-      onSaved={provider => { setShowWizard(false); choose(provider); void refresh('Provider ditambahkan.'); }} />}
+      onSaved={provider => { setShowWizard(false); choose(provider); void refresh('Provider added.'); }} />}
   </section>;
 }
 
@@ -132,7 +132,7 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
 
   async function perform(operation: NonNullable<typeof busy>, makeDefault = false) {
     if (controller.current) return;
-    if (operation === 'remove' && !window.confirm(`Hapus konfigurasi ${displayName}?`)) return;
+    if (operation === 'remove' && !window.confirm(`Remove configuration for ${displayName}?`)) return;
     const abort = new AbortController();
     controller.current = abort;
     setBusy(operation);
@@ -159,10 +159,10 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
         if (config.cliPath && result?.executable) setConfig({ ...config, cliPath: result.executable, apiKey: '', clearKey: false });
         else setConfig({ ...config, apiKey: '', clearKey: false });
         setResult(undefined);
-        await onSaved(makeDefault ? 'Provider default diperbarui.' : 'Konfigurasi provider disimpan.');
+        await onSaved(makeDefault ? 'Default provider updated.' : 'Provider configuration saved.');
       }
     } catch (failure) {
-      if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : 'Permintaan provider gagal.');
+      if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : 'Provider request failed.');
     } finally {
       controller.current = null;
       if (!abort.signal.aborted) setBusy(undefined);
@@ -193,45 +193,45 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
   return <form className="ai-provider-detail" onSubmit={event => { event.preventDefault(); if (!saveBlocked) void perform('save'); }}>
     <header className="ai-detail-heading">
       <ProviderBrandIcon provider={item.provider} size={28} />
-      <div><h3>{displayName}</h3><p>{definition.name} · {definition.mode === 'cli' ? 'CLI lokal' : 'API'}</p></div>
-      {isDefault && <span className="ai-badge"><Star size={13} /> Default</span>}
+      <div><h3>{displayName}</h3><p>{definition.name} · {definition.mode === 'cli' ? 'Local CLI' : 'API'}</p></div>
+      {isDefault && <span className="ai-badge"><AppIcon name="star" size={13} /> Default</span>}
     </header>
-    <section className="ai-section" aria-label="Identitas provider">
-      <h4>Identitas</h4>
+    <section className="ai-section" aria-label="Provider identity">
+      <h4>Identity</h4>
       <IdentityFields value={identity} onChange={setIdentity} />
     </section>
-    <section className="ai-section" aria-label="Runtime dan koneksi">
-      <div className="ai-section-heading"><h4>Runtime dan koneksi</h4>{item.profile?.version && <code>{item.profile.version}</code>}</div>
+    <section className="ai-section" aria-label="Runtime and connection">
+      <div className="ai-section-heading"><h4>Runtime &amp; connection</h4>{item.profile?.version && <code>{item.profile.version}</code>}</div>
       <RuntimeFields definition={definition} connection={item} value={config} onChange={next => { setConfig(next); setResult(undefined); setError(''); setNotice(''); }}
         busy={!!busy} testing={busy === 'test'} result={result} onTest={() => void perform('test')} onLogin={() => void perform('login')} />
     </section>
-    <section className="ai-section" aria-label="Model provider">
-      <div className="ai-section-heading"><h4>Model</h4><small>{models.length - disabled.filter(id => models.some(entry => entry.id === id)).length} aktif</small></div>
-      <label className="ai-field"><span>Model default</span><select className="ai-input" disabled={!!busy} value={model} onChange={event => setModel(event.target.value)}>
-        <option value="" disabled={definition.mode === 'cli' && disabled.length > 0 && !!model}>{definition.mode === 'cli' && !disabled.length ? 'Default CLI' : 'Belum dipilih'}</option>
+    <section className="ai-section" aria-label="Provider models">
+      <div className="ai-section-heading"><h4>Models</h4><small>{models.length - disabled.filter(id => models.some(entry => entry.id === id)).length} enabled</small></div>
+      <label className="ai-field"><span>Default model</span><select className="ai-input" disabled={!!busy} value={model} onChange={event => setModel(event.target.value)}>
+        <option value="" disabled={definition.mode === 'cli' && disabled.length > 0 && !!model}>{definition.mode === 'cli' && !disabled.length ? 'CLI default' : 'Not selected'}</option>
         {models.filter(entry => !disabled.includes(entry.id)).map(entry => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
       </select></label>
-      <label className="ai-filter"><Search size={15} /><input aria-label="Filter model" placeholder="Filter model" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <label className="ai-filter"><AppIcon name="search" size={15} /><input aria-label="Filter models" placeholder="Filter models" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <div className="ai-models">
         {filtered.length ? filtered.map(entry => <div key={entry.id} className="ai-model-row">
           <div><strong>{entry.name}</strong><code>{entry.id}</code></div>
-          <ProviderSwitch label={`Aktifkan model ${entry.id}`} enabled={!disabled.includes(entry.id)} disabled={!!busy} onChange={() => toggleModel(entry.id)} />
-        </div>) : <p className="ai-muted">{models.length ? 'Model tidak ditemukan.' : 'Uji koneksi untuk memuat model.'}</p>}
+          <ProviderSwitch label={`Enable model ${entry.id}`} enabled={!disabled.includes(entry.id)} disabled={!!busy} onChange={() => toggleModel(entry.id)} />
+        </div>) : <p className="ai-muted">{models.length ? 'No models found.' : 'Test connection to load models.'}</p>}
       </div>
       <div className="ai-add-model">
-        <input className="ai-input" aria-label="Model ID manual" placeholder="Model ID manual" value={manualModel} maxLength={120} onChange={event => setManualModel(event.target.value)}
+        <input className="ai-input" aria-label="Manual model ID" placeholder="Manual model ID" value={manualModel} maxLength={120} onChange={event => setManualModel(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addModel(); } }} />
-        <button type="button" className="ui-button" disabled={!!busy || models.length >= 300 || !manualModel.trim() || !validModel(manualModel.trim())} onClick={addModel}><Plus size={15} /> Tambah model</button>
+        <button type="button" className="ui-button" disabled={!!busy || models.length >= 300 || !manualModel.trim() || !validModel(manualModel.trim())} onClick={addModel}><AppIcon name="add-small" size={15} /> Add model</button>
       </div>
     </section>
     <footer className="ai-detail-footer">
       {error && <p role="alert" className="ai-error">{error}</p>}
       {notice && <p role="status" className="ai-muted">{notice}</p>}
-      {runtimeChanged && !result && !removeRequiredKey && <p className="ai-muted">Uji koneksi sebelum menyimpan perubahan runtime.</p>}
+      {runtimeChanged && !result && !removeRequiredKey && <p className="ai-muted">Test the connection before saving runtime changes.</p>}
       <div className="ai-actions">
-        <button type="submit" className="ai-primary" disabled={saveBlocked}>Simpan</button>
-        {!isDefault && <button type="button" className="ui-button" disabled={saveBlocked || !online || !item.configured} onClick={() => void perform('save', true)}><Star size={14} /> Jadikan default</button>}
-        <button type="button" className="ai-text-button ai-danger" disabled={!!busy} onClick={() => void perform('remove')}><Trash2 size={14} /> Hapus provider</button>
+        <button type="submit" className="ai-primary" disabled={saveBlocked}>Save</button>
+        {!isDefault && <button type="button" className="ui-button" disabled={saveBlocked || !online || !item.configured} onClick={() => void perform('save', true)}><AppIcon name="star" size={14} /> Set as default</button>}
+        <button type="button" className="ai-text-button ai-danger" disabled={!!busy} onClick={() => void perform('remove')}><AppIcon name="trash" size={14} /> Remove provider</button>
       </div>
     </footer>
   </form>;

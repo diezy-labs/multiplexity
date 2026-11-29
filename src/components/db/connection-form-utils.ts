@@ -11,6 +11,7 @@ export interface ConnectionFormData {
   port: number;
   username: string;
   password: string;
+  sslMode?: string;
 }
 
 export interface ConnectionFormInitialData {
@@ -18,6 +19,7 @@ export interface ConnectionFormInitialData {
   host: string;
   port: number;
   username: string;
+  sslMode?: string;
 }
 
 export interface FieldErrors {

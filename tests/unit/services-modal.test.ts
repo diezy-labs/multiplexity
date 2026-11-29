@@ -32,8 +32,8 @@ describe('ServicesModal Component & Logic', () => {
 
     it('should provide one-click copy buttons for paths', () => {
       expect(modalContent).toContain('navigator.clipboard.writeText');
-      expect(modalContent).toContain('Salin');
-      expect(modalContent).toContain('Tersalin');
+      expect(modalContent).toContain('Copy');
+      expect(modalContent).toContain('Copied');
     });
 
     it('should provide terminal integration button when onOpenTerminal is passed', () => {
@@ -55,7 +55,7 @@ describe('ServicesModal Component & Logic', () => {
     it('should include Services button on VMCard', () => {
       expect(pageContent).toContain('onServices');
       expect(pageContent).toContain('Services');
-      expect(pageContent).toContain('aria-label={`Services for ${vm.label}`}');
+      expect(pageContent).toContain('ariaLabel={`Services for ${vm.label}`}');
     });
 
     it('should render ServicesModal when servicesVm is set', () => {

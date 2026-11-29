@@ -1,4 +1,6 @@
-import { getSSHManager } from '../ssh/ssh-manager';
+export interface SshCommandExecutor {
+  executeCommand(vmId: string, command: string): Promise<string>;
+}
 
 export interface RunningService {
   id: string;
@@ -534,13 +536,16 @@ export function mergeServices(
 }
 
 export class ServiceDetectorImpl implements ServiceDetector {
-  private sshManager: { executeCommand(vmId: string, command: string): Promise<string> };
+  private sshManager?: SshCommandExecutor;
 
-  constructor(sshManager?: { executeCommand(vmId: string, command: string): Promise<string> }) {
-    this.sshManager = sshManager || getSSHManager();
+  constructor(sshManager?: SshCommandExecutor) {
+    this.sshManager = sshManager;
   }
 
   async detectServices(vmId: string): Promise<ServiceScanResult> {
+    if (!this.sshManager) {
+      throw new Error('SSH execution is handled by the Rust backend');
+    }
     const rawOutput = await this.sshManager.executeCommand(vmId, SERVICE_SCAN_SCRIPT);
 
     const netSection = extractSection(rawOutput, '===NET_START===', '===NET_END===');

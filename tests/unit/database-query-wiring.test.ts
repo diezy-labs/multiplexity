@@ -24,7 +24,7 @@ describe('DatabaseManagementPage - Query execution wiring (task 13.2)', () => {
     it('should POST to /api/databases/[id]/query with SQL body', () => {
       expect(pageContent).toContain('`/api/databases/${activeConnectionId}/query`');
       expect(pageContent).toContain("method: 'POST'");
-      expect(pageContent).toContain('body: JSON.stringify({ sql: queryToRun })');
+      expect(pageContent).toContain('body: JSON.stringify({ sql: queryToRun, readOnly })');
     });
 
     it('should not execute if SQL is empty', () => {
@@ -134,7 +134,7 @@ describe('DatabaseManagementPage - Query execution wiring (task 13.2)', () => {
     });
 
     it('should handle export errors', () => {
-      expect(pageContent).toContain("setApiError(err.message || 'Export failed')");
+      expect(pageContent).toContain("setApiError(errMsg(err, 'Export failed'))");
     });
 
     it('should pass handleExportTab to TableTabs component', () => {

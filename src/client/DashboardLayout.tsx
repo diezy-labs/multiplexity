@@ -2,17 +2,9 @@
 import ActionIcon from '@/components/ActionIcon';
 import { useState, lazy, Suspense } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import {
-  Activity,
-  ChevronLeft,
-  Code2,
-  FileSearch,
-  FolderGit2,
-  MessageSquare,
-  LibraryBig,
-  Settings,
-  X,
-} from 'lucide-react';
+import { AppIcon, Skeleton, SnackbarProvider } from '@/components/ui';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import type { McpIconName } from '@/lib/icons/mcp-icons';
 import { useLibraryApps } from '@/components/LibraryProvider';
 import { LIBRARY_APPS, launchUrl } from '@/lib/library';
 import { signOut } from '@/client/auth';
@@ -23,19 +15,24 @@ import BrandMark from '@/components/BrandMark';
 const ChatWorkspace = lazy(() => import('@/components/ChatWorkspace'));
 const SnippetPanel = lazy(() => import('@/components/SnippetPanel'));
 
-const primaryNav = [
-  { href: '/investigate', label: 'Investigate', Icon: FileSearch },
-  { href: '/chat', label: 'Chat', Icon: MessageSquare },
-  { href: '/workspace', label: 'Workspace', Icon: FolderGit2 },
-  { href: '/library', label: 'Library', Icon: LibraryBig },
+const primaryNav: { href: string; label: string; icon: McpIconName }[] = [
+  { href: '/', label: 'Terminal SSH', icon: 'command-line' },
+  { href: '/investigate', label: 'Investigate', icon: 'search' },
+  { href: '/chat', label: 'Chat', icon: 'chats' },
+  { href: '/workspace', label: 'Workspace', icon: 'workspace' },
+  { href: '/library', label: 'Library', icon: 'library' },
 ];
 
-const activityNav = { href: '/activity', label: 'Activity', Icon: Activity };
+const activityNav: { href: string; label: string; icon: McpIconName } = {
+  href: '/activity',
+  label: 'Activity',
+  icon: 'activity',
+};
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { pathname, search } = useLocation();
   const { data } = useLibraryApps();
-  const visibleApps = LIBRARY_APPS.filter(app => data?.apps[app.id]?.enabled);
+  const visibleApps = LIBRARY_APPS.filter(app => data?.apps[app.id]?.enabled && app.id !== 'vm-machines');
   const libraryAppId = new URLSearchParams(search).get('app');
   const activeLibraryShortcut = pathname === '/library' && visibleApps.some(app => app.id === libraryAppId && !('href' in app));
   const [open, setOpen] = useState(false);
@@ -45,7 +42,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const title =
     ({
-      '/': 'Virtual Machines',
+      '/': 'Terminal SSH',
       '/investigate': 'Investigate',
       '/chat': 'Chat',
       '/code-review': 'Code Review',
@@ -55,95 +52,204 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       '/activity': 'Activity',
       '/databases': 'Databases',
       '/konga': 'Konga',
-      '/openshift': 'Openshift',
+      '/openshift': 'OpenShift',
       '/confluent': 'Confluent',
-      '/settings': 'Setting',
+      '/settings': 'Settings',
     } as Record<string, string>)[pathname] || 'Multiplexity';
-  const navClass = (active: boolean) => `flex items-center gap-3 px-3 py-2 rounded-md text-sm ${active ? 'bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'}`;
+
+  const navClass = (active: boolean) =>
+    `flex items-center gap-3 min-h-[36px] px-2.5 py-2 rounded-lg text-[13px] transition-colors ${
+      active
+        ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] font-semibold'
+        : 'text-[var(--ui-text-secondary,var(--ui-text-muted))] hover:bg-[var(--ui-hover)] hover:text-[var(--ui-text)]'
+    }`;
 
   return (
-    <PageActionsContext.Provider value={actionsTarget}>
-      <div className="h-dvh flex overflow-hidden bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 app-shell">
-        <AppearanceProvider />
-        {open && <button type="button" aria-label="Tutup sidebar" className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={() => setOpen(false)} />}
-        <aside className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 transition-all lg:static lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'} ${collapsed ? 'lg:w-14' : 'lg:w-56'} w-56 shrink-0`}>
-          <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-gray-200 dark:border-gray-700">
-            {!collapsed && <span className="inline-flex items-center gap-2 font-semibold text-sm"><BrandMark />Multiplexity</span>}
-            <button type="button" onClick={() => setCollapsed(value => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} className="hidden lg:flex icon-action">
-              <ChevronLeft aria-hidden="true" size={18} strokeWidth={2} className={collapsed ? 'rotate-180' : ''} />
-            </button>
-            <button type="button" aria-label="Close sidebar" onClick={() => setOpen(false)} className="lg:hidden icon-action">
-              <X aria-hidden="true" size={16} strokeWidth={2} />
-            </button>
-          </div>
-          <nav aria-label="Navigasi utama" className="p-2 space-y-1 flex-1 overflow-y-auto">
-            {primaryNav.map(({ href, label, Icon }) => {
-              const active = (pathname === href && !activeLibraryShortcut) || (href === '/workspace' && pathname === '/artifacts');
-              return (
-                <Link key={href} to={href} title={label} aria-current={active ? 'page' : undefined} onClick={() => setOpen(false)} className={navClass(active)}>
-                  <Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-                  {!collapsed && <span>{label}</span>}
-                </Link>
-              );
-            })}
-            {!!visibleApps.length && <div className="border-t border-[var(--ui-border)] pt-2 mt-2">
-              {!collapsed && <p className="px-3 pb-1 text-xs font-medium text-gray-500 dark:text-gray-400">Apps</p>}
-              {visibleApps.map(app => {
-                const href = launchUrl(app, data!.apps[app.id]);
-                const active = 'href' in app ? pathname === app.href : pathname === '/library' && libraryAppId === app.id;
-                return <Link key={app.id} to={href} title={app.name} aria-current={active ? 'page' : undefined} onClick={() => setOpen(false)} className={navClass(active)}>
-                  <app.Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-                  {!collapsed && <span>{app.name}</span>}
-                </Link>;
+    <SnackbarProvider>
+      <PageActionsContext.Provider value={actionsTarget}>
+        <div className="h-dvh flex overflow-hidden bg-[var(--ui-canvas)] text-[var(--ui-text)] app-shell">
+          <AppearanceProvider />
+          {open && (
+            <button
+              type="button"
+              aria-label="Close sidebar"
+              className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+              onClick={() => setOpen(false)}
+            />
+          )}
+          <aside
+            className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] transition-all lg:static lg:translate-x-0 ${
+              open ? 'translate-x-0' : '-translate-x-full'
+            } ${collapsed ? 'lg:w-14' : 'lg:w-64'} w-64 shrink-0`}
+          >
+            <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-[var(--ui-border)]">
+              {!collapsed && (
+                <span className="inline-flex items-center gap-2 font-semibold text-sm tracking-tight">
+                  <BrandMark />
+                  Multiplexity
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setCollapsed(value => !value)}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:flex icon-action"
+              >
+                <AppIcon name={collapsed ? 'sidebar-open' : 'sidebar-close'} size={18} />
+              </button>
+              <button
+                type="button"
+                aria-label="Close sidebar"
+                onClick={() => setOpen(false)}
+                className="lg:hidden icon-action"
+              >
+                <AppIcon name="x" size={16} />
+              </button>
+            </div>
+            <nav aria-label="Main navigation" className="p-2 space-y-0.5 flex-1 overflow-y-auto">
+              {primaryNav.map(({ href, label, icon }) => {
+                const active = (pathname === href && !activeLibraryShortcut) || (href === '/workspace' && pathname === '/artifacts');
+                return (
+                  <Link
+                    key={href}
+                    to={href}
+                    title={label}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => setOpen(false)}
+                    className={navClass(active)}
+                  >
+                    <AppIcon
+                      name={icon}
+                      size={18}
+                      className={active ? 'text-[var(--custom-accent,var(--ui-brand))]' : 'opacity-80'}
+                    />
+                    {!collapsed && <span>{label}</span>}
+                  </Link>
+                );
               })}
-            </div>}
-            <Link to={activityNav.href} title={activityNav.label} aria-current={pathname === activityNav.href ? 'page' : undefined} onClick={() => setOpen(false)} className={navClass(pathname === activityNav.href)}>
-              <activityNav.Icon aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-              {!collapsed && <span>{activityNav.label}</span>}
-            </Link>
-          </nav>
-          <div className="p-2 border-t border-gray-200 dark:border-gray-700">
-            <Link to="/settings" title="Setting" aria-current={pathname === '/settings' ? 'page' : undefined} onClick={() => setOpen(false)} className={navClass(pathname === '/settings')}>
-              <Settings aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-              {!collapsed && <span>Setting</span>}
-            </Link>
-          </div>
-        </aside>
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <PageHeader title={title} actionsRef={setActionsTarget} onMenu={() => setOpen(true)} />
-          <div className="flex-1 min-h-0 flex relative overflow-hidden">
-            <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-5 overflow-auto'}`}>
-              {children}
-            </main>
-            {dock && (
-              <aside aria-label="Panel kanan" className="absolute right-10 inset-y-0 z-20 w-[min(420px,calc(100%-40px))] xl:static xl:w-[400px] shrink-0 border-l border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 flex flex-col min-h-0 shadow-xl xl:shadow-none">
-                <div className="flex justify-between items-center px-3 py-2 border-b border-gray-200 dark:border-gray-700">
-                  <span className="text-xs font-medium">{dock === 'snippets' ? 'Snipet' : 'Chat'}</span>
-                  <button type="button" aria-label="Tutup panel kanan" onClick={() => setDock(null)} className="icon-action text-gray-500">
-                    <X aria-hidden="true" size={16} strokeWidth={2} />
-                  </button>
+              {!!visibleApps.length && (
+                <div className="border-t border-[var(--ui-border)] pt-2 mt-2 space-y-0.5">
+                  {!collapsed && (
+                    <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--ui-text-muted)]">
+                      Apps
+                    </p>
+                  )}
+                  {visibleApps.map(app => {
+                    const href = launchUrl(app, data!.apps[app.id]);
+                    const active = 'href' in app ? pathname === app.href : pathname === '/library' && libraryAppId === app.id;
+                    return (
+                      <Link
+                        key={app.id}
+                        to={href}
+                        title={app.name}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => setOpen(false)}
+                        className={navClass(active)}
+                      >
+                        <AppIcon name={app.icon} size={18} className={active ? 'text-[var(--custom-accent,var(--ui-brand))]' : 'opacity-85'} />
+                        {!collapsed && <span>{app.name}</span>}
+                      </Link>
+                    );
+                  })}
                 </div>
-                <div className="flex-1 min-h-0">
-                  <Suspense fallback={<div role="status" className="p-3 text-sm">Memuat…</div>}>
-                    {dock === 'snippets' ? <SnippetPanel /> : <ChatWorkspace embedded />}
-                  </Suspense>
-                </div>
-              </aside>
-            )}
-            <div aria-label="Sidebar kanan" className="w-10 shrink-0 flex flex-col gap-2 items-center pt-3 pb-3 border-l border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-              <button type="button" title="Snipet" aria-label="Buka Snipet" aria-pressed={dock === 'snippets'} onClick={() => setDock(dock === 'snippets' ? null : 'snippets')} className={`p-2 rounded ${dock === 'snippets' ? 'bg-gray-200 dark:bg-gray-700' : ''}`}>
-                <Code2 aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-              </button>
-              <button type="button" title="Chat kanan" aria-label="Buka Chat kanan" aria-pressed={dock === 'chat'} onClick={() => setDock(dock === 'chat' ? null : 'chat')} className={`p-2 rounded ${dock === 'chat' ? 'bg-gray-200 dark:bg-gray-700' : ''}`}>
-                <MessageSquare aria-hidden="true" className="size-5 shrink-0" strokeWidth={1.7} />
-              </button>
-              <button type="button" aria-label="Logout" title="Logout" onClick={() => void signOut({ callbackUrl: '/login' })} className="mt-auto icon-action">
-                <ActionIcon name="logout" />
-              </button>
+              )}
+              <Link
+                to={activityNav.href}
+                title={activityNav.label}
+                aria-current={pathname === activityNav.href ? 'page' : undefined}
+                onClick={() => setOpen(false)}
+                className={navClass(pathname === activityNav.href)}
+              >
+                <AppIcon
+                  name={activityNav.icon}
+                  size={18}
+                  className={pathname === activityNav.href ? 'text-[var(--custom-accent,var(--ui-brand))]' : 'opacity-80'}
+                />
+                {!collapsed && <span>{activityNav.label}</span>}
+              </Link>
+            </nav>
+            <div className="p-2 border-t border-[var(--ui-border)] space-y-1.5">
+              <div className={collapsed ? 'flex justify-center' : ''}>
+                <ThemeToggle showLabel={!collapsed} />
+              </div>
+              <Link
+                to="/settings"
+                title="Settings"
+                aria-current={pathname === '/settings' ? 'page' : undefined}
+                onClick={() => setOpen(false)}
+                className={navClass(pathname === '/settings')}
+              >
+                <AppIcon
+                  name="settings"
+                  size={18}
+                  className={pathname === '/settings' ? 'text-[var(--custom-accent,var(--ui-brand))]' : 'opacity-80'}
+                />
+                {!collapsed && <span>Settings</span>}
+              </Link>
+            </div>
+          </aside>
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+            <PageHeader title={title} actionsRef={setActionsTarget} onMenu={() => setOpen(true)} />
+            <div className="flex-1 min-h-0 flex relative overflow-hidden">
+              <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
+                {children}
+              </main>
+              {dock && (
+                <aside
+                  aria-label="Right utility panel"
+                  className="absolute right-11 inset-y-0 z-20 w-[min(420px,calc(100%-44px))] xl:static xl:w-[400px] shrink-0 border-l border-[var(--ui-border)] bg-[var(--ui-surface)] flex flex-col min-h-0 shadow-xl xl:shadow-none"
+                >
+                  <div className="flex justify-between items-center px-3 py-2 border-b border-[var(--ui-border)]">
+                    <span className="text-xs font-semibold">{dock === 'snippets' ? 'Snippets' : 'Chat'}</span>
+                    <button type="button" aria-label="Close right panel" onClick={() => setDock(null)} className="icon-action text-[var(--ui-text-muted)]">
+                      <AppIcon name="x" size={16} />
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <Suspense fallback={<div className="p-3"><Skeleton variant="card" label="Loading…" /></div>}>
+                      {dock === 'snippets' ? <SnippetPanel /> : <ChatWorkspace embedded />}
+                    </Suspense>
+                  </div>
+                </aside>
+              )}
+              <div
+                aria-label="Right utility bar"
+                className="w-11 shrink-0 flex flex-col gap-2 items-center pt-3 pb-3 border-l border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]"
+              >
+                <button
+                  type="button"
+                  title="Snippets"
+                  aria-label="Open Snippets"
+                  aria-pressed={dock === 'snippets'}
+                  onClick={() => setDock(dock === 'snippets' ? null : 'snippets')}
+                  className={`icon-action ${dock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                >
+                  <AppIcon name="code" size={18} />
+                </button>
+                <button
+                  type="button"
+                  title="Docked Chat"
+                  aria-label="Open Docked Chat"
+                  aria-pressed={dock === 'chat'}
+                  onClick={() => setDock(dock === 'chat' ? null : 'chat')}
+                  className={`icon-action ${dock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                >
+                  <AppIcon name="chats" size={18} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Sign out"
+                  title="Sign out"
+                  onClick={() => void signOut({ callbackUrl: '/login' })}
+                  className="mt-auto icon-action"
+                >
+                  <ActionIcon name="logout" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </PageActionsContext.Provider>
+      </PageActionsContext.Provider>
+    </SnackbarProvider>
   );
 }

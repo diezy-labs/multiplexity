@@ -1,8 +1,9 @@
 'use client';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Braces, Check, Copy, FileText, Loader2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import Dialog from '@/components/Dialog';
 import Select from '@/components/Select';
+import { AppIcon, Badge, Button } from '@/components/ui';
 import { formatLogsForCopy, parseLogLineForBeautify } from '@/lib/ocp/log-beautifier';
 
 const AIAnalyzeModal = lazy(() => import('./AIAnalyzeModal'));
@@ -54,7 +55,7 @@ export default function OpenshiftLogsModal({
         }),
       });
       const caseData = await created.json();
-      if (!created.ok) throw new Error(caseData.error || 'Gagal membuat kasus.');
+      if (!created.ok) throw new Error(caseData.error || 'Failed to create case.');
       const caseId = caseData.case.id as string;
       const ev = await fetch(`/api/cases/${encodeURIComponent(caseId)}/evidence`, {
         method: 'POST',
@@ -69,10 +70,10 @@ export default function OpenshiftLogsModal({
           content: excerpt,
         }),
       });
-      if (!ev.ok) throw new Error('Gagal menyimpan cuplikan ke kasus.');
+      if (!ev.ok) throw new Error('Failed to save excerpt to case.');
       setSavedCaseId(caseId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan ke kasus.');
+      setError(err instanceof Error ? err.message : 'Failed to save to case.');
     } finally {
       setSavingCase(false);
     }
@@ -94,11 +95,11 @@ export default function OpenshiftLogsModal({
         const res = await fetch(`/api/openshift?${params.toString()}`);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(data.error || `HTTP ${res.status}: Gagal mengambil log.`);
+          throw new Error(data.error || `HTTP ${res.status}: Failed to fetch logs.`);
         }
         setLogs(data.logs || '');
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal mengambil log.');
+        setError(err instanceof Error ? err.message : 'Failed to fetch logs.');
       } finally {
         if (!isSilent) setLoading(false);
       }
@@ -144,28 +145,27 @@ export default function OpenshiftLogsModal({
       <Dialog title={`Logs — ${pod}`} onClose={onClose} className="max-w-5xl">
         <div className="flex flex-col h-[74dvh] min-h-0 -mt-2">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--ui-border)]">
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="p-1.5 rounded-lg bg-blue-500/15 text-blue-400 shrink-0">
-                <FileText aria-hidden="true" size={18} />
+              <span className="p-1.5 rounded-lg bg-[var(--ui-accent-soft)] text-[var(--ui-accent)] shrink-0">
+                <AppIcon name="file" size={18} />
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="font-mono font-semibold text-sm truncate">{pod}</span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 shrink-0">
-                    {project}
-                  </span>
+                  <Badge>{project}</Badge>
                 </div>
-                <p className="text-xs text-gray-500 font-mono truncate">
+                <p className="text-xs text-[var(--ui-text-muted)] font-mono truncate">
                   oc logs {pod} -n {project}{container ? ` -c ${container}` : ''} --tail={tail}
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 cursor-pointer">
+              <label className="flex items-center gap-1.5 text-xs text-[var(--ui-text-muted)] cursor-pointer">
                 <input
                   type="checkbox"
+                  className="ui-checkbox ui-checkbox-sm"
                   checked={autoRefresh}
                   onChange={e => setAutoRefresh(e.target.checked)}
                 />
@@ -188,15 +188,15 @@ export default function OpenshiftLogsModal({
               )}
 
               <Select
-                aria-label="Jumlah baris log"
+                aria-label="Log line limit"
                 value={tail}
                 onChange={e => setTail(e.target.value)}
                 className="ui-field text-xs py-1 px-2.5"
               >
-                <option value="100">100 baris</option>
-                <option value="300">300 baris</option>
-                <option value="500">500 baris</option>
-                <option value="1000">1000 baris</option>
+                <option value="100">100 lines</option>
+                <option value="300">300 lines</option>
+                <option value="500">500 lines</option>
+                <option value="1000">1000 lines</option>
               </Select>
 
               <button
@@ -204,20 +204,20 @@ export default function OpenshiftLogsModal({
                 onClick={() => void fetchLogs(false)}
                 disabled={loading}
                 className="ui-button"
-                title="Refresh log"
-                aria-label="Refresh log"
+                title="Refresh logs"
+                aria-label="Refresh logs"
               >
-                <RefreshCw aria-hidden="true" size={14} className={loading ? 'animate-spin text-blue-400' : ''} />
+                <AppIcon name="reload" size={14} className={loading ? 'animate-spin text-[var(--ui-accent)]' : ''} />
               </button>
 
               <button
                 type="button"
                 aria-pressed={beautify}
                 onClick={() => setBeautify(b => !b)}
-                className={`ui-button ${beautify ? 'border-blue-500/60 bg-blue-500/15 text-blue-300' : ''}`}
-                title="Format JSON logs otomatis"
+                className={`ui-button ${beautify ? 'border-[var(--ui-accent)] bg-[var(--ui-accent-soft)] text-[var(--ui-accent)]' : ''}`}
+                title="Auto-format JSON logs"
               >
-                <Braces aria-hidden="true" size={13} />
+                <AppIcon name="code-brackets" size={13} />
                 <span>Beautify</span>
               </button>
 
@@ -225,10 +225,10 @@ export default function OpenshiftLogsModal({
                 type="button"
                 onClick={handleCopy}
                 className="ui-button"
-                title="Salin seluruh log"
+                title="Copy visible logs"
               >
-                {copied ? <Check aria-hidden="true" size={13} className="text-emerald-400" /> : <Copy aria-hidden="true" size={13} />}
-                <span>{copied ? 'Tersalin' : 'Salin'}</span>
+                <AppIcon name={copied ? 'check' : 'copy'} size={13} className={copied ? 'text-[var(--ui-success-fg)]' : ''} />
+                <span>{copied ? 'Copied' : 'Copy'}</span>
               </button>
 
               <button
@@ -236,38 +236,38 @@ export default function OpenshiftLogsModal({
                 onClick={() => void saveToCase()}
                 disabled={!logs || savingCase}
                 className="ui-button"
-                title="Simpan cuplikan log ke Evidence Case"
+                title="Save log excerpt to an Evidence Case"
               >
-                <FileText aria-hidden="true" size={13} />
-                <span>{savingCase ? 'Menyimpan…' : 'Simpan ke Kasus'}</span>
+                <AppIcon name="file" size={13} />
+                <span>{savingCase ? 'Saving…' : 'Save to Case'}</span>
               </button>
 
               {savedCaseId && (
-                <a href={`/investigate?caseId=${encodeURIComponent(savedCaseId)}`} className="ui-button text-emerald-400">
-                  Buka Kasus
-                </a>
+                <Link to={`/investigate?caseId=${encodeURIComponent(savedCaseId)}`} className="ui-button text-[var(--ui-success-fg)]">
+                  Open Case
+                </Link>
               )}
 
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="primary"
+                leadingIcon={<AppIcon name="extended-thinking" size={13} />}
                 onClick={() => setShowAIModal(true)}
                 disabled={!logs}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-purple-900/60 hover:bg-purple-800 text-purple-200 border border-purple-700 disabled:opacity-40"
-                title="Analisis error dengan AI"
+                title="Analyze errors with AI"
               >
-                <Sparkles aria-hidden="true" size={13} />
-                <span>AI Analyze</span>
-              </button>
+                AI Analyze
+              </Button>
             </div>
           </div>
 
           {/* Search bar */}
-          <div className="py-2 border-b border-gray-200 dark:border-gray-700 flex items-center gap-2">
-            <Search aria-hidden="true" size={14} className="text-gray-400 shrink-0" />
+          <div className="py-2 border-b border-[var(--ui-border)] flex items-center gap-2">
+            <AppIcon name="search" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
             <input
               type="text"
-              aria-label="Cari kata kunci dalam log"
-              placeholder="Cari kata kunci dalam log (contoh: error, panic, failed, status)…"
+              aria-label="Search keywords in logs"
+              placeholder="Search keywords in logs (e.g. error, panic, failed, status)…"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full bg-transparent text-xs focus:outline-none"
@@ -276,7 +276,7 @@ export default function OpenshiftLogsModal({
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="text-xs text-gray-400 hover:text-gray-200 shrink-0"
+                className="text-xs text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] shrink-0"
               >
                 Clear
               </button>
@@ -286,24 +286,24 @@ export default function OpenshiftLogsModal({
           {/* Log Viewer */}
           <div
             ref={logContainerRef}
-            className="flex-1 min-h-0 overflow-y-auto p-3 my-2 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-950 font-mono text-xs leading-relaxed select-text"
+            className="flex-1 min-h-0 overflow-y-auto p-3 my-2 rounded-xl border border-[var(--ui-border)] bg-[#0c0c0d] text-neutral-200 font-mono text-xs leading-relaxed select-text"
           >
             {loading && !logs && (
-              <div className="flex flex-col items-center justify-center py-20 text-gray-400 gap-2">
-                <Loader2 aria-hidden="true" size={22} className="animate-spin text-blue-400" />
-                <span>Mengambil log dari {pod}…</span>
+              <div className="flex flex-col items-center justify-center py-20 text-neutral-400 gap-2">
+                <AppIcon name="reload" size={22} className="animate-spin text-[var(--ui-accent)]" />
+                <span>Fetching logs from {pod}…</span>
               </div>
             )}
 
             {!loading && error && (
-              <div role="alert" className="p-4 text-red-400 bg-red-950/40 border border-red-900 rounded-lg">
-                Gagal memuat log: {error}
+              <div role="alert" className="p-4 text-[var(--ui-danger-fg)] bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] rounded-lg">
+                Failed to load logs: {error}
               </div>
             )}
 
             {!loading && !error && filteredLogLines.length === 0 && (
-              <div className="text-gray-500 text-center py-10 italic">
-                Tidak ada log yang ditemukan.
+              <div className="text-neutral-400 text-center py-10 italic">
+                No matching logs found.
               </div>
             )}
 
@@ -317,22 +317,22 @@ export default function OpenshiftLogsModal({
                       ? 'text-yellow-400'
                       : parsed.level === 'info'
                         ? 'text-sky-300'
-                        : 'text-gray-300';
+                        : 'text-neutral-300';
 
                 if (parsed.kind === 'json') {
                   return (
-                    <div key={idx} className={`my-1 rounded-lg border border-gray-800 p-2 ${color}`}>
+                    <div key={idx} className={`my-1 rounded-lg border border-neutral-800 p-2 ${color}`}>
                       {(parsed.prefix || parsed.tags.length > 0) && (
                         <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] opacity-80">
                           {parsed.prefix && <span>{parsed.prefix}</span>}
                           {parsed.tags.map(tag => (
-                            <span key={tag} className="rounded bg-gray-800 px-1.5 py-0.5 text-gray-200">
+                            <span key={tag} className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-200">
                               {tag}
                             </span>
                           ))}
                         </div>
                       )}
-                      <pre className="whitespace-pre-wrap break-all text-gray-200">{parsed.formattedJson}</pre>
+                      <pre className="whitespace-pre-wrap break-all text-neutral-200">{parsed.formattedJson}</pre>
                     </div>
                   );
                 }
@@ -343,8 +343,8 @@ export default function OpenshiftLogsModal({
               return (
                 <div
                   key={idx}
-                  className={`py-0.5 px-1.5 rounded hover:bg-gray-800/60 whitespace-pre-wrap break-all ${
-                    isError ? 'text-red-400 bg-red-950/20' : isWarn ? 'text-yellow-400' : 'text-gray-300'
+                  className={`py-0.5 px-1.5 rounded hover:bg-neutral-800/60 whitespace-pre-wrap break-all ${
+                    isError ? 'text-red-400 bg-red-950/20' : isWarn ? 'text-yellow-400' : 'text-neutral-300'
                   }`}
                 >
                   {line}
@@ -354,11 +354,11 @@ export default function OpenshiftLogsModal({
           </div>
 
           {/* Footer */}
-          <div className="pt-2 border-t border-gray-200 dark:border-gray-700 text-xs text-gray-500 flex items-center justify-between">
-            <span>Menampilkan {filteredLogLines.length} baris log</span>
-            <button type="button" onClick={onClose} className="ui-button">
-              Tutup
-            </button>
+          <div className="pt-2 border-t border-[var(--ui-border)] text-xs text-[var(--ui-text-muted)] flex items-center justify-between">
+            <span>Showing {filteredLogLines.length} log lines</span>
+            <Button size="sm" onClick={onClose}>
+              Close
+            </Button>
           </div>
         </div>
       </Dialog>

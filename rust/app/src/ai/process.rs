@@ -126,7 +126,7 @@ pub async fn run(
     }
     let mut child = command
         .spawn()
-        .map_err(|_| AppError::bad_request("CLI tidak dapat dijalankan. Periksa executable."))?;
+        .map_err(|_| AppError::bad_request("Unable to start CLI process. Check the executable."))?;
     let mut tree = ProcessTree {
         pid: child.id(),
         armed: true,
@@ -134,15 +134,15 @@ pub async fn run(
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| AppError::internal("CLI stdin tidak tersedia."))?;
+        .ok_or_else(|| AppError::internal("CLI stdin unavailable."))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| AppError::internal("CLI stdout tidak tersedia."))?;
+        .ok_or_else(|| AppError::internal("CLI stdout unavailable."))?;
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| AppError::internal("CLI stderr tidak tersedia."))?;
+        .ok_or_else(|| AppError::internal("CLI stderr unavailable."))?;
     let read = async {
         let mut reader = BufReader::new(stdout.take(2 * 1024 * 1024 + 1));
         let mut output = Vec::new();
@@ -152,12 +152,12 @@ pub async fn run(
             let read = reader
                 .read_until(b'\n', &mut line)
                 .await
-                .map_err(|_| AppError::internal("Stream CLI terputus."))?;
+                .map_err(|_| AppError::internal("CLI stream disconnected."))?;
             if read == 0 {
                 break;
             }
             if output.len() + line.len() > 2 * 1024 * 1024 {
-                return Err(AppError::bad_request("Output CLI terlalu besar."));
+                return Err(AppError::bad_request("CLI output too large."));
             }
             if let Ok(event) = serde_json::from_slice::<Value>(&line) {
                 decode_cli(provider, &event, &mut texts, &observer).await;
@@ -165,7 +165,7 @@ pub async fn run(
             output.extend(line);
         }
         String::from_utf8(output)
-            .map_err(|_| AppError::bad_request("Encoding output CLI tidak valid."))
+            .map_err(|_| AppError::bad_request("Invalid CLI output encoding."))
     };
     let errors = async {
         let mut bytes = Vec::new();
@@ -173,7 +173,7 @@ pub async fn run(
             .take(2 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .await
-            .map_err(|_| AppError::internal("Stream CLI terputus."))?;
+            .map_err(|_| AppError::internal("CLI stream disconnected."))?;
         Ok::<_, AppError>(bytes)
     };
     let write = async move {
@@ -182,10 +182,10 @@ pub async fn run(
         drop(stdin);
     };
     let result = tokio::select! {
-        _=cancel.cancelled()=>Err(AppError::bad_request("Permintaan dibatalkan.")),
+        _=cancel.cancelled()=>Err(AppError::bad_request("Request cancelled.")),
         _=tokio::time::sleep(timeout)=>Err(AppError::bad_request("CLI timeout.")),
-        result=async { let (output,errors,_,status)=tokio::join!(read,errors,write,child.wait()); let output=output?;let errors=errors?;let status=status.map_err(|_|AppError::internal("CLI berhenti tanpa status."))?;
-            if !status.success() && !capture_help {return Err(AppError::bad_request(format!("CLI gagal (exit {}). Periksa login, versi, model dan izin CLI.",status.code().unwrap_or(-1))));}
+        result=async { let (output,errors,_,status)=tokio::join!(read,errors,write,child.wait()); let output=output?;let errors=errors?;let status=status.map_err(|_|AppError::internal("CLI exited without a status code."))?;
+            if !status.success() && !capture_help {return Err(AppError::bad_request(format!("CLI failed (exit {}). Check CLI login, version, model, and permissions.",status.code().unwrap_or(-1))));}
             Ok(if capture_help {output+&String::from_utf8_lossy(&errors)} else {output})
         }=>result
     };
@@ -267,7 +267,7 @@ pub async fn codex_models(
     }
     let mut child = command
         .spawn()
-        .map_err(|_| AppError::bad_request("Codex app-server tidak dapat dijalankan."))?;
+        .map_err(|_| AppError::bad_request("Unable to start Codex app-server."))?;
     let mut tree = ProcessTree {
         pid: child.id(),
         armed: true,
@@ -275,13 +275,13 @@ pub async fn codex_models(
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| AppError::internal("CLI stdin tidak tersedia."))?;
+        .ok_or_else(|| AppError::internal("CLI stdin unavailable."))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| AppError::internal("CLI stdout tidak tersedia."))?;
+        .ok_or_else(|| AppError::internal("CLI stdout unavailable."))?;
     let work = async {
-        stdin.write_all(format!("{}\n",json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"multiplexity","version":"0.3.0"},"capabilities":{"experimentalApi":false}}})).as_bytes()).await.map_err(|_|AppError::bad_request("Inisialisasi Codex gagal."))?;
+        stdin.write_all(format!("{}\n",json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"multiplexity","version":"0.3.0"},"capabilities":{"experimentalApi":false}}})).as_bytes()).await.map_err(|_|AppError::bad_request("Failed to initialize Codex."))?;
         let mut reader = BufReader::new(stdout);
         let mut total = 0;
         loop {
@@ -289,17 +289,17 @@ pub async fn codex_models(
             let n = reader
                 .read_line(&mut line)
                 .await
-                .map_err(|_| AppError::bad_request("Stream model Codex terputus."))?;
+                .map_err(|_| AppError::bad_request("Codex model stream disconnected."))?;
             total += n;
             if n == 0 || total > 1024 * 1024 {
-                return Err(AppError::bad_request("Daftar model Codex tidak tersedia."));
+                return Err(AppError::bad_request("Codex model list unavailable."));
             }
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
             if message["id"] == 1 {
                 if message.get("error").is_some() {
-                    return Err(AppError::bad_request("Inisialisasi Codex gagal."));
+                    return Err(AppError::bad_request("Failed to initialize Codex."));
                 }
                 stdin
                     .write_all(
@@ -311,11 +311,11 @@ pub async fn codex_models(
                         .as_bytes(),
                     )
                     .await
-                    .map_err(|_| AppError::bad_request("Permintaan model Codex gagal."))?;
+                    .map_err(|_| AppError::bad_request("Codex model list request failed."))?;
             }
             if message["id"] == 2 {
                 let list = message["result"]["data"].as_array().ok_or_else(|| {
-                    AppError::bad_request("Daftar model Codex tidak tersedia. Periksa login CLI.")
+                    AppError::bad_request("Codex model list unavailable. Check CLI login.")
                 })?;
                 return Ok(list
                     .iter()
@@ -331,7 +331,7 @@ pub async fn codex_models(
             }
         }
     };
-    let result = tokio::select! {_=cancel.cancelled()=>Err(AppError::bad_request("Permintaan dibatalkan.")),_=tokio::time::sleep(Duration::from_secs(20))=>Err(AppError::bad_request("Daftar model Codex timeout.")),value=work=>value};
+    let result = tokio::select! {_=cancel.cancelled()=>Err(AppError::bad_request("Request cancelled.")),_=tokio::time::sleep(Duration::from_secs(20))=>Err(AppError::bad_request("Codex model list timed out.")),value=work=>value};
     stop_process(&mut child).await;
     tree.armed = false;
     result

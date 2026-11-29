@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Copy, X } from 'lucide-react';
+import { AppIcon, Button, PanelTabs } from '@/components/ui';
 import { expandNestedJsonStrings, stripAnsiCodes } from '@/lib/toolbox/utils';
 
 const expandJsonStrings = expandNestedJsonStrings;
@@ -20,7 +20,7 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
     const clean = stripAnsiCodes(rawText).trim();
 
     // Try to find and format JSON objects in the text
-    const results: { type: 'json' | 'text'; content: any }[] = [];
+    const results: ({ type: 'json'; content: unknown } | { type: 'text'; content: string })[] = [];
     const lines = clean.split('\n');
 
     for (const line of lines) {
@@ -73,47 +73,37 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/60" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-3xl max-h-[85vh] bg-gray-800 border border-gray-700 rounded-lg shadow-xl flex flex-col">
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} aria-hidden="true" />
+      <div role="dialog" aria-modal="true" className="relative w-full max-w-3xl max-h-[85vh] ui-dialog rounded-2xl flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-700">
-          <h2 className="text-lg font-semibold text-gray-100">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)]">
+          <h2 className="text-lg font-semibold">
             Prettify Log
           </h2>
           <div className="flex items-center gap-2">
             {/* View toggle */}
-            <div className="flex rounded-md overflow-hidden border border-gray-600">
-              <button
-                type="button"
-                onClick={() => setViewMode('pretty')}
-                className={`px-3 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'pretty' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:text-gray-200'
-                }`}
-              >
-                Pretty
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('raw')}
-                className={`px-3 py-1 text-xs font-medium transition-colors ${
-                  viewMode === 'raw' ? 'bg-blue-600 text-white' : 'bg-gray-700 text-gray-400 hover:text-gray-200'
-                }`}
-              >
-                Raw
-              </button>
-            </div>
+            <PanelTabs
+              ariaLabel="Prettify view mode"
+              size="sm"
+              value={viewMode}
+              onChange={setViewMode}
+              tabs={[
+                { id: 'pretty', label: 'Pretty' },
+                { id: 'raw', label: 'Raw' },
+              ]}
+            />
             {/* Copy */}
-            <button
+            <Button
               type="button"
+              size="sm"
+              leadingIcon={<AppIcon name="copy" size={13} />}
               onClick={copyToClipboard}
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-gray-300 bg-gray-700 hover:bg-gray-600 rounded-md transition-colors"
             >
-              <Copy aria-hidden="true" size={13} />
               Copy
-            </button>
+            </Button>
             {/* Close */}
-            <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-200" aria-label="Close">
-              <X aria-hidden="true" className="size-5" />
+            <button type="button" onClick={onClose} className="icon-action text-[var(--ui-text-muted)]" aria-label="Close">
+              <AppIcon name="x" size={18} />
             </button>
           </div>
         </div>
@@ -121,7 +111,7 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
         {/* Content */}
         <div className="flex-1 overflow-auto p-4">
           {viewMode === 'raw' ? (
-            <pre className="text-xs text-gray-300 font-mono whitespace-pre-wrap break-all">
+            <pre className="text-xs font-mono whitespace-pre-wrap break-all">
               {rawText}
             </pre>
           ) : (
@@ -129,16 +119,16 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
               {formatted.map((block, i) => (
                 <div key={i}>
                   {block.type === 'json' ? (
-                    <pre className="text-xs font-mono bg-gray-900 rounded-md p-3 border border-gray-700 overflow-x-auto whitespace-pre-wrap">
+                    <pre className="text-xs font-mono bg-[var(--ui-surface-muted)] rounded-xl p-3 border border-[var(--ui-border)] overflow-x-auto whitespace-pre-wrap">
                       <JsonHighlight json={JSON.stringify(block.content, null, 2)} />
                     </pre>
                   ) : (
-                    <p className="text-xs text-gray-400 font-mono">{block.content}</p>
+                    <p className="text-xs text-[var(--ui-text-muted)] font-mono">{String(block.content)}</p>
                   )}
                 </div>
               ))}
               {formatted.length === 0 && (
-                <p className="text-sm text-gray-500">No content to display</p>
+                <p className="text-sm text-[var(--ui-text-muted)]">No content to display</p>
               )}
             </div>
           )}
@@ -157,7 +147,7 @@ function JsonHighlight({ json }: { json: string }) {
     .replace(/:\s*"([^"]*)"(,?)/g, ': <span class="text-green-400">"$1"</span>$2') // string values
     .replace(/:\s*(\d+\.?\d*)(,?)/g, ': <span class="text-yellow-400">$1</span>$2') // numbers
     .replace(/:\s*(true|false)(,?)/g, ': <span class="text-purple-400">$1</span>$2') // booleans
-    .replace(/:\s*(null)(,?)/g, ': <span class="text-gray-500">$1</span>$2'); // null
+    .replace(/:\s*(null)(,?)/g, ': <span class="text-[var(--ui-text-muted)]">$1</span>$2'); // null
 
-  return <code dangerouslySetInnerHTML={{ __html: highlighted }} className="text-gray-300" />;
+  return <code dangerouslySetInnerHTML={{ __html: highlighted }} />;
 }

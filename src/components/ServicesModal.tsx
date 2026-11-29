@@ -1,14 +1,16 @@
 'use client';
-import ConfirmDialog from './ConfirmDialog';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import type { RunningService, ServiceScanResult } from '@/lib/services/service-detector';
 import type { GitRepoInfo } from '@/lib/services/git-manager';
+import { AppIcon, Badge, Button, IconButton } from '@/components/ui';
+import ConfirmDialog from './ConfirmDialog';
 import VMResourceBar from './VMResourceBar';
 import ServiceLogsModal from './ServiceLogsModal';
 import FileEditorModal from './FileEditorModal';
 import { useCardOrder } from '@/hooks/useCardOrder';
-import { Link } from 'react-router-dom';
+import { executeOpsAction, requestOpsPreview } from '@/lib/ops-preview';
 
 interface ServicesModalProps {
   vmId: string;
@@ -36,9 +38,6 @@ interface FileItem {
   isCode?: boolean;
 }
 
-/**
- * Inline Port Tester Pill
- */
 function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<PortTestResult | null>(null);
@@ -57,7 +56,7 @@ function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
         setResult(data);
       }
     } catch {
-      // Ignore
+      // Ignore transient network errors
     } finally {
       setTesting(false);
     }
@@ -65,36 +64,42 @@ function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
 
   return (
     <span className="inline-flex items-center gap-1">
-      <span className="text-xs px-2 py-0.5 rounded-md font-mono font-semibold bg-green-100 dark:bg-green-900/60 text-green-700 dark:text-green-300">
-        :{port}
-      </span>
+      <Badge tone="success" className="font-mono">:{port}</Badge>
       <button
+        type="button"
         onClick={testPort}
         disabled={testing}
-        className="px-1.5 py-0.5 text-[11px] rounded bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 font-medium transition-colors"
-        title={`Ping HTTP test ke port :${port}`}
+        className="px-1.5 py-0.5 text-[11px] rounded border border-[var(--ui-border)] bg-[var(--ui-surface-muted)] hover:bg-[var(--ui-hover)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] font-medium transition-colors inline-flex items-center gap-1"
+        title={`Run HTTP ping test on port :${port}`}
       >
-        {testing ? '⏳' : result ? (result.reachable ? '🟢' : '🔴') : '⚡ Ping'}
+        <AppIcon
+          name={testing ? 'reload' : result ? (result.reachable ? 'check' : 'x') : 'activity'}
+          size={11}
+          className={
+            testing
+              ? 'animate-spin'
+              : result
+              ? result.reachable
+                ? 'text-[var(--ui-success-fg)]'
+                : 'text-[var(--ui-danger-fg)]'
+              : ''
+          }
+        />
+        <span>Ping</span>
       </button>
       {result && (
-        <span
-          className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
-            result.httpCode >= 200 && result.httpCode < 400
-              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-              : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-          }`}
+        <Badge
+          tone={result.httpCode >= 200 && result.httpCode < 400 ? 'success' : 'warning'}
+          className="font-mono text-[10px]"
           title={`Status: ${result.status} (${result.responseTimeMs}ms)`}
         >
           {result.httpCode > 0 ? `${result.httpCode} (${result.responseTimeMs}ms)` : 'Timeout'}
-        </span>
+        </Badge>
       )}
     </span>
   );
 }
 
-/**
- * Git Info & Quick Pull Block
- */
 function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }) {
   const [gitInfo, setGitInfo] = useState<GitRepoInfo | null>(null);
   const [loading, setLoading] = useState(false);
@@ -111,7 +116,7 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
         setGitInfo(data);
       }
     } catch {
-      // Ignore
+      // Ignore unavailable git metadata
     } finally {
       setLoading(false);
     }
@@ -132,17 +137,17 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
         body: JSON.stringify({ path: workingDir }),
       });
       const data = await res.json();
-      setPullResult(data.output || (data.success ? 'Git pull berhasil' : 'Git pull gagal'));
+      setPullResult(data.output || (data.success ? 'Git pull succeeded' : 'Git pull failed'));
       fetchGitInfo();
-    } catch (err: any) {
-      setPullResult(`Error: ${err.message}`);
+    } catch (err: unknown) {
+      setPullResult(`Error: ${err instanceof Error ? err.message : 'Git pull failed'}`);
     } finally {
       setPulling(false);
     }
   };
 
   if (loading) {
-    return <span className="text-[11px] text-gray-400">Mengecek Git...</span>;
+    return <span className="text-[11px] text-[var(--ui-text-muted)]">Checking Git...</span>;
   }
 
   if (!gitInfo || !gitInfo.isRepo) {
@@ -150,66 +155,57 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
   }
 
   return (
-    <div className="mt-2 p-2 rounded-md bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 text-xs">
+    <div className="mt-2 p-2 rounded-lg bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-sm">🐙</span>
-          <span className="px-2 py-0.5 rounded font-mono font-semibold bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[11px]">
-            🌿 {gitInfo.branch || 'main'}
-          </span>
+          <Badge tone="accent" className="font-mono text-[11px]">
+            <AppIcon name="branch" size={12} />
+            <span>{gitInfo.branch || 'main'}</span>
+          </Badge>
           {gitInfo.commitHash && (
-            <span className="font-mono text-gray-500 text-[11px]">
+            <span className="font-mono text-[var(--ui-text-muted)] text-[11px]">
               ({gitInfo.commitHash})
             </span>
           )}
           {gitInfo.commitMessage && (
-            <span className="text-gray-700 dark:text-gray-300 truncate max-w-[280px]" title={gitInfo.commitMessage}>
+            <span className="text-[var(--ui-text)] truncate max-w-[280px]" title={gitInfo.commitMessage}>
               &quot;{gitInfo.commitMessage}&quot;
             </span>
           )}
           {gitInfo.date && (
-            <span className="text-gray-400 text-[10px]">
+            <span className="text-[var(--ui-text-muted)] text-[10px]">
               • {gitInfo.date}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {confirmPull ? (
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">Pull origin?</span>
-              <button
-                onClick={handlePull}
-                disabled={pulling}
-                className="px-2 py-0.5 text-xs font-medium rounded bg-emerald-600 hover:bg-emerald-700 text-white"
-              >
-                Ya, Pull
-              </button>
-              <button
-                onClick={() => setConfirmPull(false)}
-                className="px-2 py-0.5 text-xs rounded bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
-              >
-                Batal
-              </button>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-[var(--ui-warn-fg)] font-medium">Pull origin?</span>
+              <Button size="sm" variant="primary" onClick={handlePull} disabled={pulling}>
+                Confirm
+              </Button>
+              <Button size="sm" onClick={() => setConfirmPull(false)}>
+                Cancel
+              </Button>
             </div>
           ) : (
-            <button
+            <Button
+              size="sm"
+              leadingIcon={<AppIcon name="download" size={12} className={pulling ? 'animate-spin' : ''} />}
               onClick={() => setConfirmPull(true)}
               disabled={pulling}
-              className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
-              title="Jalankan git pull pada direktori ini"
+              title="Run git pull in this directory"
             >
-              <svg className={`w-3 h-3 ${pulling ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              <span>{pulling ? 'Pulling...' : 'Git Pull'}</span>
-            </button>
+              {pulling ? 'Pulling...' : 'Git Pull'}
+            </Button>
           )}
         </div>
       </div>
 
       {pullResult && (
-        <div className="mt-1.5 p-1.5 bg-gray-900 text-green-400 font-mono text-[10px] rounded overflow-x-auto whitespace-pre-wrap border border-gray-800">
+        <div className="mt-1.5 p-2 bg-[#0c0c0d] text-emerald-400 font-mono text-[11px] rounded overflow-x-auto whitespace-pre-wrap border border-[var(--ui-border)]">
           {pullResult}
         </div>
       )}
@@ -217,9 +213,6 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
   );
 }
 
-/**
- * Project Files & Config Browser with Subfolder Navigation & Recursive Search
- */
 function FolderFilesBrowser({
   vmId,
   workingDir,
@@ -236,14 +229,12 @@ function FolderFilesBrowser({
   const [filter, setFilter] = useState('');
   const [activeTab, setActiveTab] = useState<'folder' | 'go' | 'all'>('folder');
 
-  // Reset currentDir when workingDir changes
   useEffect(() => {
     setCurrentDir(workingDir);
     setActiveTab('folder');
     setFilter('');
   }, [workingDir]);
 
-  // Load files based on currentDir and activeTab
   const loadFiles = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -260,12 +251,12 @@ function FolderFilesBrowser({
       const res = await fetch(url);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'Gagal memuat daftar file');
+        throw new Error(data.error || 'Failed to load file list');
       }
       const data = await res.json();
       setFiles(data.files || []);
-    } catch (err: any) {
-      setError(err.message || 'Gagal membaca isi folder');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to read directory contents');
     } finally {
       setLoading(false);
     }
@@ -285,7 +276,6 @@ function FolderFilesBrowser({
 
   const configFiles = useMemo(() => files.filter((f) => f.isConfig), [files]);
 
-  // Helper to get relative breadcrumb path from workingDir
   const relativeSubpath = useMemo(() => {
     if (currentDir === workingDir) return '';
     if (currentDir.startsWith(workingDir)) {
@@ -311,114 +301,86 @@ function FolderFilesBrowser({
   const getFileBadge = (f: FileItem) => {
     const lower = f.name.toLowerCase();
     if (lower.endsWith('.go')) {
-      return (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-mono font-semibold bg-cyan-100 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-300">
-          🐹 Go
-        </span>
-      );
+      return <Badge tone="accent" className="text-[10px] font-mono">Go</Badge>;
     }
     if (f.isConfig) {
-      return (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-          ⚙️ Config
-        </span>
-      );
+      return <Badge tone="warning" className="text-[10px] font-mono">Config</Badge>;
     }
     if (lower === 'dockerfile' || lower.endsWith('.dockerfile')) {
-      return (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
-          🐳 Docker
-        </span>
-      );
+      return <Badge tone="accent" className="text-[10px] font-mono">Docker</Badge>;
     }
     if (lower.endsWith('.mod') || lower.endsWith('.sum')) {
-      return (
-        <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-purple-100 text-purple-800 dark:bg-purple-950 dark:text-purple-300">
-          📦 Module
-        </span>
-      );
+      return <Badge tone="neutral" className="text-[10px] font-mono">Module</Badge>;
     }
     return null;
   };
 
   return (
-    <div className="mt-2 p-2.5 rounded-md bg-gray-50 dark:bg-gray-900/80 border border-gray-200 dark:border-gray-800 text-xs">
-      {/* Top Header & Tab Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-gray-200 dark:border-gray-800">
+    <div className="mt-2 p-2.5 rounded-lg bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-1.5">
-          <button
+          <Button
+            size="sm"
+            variant={activeTab === 'folder' ? 'primary' : 'secondary'}
+            leadingIcon={<AppIcon name="folder" size={12} />}
             onClick={() => setActiveTab('folder')}
-            className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-              activeTab === 'folder'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-300 dark:border-gray-700'
-            }`}
           >
-            📁 Jelajahi Folder
-          </button>
-          <button
+            Browse Folder
+          </Button>
+          <Button
+            size="sm"
+            variant={activeTab === 'go' ? 'primary' : 'secondary'}
+            leadingIcon={<AppIcon name="code" size={12} />}
             onClick={() => setActiveTab('go')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-              activeTab === 'go'
-                ? 'bg-cyan-600 text-white shadow-sm'
-                : 'bg-white dark:bg-gray-800 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-50 dark:hover:bg-cyan-950/60 border border-gray-300 dark:border-gray-700'
-            }`}
-            title="Tampilkan semua file .go di seluruh folder project (termasuk subfolder)"
+            title="Show all .go files across the project folder (recursive)"
           >
-            <span>🐹</span>
-            <span>Semua File .go</span>
-          </button>
-          <button
+            All .go Files
+          </Button>
+          <Button
+            size="sm"
+            variant={activeTab === 'all' ? 'primary' : 'secondary'}
+            leadingIcon={<AppIcon name="files" size={12} />}
             onClick={() => setActiveTab('all')}
-            className={`px-2 py-1 rounded text-xs font-medium transition-colors ${
-              activeTab === 'all'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 border border-gray-300 dark:border-gray-700'
-            }`}
-            title="Tampilkan semua file dalam proyek secara rekursif"
+            title="Show all files in project recursively"
           >
-            ⚡ Semua File
-          </button>
+            All Files
+          </Button>
         </div>
 
         <div className="flex items-center gap-1.5">
           <input
             type="text"
-            placeholder="Cari file (.go, json, dll)..."
+            placeholder="Filter files (.go, json, etc.)..."
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            className="text-xs px-2.5 py-1 rounded bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-800 dark:text-gray-200 focus:outline-none w-44 sm:w-56"
+            className="ui-field ui-field-sm w-44 sm:w-56"
           />
           {filter && (
-            <button
-              onClick={() => setFilter('')}
-              className="px-1.5 py-0.5 text-xs text-gray-400 hover:text-gray-200"
-            >
-              ✕
-            </button>
+            <IconButton icon="x" size="sm" onClick={() => setFilter('')} ariaLabel="Clear file filter" />
           )}
         </div>
       </div>
 
-      {/* Breadcrumb Navigation when in folder mode */}
       {activeTab === 'folder' && (
-        <div className="flex items-center gap-1.5 text-[11px] font-mono mb-2 py-1 px-2 bg-gray-100/80 dark:bg-gray-800/80 rounded border border-gray-200 dark:border-gray-700 overflow-x-auto">
+        <div className="flex items-center gap-1.5 text-[11px] font-mono mb-2 py-1 px-2 bg-[var(--ui-surface)] rounded border border-[var(--ui-border)] overflow-x-auto">
           {currentDir !== workingDir && (
-            <button
+            <Button
+              size="sm"
               onClick={handleNavigateUp}
-              className="flex items-center gap-1 px-2 py-0.5 text-[10px] rounded bg-white dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 font-sans font-semibold border border-gray-300 dark:border-gray-600 transition-colors flex-shrink-0"
-              title="Kembali ke folder sebelumnya (parent directory)"
+              title="Back to parent directory"
+              className="shrink-0 font-sans"
             >
-              ⬅ Ke Atas (..)
-            </button>
+              ↑ Up (..)
+            </Button>
           )}
 
           <button
+            type="button"
             onClick={() => setCurrentDir(workingDir)}
-            className="flex items-center gap-1 font-semibold text-blue-600 dark:text-blue-400 hover:underline flex-shrink-0"
-            title="Kembali ke root folder project"
+            className="flex items-center gap-1 font-semibold text-[var(--ui-accent)] hover:underline shrink-0"
+            title="Return to project root folder"
           >
-            <span>🏠</span>
+            <AppIcon name="folder" size={12} />
             <span>{workingDir.split('/').filter(Boolean).pop() || 'root'}</span>
           </button>
 
@@ -430,16 +392,17 @@ function FolderFilesBrowser({
             const isLast = idx === pathSegments.length - 1;
 
             return (
-              <span key={segmentPath} className="flex items-center gap-1 flex-shrink-0">
-                <span className="text-gray-400">/</span>
+              <span key={segmentPath} className="flex items-center gap-1 shrink-0">
+                <span className="text-[var(--ui-text-muted)]">/</span>
                 {isLast ? (
-                  <span className="font-bold text-gray-900 dark:text-gray-100 bg-blue-100/60 dark:bg-blue-950 px-1 rounded">
+                  <span className="font-semibold text-[var(--ui-text)] bg-[var(--ui-info-bg)] px-1.5 py-0.5 rounded">
                     {segment}
                   </span>
                 ) : (
                   <button
+                    type="button"
                     onClick={() => setCurrentDir(segmentPath)}
-                    className="text-blue-600 dark:text-blue-400 hover:underline"
+                    className="text-[var(--ui-accent)] hover:underline"
                   >
                     {segment}
                   </button>
@@ -450,89 +413,83 @@ function FolderFilesBrowser({
         </div>
       )}
 
-      {/* State indicators */}
       {loading && (
-        <div className="py-3 flex items-center justify-center gap-2 text-gray-500 dark:text-gray-400 text-xs italic">
-          <svg className="w-4 h-4 animate-spin text-blue-500" fill="none" viewBox="0 0 24 24">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-          <span>Memuat file dari remote server...</span>
+        <div className="py-3 flex items-center justify-center gap-2 text-[var(--ui-text-muted)] text-xs">
+          <AppIcon name="reload" size={14} className="animate-spin text-[var(--ui-accent)]" />
+          <span>Loading files from remote host...</span>
         </div>
       )}
 
       {error && (
-        <div className="p-2 mb-2 rounded bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-xs">
-          ⚠️ {error}
+        <div className="p-2 mb-2 rounded bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] text-[var(--ui-danger-fg)] text-xs flex items-center gap-1.5">
+          <AppIcon name="warning" size={13} />
+          <span>{error}</span>
         </div>
       )}
 
-      {/* Quick Config Shortcuts in root folder */}
       {!loading && configFiles.length > 0 && activeTab === 'folder' && currentDir === workingDir && !filter && (
         <div className="mb-2">
-          <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-1 font-medium">
-            File Konfigurasi Utama (Klik untuk edit):
+          <p className="text-[11px] text-[var(--ui-text-muted)] mb-1 font-medium">
+            Config Files (Click to edit):
           </p>
           <div className="flex flex-wrap gap-1.5">
             {configFiles.map((f) => (
-              <button
+              <Button
                 key={f.path}
+                size="sm"
+                leadingIcon={<AppIcon name="settings" size={12} />}
                 onClick={() => onOpenFile(f.path)}
-                className="flex items-center gap-1 px-2.5 py-1 rounded bg-amber-50 dark:bg-amber-950/70 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900 font-mono text-xs transition-colors"
-                title={`Buka & edit ${f.name} di web editor`}
+                title={`Open and edit ${f.name} in the file editor`}
+                className="font-mono"
               >
-                <span>⚙️</span>
-                <strong>{f.name}</strong>
-                <span className="text-[10px] text-amber-600 dark:text-amber-400 ml-1">✏️ Edit</span>
-              </button>
+                {f.name}
+              </Button>
             ))}
           </div>
         </div>
       )}
 
-      {/* File & Folder List */}
       {!loading && !error && filtered.length === 0 && (
-        <p className="text-gray-400 py-3 text-center italic text-xs">
-          {filter ? 'Tidak ada file yang cocok dengan pencarian.' : 'Folder ini kosong.'}
+        <p className="text-[var(--ui-text-muted)] py-3 text-center text-xs">
+          {filter ? 'No files match the current filter.' : 'This folder is empty.'}
         </p>
       )}
 
       {!loading && filtered.length > 0 && (
-        <div className="max-h-56 overflow-y-auto space-y-1 pr-1 font-mono text-[11px] border-t border-gray-100 dark:border-gray-800/60 pt-1.5 divide-y divide-gray-100 dark:divide-gray-800/40">
+        <div className="max-h-56 overflow-y-auto space-y-1 pr-1 font-mono text-[11px] border-t border-[var(--ui-border)] pt-1.5 divide-y divide-[var(--ui-border)]">
           {filtered.map((f) => (
             <div
               key={f.path}
-              className="flex items-center justify-between p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors gap-2"
+              className="flex items-center justify-between p-1.5 rounded hover:bg-[var(--ui-hover)] transition-colors gap-2"
             >
               {f.isDir ? (
-                // Folder Row -> Clickable to drill down into subfolder
                 <button
+                  type="button"
                   onClick={() => setCurrentDir(f.path)}
-                  className="flex items-center gap-2 text-left group hover:text-blue-500 transition-colors w-full min-w-0"
-                  title={`Buka folder ${f.name}`}
+                  className="flex items-center gap-2 text-left group hover:text-[var(--ui-accent)] transition-colors w-full min-w-0"
+                  title={`Open folder ${f.name}`}
                 >
-                  <span className="text-base flex-shrink-0">📁</span>
-                  <span className="font-semibold text-gray-800 dark:text-gray-200 group-hover:underline truncate">
+                  <AppIcon name="folder" size={14} className="text-[var(--ui-warn-fg)] shrink-0" />
+                  <span className="font-semibold text-[var(--ui-text)] group-hover:underline truncate">
                     {f.name}
                   </span>
-                  <span className="ml-auto flex-shrink-0 text-[10px] px-2 py-0.5 rounded bg-gray-200/70 dark:bg-gray-700/70 text-gray-600 dark:text-gray-300 group-hover:bg-blue-600 group-hover:text-white font-sans font-medium transition-colors">
-                    Buka ➔
+                  <span className="ml-auto shrink-0 text-[10px] px-2 py-0.5 rounded bg-[var(--ui-surface)] border border-[var(--ui-border)] text-[var(--ui-text-muted)] font-sans font-medium">
+                    Open →
                   </span>
                 </button>
               ) : (
-                // File Row -> Shows badge & ✏️ Edit button
                 <>
                   <div className="flex items-center gap-1.5 truncate min-w-0">
-                    <span className="flex-shrink-0">
-                      {f.name.endsWith('.go') ? '🐹' : f.isConfig ? '⚙️' : f.name === 'Dockerfile' ? '🐳' : '📄'}
-                    </span>
+                    <AppIcon
+                      name={f.isConfig ? 'settings' : 'file'}
+                      size={13}
+                      className="text-[var(--ui-text-muted)] shrink-0"
+                    />
                     <span
                       className={`truncate ${
-                        f.name.endsWith('.go')
-                          ? 'font-semibold text-cyan-700 dark:text-cyan-300'
-                          : f.isConfig
-                          ? 'font-semibold text-amber-700 dark:text-amber-300'
-                          : 'text-gray-700 dark:text-gray-300'
+                        f.name.endsWith('.go') || f.isConfig
+                          ? 'font-semibold text-[var(--ui-text)]'
+                          : 'text-[var(--ui-text-muted)]'
                       }`}
                       title={f.path}
                     >
@@ -541,14 +498,15 @@ function FolderFilesBrowser({
                     {getFileBadge(f)}
                   </div>
 
-                  <button
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="edit" size={11} />}
                     onClick={() => onOpenFile(f.path)}
-                    className="flex-shrink-0 flex items-center gap-1 px-2.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-900 font-sans text-[11px] font-medium transition-colors"
-                    title={`Edit ${f.name} dengan Web Code Editor`}
+                    title={`Edit ${f.name} in the file editor`}
+                    className="shrink-0 font-sans"
                   >
-                    <span>✏️</span>
-                    <span>Edit</span>
-                  </button>
+                    Edit
+                  </Button>
                 </>
               )}
             </div>
@@ -577,15 +535,31 @@ export default function ServicesModal({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [expandedFolderId, setExpandedFolderId] = useState<string | null>(null);
 
-  // Feature 1: Action state
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [actionConfirm, setActionConfirm] = useState<{ serviceName: string; action: 'restart' | 'stop' | 'start' } | null>(null);
+  const [actionConfirm, setActionConfirm] = useState<{ serviceName: string; action: 'restart' | 'stop' | 'start'; impact?: string } | null>(null);
   const [actionMessage, setActionMessage] = useState<{ text: string; success: boolean } | null>(null);
 
-  // Feature 2: Service Logs modal state
-  const [selectedLogsUnit, setSelectedLogsUnit] = useState<string | null>(null);
+  const openServiceActionPreview = async (serviceName: string, action: 'restart' | 'stop' | 'start') => {
+    setActionMessage(null);
+    try {
+      const preview = await requestOpsPreview({
+        opType: 'vm_service',
+        vmId,
+        clusterId: vmId,
+        clusterLabel: vmLabel,
+        target: serviceName,
+        kind: 'SystemdUnit',
+        environment: 'staging',
+        summary: `Run systemctl ${action} on ${serviceName}`,
+        payload: { serviceName, action },
+      });
+      setActionConfirm({ serviceName, action, impact: preview.impact });
+    } catch (err: unknown) {
+      setActionMessage({ text: err instanceof Error ? err.message : 'Preview blocked by policy', success: false });
+    }
+  };
 
-  // Web File Editor state (Option 2)
+  const [selectedLogsUnit, setSelectedLogsUnit] = useState<string | null>(null);
   const [selectedEditFilePath, setSelectedEditFilePath] = useState<string | null>(null);
 
   const fetchServices = useCallback(async () => {
@@ -600,8 +574,8 @@ export default function ServicesModal({
       const data: ServiceScanResult = await res.json();
       setServices(data.services || []);
       setScannedAt(data.scannedAt || new Date().toISOString());
-    } catch (err: any) {
-      setError(err.message || 'Gagal mengambil data service.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load service data.');
     } finally {
       setLoading(false);
     }
@@ -626,21 +600,25 @@ export default function ServicesModal({
     setActionConfirm(null);
     setActionMessage(null);
     try {
-      const res = await fetch(`/api/vms/${vmId}/services/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ serviceName, action }),
+      const res = await executeOpsAction({
+        opType: 'vm_service',
+        vmId,
+        clusterId: vmId,
+        clusterLabel: vmLabel,
+        target: serviceName,
+        kind: 'SystemdUnit',
+        environment: 'staging',
+        payload: { serviceName, action },
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setActionMessage({ text: `Berhasil ${action} service ${serviceName}`, success: true });
-        // Refresh services after 1.5 seconds to reflect new status
+      const status = res.receipt?.status || (res.success ? 'success' : 'unknown');
+      if (res.success) {
+        setActionMessage({ text: `Successfully ran ${action} on ${serviceName} (${status})`, success: true });
         setTimeout(() => fetchServices(), 1500);
       } else {
-        setActionMessage({ text: data.error || `Gagal ${action} service`, success: false });
+        setActionMessage({ text: res.receipt?.summary || `Failed to ${action} service`, success: false });
       }
-    } catch (err: any) {
-      setActionMessage({ text: err.message || 'Terjadi kesalahan sistem', success: false });
+    } catch (err: unknown) {
+      setActionMessage({ text: err instanceof Error ? err.message : 'System error occurred', success: false });
     } finally {
       setActionLoading(null);
       setTimeout(() => setActionMessage(null), 5000);
@@ -686,174 +664,131 @@ export default function ServicesModal({
         aria-hidden="true"
       />
 
-      <div className="relative w-full max-w-5xl h-[92vh] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-2xl flex flex-col overflow-hidden z-10">
+      <div className="relative w-full max-w-5xl h-[92vh] bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-[var(--ui-text)]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-b border-gray-200 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-800/80">
+        <div className="flex items-center justify-between px-6 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)]">
           <div>
-            <div className="flex items-center gap-2.5">
-              <span className="p-1.5 rounded-lg bg-blue-100 dark:bg-blue-900/60 text-blue-600 dark:text-blue-400">
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"
-                  />
-                </svg>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)]">
+                <AppIcon name="cache" size={18} />
               </span>
-              <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+              <h2 className="text-lg font-semibold text-[var(--ui-text)]">
                 Running Services & Paths
               </h2>
-              <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
+              <Badge tone="neutral">
                 {vmLabel} ({vmHost})
-              </span>
+              </Badge>
             </div>
             {scannedAt && (
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                Terakhir dipindai: {new Date(scannedAt).toLocaleTimeString()} WIB ({new Date(scannedAt).toLocaleDateString()})
+              <p className="text-xs text-[var(--ui-text-muted)] mt-0.5">
+                Last scanned: {new Date(scannedAt).toLocaleTimeString()} ({new Date(scannedAt).toLocaleDateString()})
               </p>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            <button
+            <Button
+              size="sm"
+              leadingIcon={<AppIcon name="reload" size={14} className={loading ? 'animate-spin' : ''} />}
               onClick={fetchServices}
               disabled={loading}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
-              title="Pindai ulang services"
+              title="Rescan services"
             >
-              <svg
-                className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`}
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                />
-              </svg>
               Refresh
-            </button>
-            <button
+            </Button>
+            <IconButton
+              icon="x"
+              size="sm"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-              aria-label="Tutup"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+              ariaLabel="Close"
+            />
           </div>
         </div>
 
-        {/* Feature 3: Server Resource Monitoring Banner */}
-        <div className="px-6 py-2.5 bg-gray-50/60 dark:bg-gray-800/40 border-b border-gray-200 dark:border-gray-800">
+        {/* Resource Monitoring Banner */}
+        <div className="px-6 py-2.5 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
           <VMResourceBar vmId={vmId} isOnline={true} compact={false} />
         </div>
 
-        {/* Toast Notification for Actions */}
+        {/* Action Banner */}
         {actionMessage && (
           <div
-            className={`px-4 py-2 text-xs font-medium flex items-center justify-between ${
+            className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
               actionMessage.success
-                ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 border-b border-emerald-200 dark:border-emerald-800'
-                : 'bg-red-50 dark:bg-red-950 text-red-800 dark:text-red-200 border-b border-red-200 dark:border-red-800'
+                ? 'bg-[var(--ui-success-bg)] text-[var(--ui-success-fg)] border-[var(--ui-success-border)]'
+                : 'bg-[var(--ui-danger-bg)] text-[var(--ui-danger-fg)] border-[var(--ui-danger-border)]'
             }`}
           >
             <span>{actionMessage.text}</span>
-            <button onClick={() => setActionMessage(null)} className="underline ml-2">
-              Tutup
+            <button type="button" onClick={() => setActionMessage(null)} className="underline ml-2">
+              Dismiss
             </button>
           </div>
         )}
 
         {/* Search & Filter Bar */}
-        <div className="p-4 border-b border-gray-200 dark:border-gray-800 flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div className="p-4 border-b border-[var(--ui-border)] flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           <div className="relative flex-1">
-            <svg
-              className="absolute left-3 top-2.5 w-4 h-4 text-gray-400"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+            <AppIcon
+              name="search"
+              size={15}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none"
+            />
             <input
               type="text"
-              placeholder="Cari service, port (contoh :8080), folder path, atau binary..."
+              placeholder="Search service, port (e.g. :8080), folder path, or binary..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 text-sm bg-gray-50 dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="ui-field w-full pl-9 pr-4"
             />
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
-            <button
+            <Button
+              size="sm"
+              variant={activeFilter === 'all' ? 'primary' : 'secondary'}
               onClick={() => setActiveFilter('all')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                activeFilter === 'all'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-              }`}
             >
-              Semua ({counts.total})
-            </button>
-            <button
+              All ({counts.total})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeFilter === 'listening' ? 'primary' : 'secondary'}
               onClick={() => setActiveFilter('listening')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                activeFilter === 'listening'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-              }`}
             >
               Ports / Apps ({counts.listening})
-            </button>
-            <button
+            </Button>
+            <Button
+              size="sm"
+              variant={activeFilter === 'systemd' ? 'primary' : 'secondary'}
               onClick={() => setActiveFilter('systemd')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                activeFilter === 'systemd'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-              }`}
             >
               Systemd ({counts.systemd})
-            </button>
-            <button
+            </Button>
+            <Button
+              size="sm"
+              variant={activeFilter === 'worker' ? 'primary' : 'secondary'}
               onClick={() => setActiveFilter('worker')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                activeFilter === 'worker'
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-              }`}
             >
               Workers ({counts.workers})
-            </button>
+            </Button>
             {counts.docker > 0 && (
-              <button
+              <Button
+                size="sm"
+                variant={activeFilter === 'docker' ? 'primary' : 'secondary'}
                 onClick={() => setActiveFilter('docker')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                  activeFilter === 'docker'
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700'
-                }`}
               >
                 Docker ({counts.docker})
-              </button>
+              </Button>
             )}
             {counts.web > 0 && (
-              <button
+              <Button
+                size="sm"
+                variant={activeFilter === 'web' ? 'primary' : 'secondary'}
                 onClick={() => setActiveFilter('web')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
-                  activeFilter === 'web'
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900 border border-indigo-200 dark:border-indigo-800'
-                }`}
               >
-                🌐 Web / PHP ({counts.web})
-              </button>
+                Web / PHP ({counts.web})
+              </Button>
             )}
           </div>
         </div>
@@ -861,31 +796,35 @@ export default function ServicesModal({
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
           {loading && (
-            <div className="flex flex-col items-center justify-center py-20 text-gray-500 dark:text-gray-400">
-              <svg className="w-8 h-8 animate-spin text-blue-600 mb-3" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-              </svg>
-              <p className="text-sm font-medium">Memindai service & path pada VM...</p>
+            <div className="flex flex-col items-center justify-center py-20 text-[var(--ui-text-muted)] gap-3">
+              <AppIcon name="reload" size={24} className="animate-spin text-[var(--ui-accent)]" />
+              <p className="text-sm font-medium">Scanning services and paths on host...</p>
             </div>
           )}
 
           {!loading && error && (
-            <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg p-4 text-sm text-red-700 dark:text-red-300">
-              <p className="font-semibold">Gagal memindai service: {error}</p>
-              <button
+            <div className="bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] rounded-lg p-4 text-sm text-[var(--ui-danger-fg)]">
+              <p className="font-semibold">Failed to scan services: {error}</p>
+              <Button
+                size="sm"
+                variant="danger"
                 onClick={fetchServices}
-                className="mt-3 px-3 py-1.5 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors"
+                className="mt-3"
               >
-                Coba Lagi
-              </button>
+                Retry
+              </Button>
             </div>
           )}
 
-          {cardOrder.error && <p role="status" className="text-xs text-amber-600 dark:text-amber-400 mb-2">{cardOrder.error}</p>}
+          {cardOrder.error && (
+            <p role="status" className="text-xs text-[var(--ui-warn-fg)] mb-2">
+              {cardOrder.error}
+            </p>
+          )}
+
           {!loading && !error && filteredServices.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-16 text-center text-gray-500 dark:text-gray-400">
-              <p className="text-sm font-medium">Tidak ada service yang cocok dengan filter.</p>
+            <div className="flex flex-col items-center justify-center py-16 text-center text-[var(--ui-text-muted)]">
+              <p className="text-sm font-medium">No services match the current filter.</p>
             </div>
           )}
 
@@ -895,53 +834,64 @@ export default function ServicesModal({
               const isExpanded = expandedId === service.id;
               const isFolderOpen = expandedFolderId === service.id;
 
-              // Extract clean systemd unit name if available
               const unitName = service.unitFile
                 ? service.unitFile.split('/').pop()
                 : service.name.endsWith('.service')
                 ? service.name
                 : null;
 
+              const typeTone: 'accent' | 'success' | 'warning' | 'neutral' =
+                service.type === 'listening'
+                  ? 'accent'
+                  : service.type === 'docker'
+                  ? 'success'
+                  : service.type === 'worker'
+                  ? 'warning'
+                  : 'neutral';
+
               return (
                 <div
                   key={service.id}
                   {...cardOrder.dropProps(service.id)}
-                  className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:border-gray-300 dark:hover:border-gray-600 transition-all shadow-sm"
+                  className="bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl p-4 hover:border-[var(--ui-accent)] transition-colors"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
-                      {/* Name, Badges & Port Tester */}
                       <div className="flex items-center flex-wrap gap-2 mb-1.5">
-                        <button type="button" {...cardOrder.handleProps(service.id, service.name)} className="cursor-grab active:cursor-grabbing px-1 text-gray-400 rounded focus-visible:ring-2 focus-visible:ring-blue-500">⠿</button>
-                        <span className="inline-block w-2.5 h-2.5 rounded-full bg-emerald-500" title="Running" />
-                        <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100 font-mono truncate">
+                        <button
+                          type="button"
+                          {...cardOrder.handleProps(service.id, service.name)}
+                          className="cursor-grab active:cursor-grabbing px-1 text-[var(--ui-text-muted)] rounded focus-visible:ring-2 focus-visible:ring-[var(--ui-accent)]"
+                        >
+                          ⠿
+                        </button>
+                        <span className="inline-block w-2.5 h-2.5 rounded-full bg-[var(--ui-success-fg)]" title="Running" />
+                        <h3 className="text-base font-semibold text-[var(--ui-text)] font-mono truncate">
                           {service.name}
                         </h3>
-                        {(unitName || service.type === 'docker') && <Link
-                          to={`/chat?vm=${encodeURIComponent(vmId)}&kind=${service.type === 'docker' ? 'docker' : 'systemd'}&target=${encodeURIComponent(unitName || service.name)}`}
-                          className="text-xs px-2 py-1 rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700">Chat ↗</Link>}
-                        {!!service.ports?.length && <Link to={`/konga?name=${encodeURIComponent(service.name)}&upstream=${encodeURIComponent(`http://${vmHost}:${service.ports[0]}`)}`} className="text-xs px-2 py-1 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300">Konga ↗</Link>}
+                        {(unitName || service.type === 'docker') && (
+                          <Link
+                            to={`/chat?vm=${encodeURIComponent(vmId)}&kind=${service.type === 'docker' ? 'docker' : 'systemd'}&target=${encodeURIComponent(unitName || service.name)}`}
+                            className="ui-button ui-button-sm"
+                          >
+                            Chat ↗
+                          </Link>
+                        )}
+                        {!!service.ports?.length && (
+                          <Link
+                            to={`/konga?name=${encodeURIComponent(service.name)}&upstream=${encodeURIComponent(`http://${vmHost}:${service.ports[0]}`)}`}
+                            className="ui-button ui-button-sm"
+                          >
+                            Konga ↗
+                          </Link>
+                        )}
 
-                        {/* Type badge */}
-                        <span
-                          className={`text-xs px-2 py-0.5 rounded-md font-medium uppercase tracking-wider ${
-                            service.type === 'listening'
-                              ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300'
-                              : service.type === 'systemd'
-                              ? 'bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300'
-                              : service.type === 'docker'
-                              ? 'bg-cyan-100 dark:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300'
-                              : service.type === 'web'
-                              ? 'bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300'
-                              : 'bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {service.type === 'web' ? '🌐 Web / PHP' : service.type}
-                        </span>
+                        <Badge tone={typeTone} className="uppercase tracking-wider">
+                          {service.type === 'web' ? 'Web / PHP' : service.type}
+                        </Badge>
 
-                        {/* Feature 4: Port Badges with Ping / Curl Tester */}
                         {service.ports && service.ports.length > 0 && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             {service.ports.map((port) => (
                               <PortTesterPill key={port} vmId={vmId} port={port} />
                             ))}
@@ -949,82 +899,78 @@ export default function ServicesModal({
                         )}
 
                         {service.pid && (
-                          <span className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                          <span className="text-xs font-mono text-[var(--ui-text-muted)]">
                             PID: {service.pid}
                           </span>
                         )}
 
                         {service.user && (
-                          <span className="text-xs text-gray-500 dark:text-gray-400">
-                            User: <strong className="font-mono text-gray-700 dark:text-gray-300">{service.user}</strong>
+                          <span className="text-xs text-[var(--ui-text-muted)]">
+                            User: <strong className="font-mono text-[var(--ui-text)]">{service.user}</strong>
                           </span>
                         )}
                       </div>
 
                       {service.description && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mb-2.5">
+                        <p className="text-xs text-[var(--ui-text-muted)] mb-2.5">
                           {service.description}
                         </p>
                       )}
 
-                      {/* Paths Grid */}
                       <div className="space-y-1.5 text-xs mt-3">
-                        {/* Working Directory / Project Folder */}
                         {service.workingDir && (
                           <div>
-                            <div className="flex items-center justify-between gap-2 bg-gray-50 dark:bg-gray-900/60 p-2 rounded-md border border-gray-100 dark:border-gray-800">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-base flex-shrink-0" title="Working Directory">📁</span>
-                                <span className="text-gray-400 font-medium flex-shrink-0">Path Folder:</span>
-                                <span className="font-mono text-gray-800 dark:text-gray-200 truncate select-all">
+                                <AppIcon name="folder" size={14} className="text-[var(--ui-warn-fg)] shrink-0" />
+                                <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Folder:</span>
+                                <span className="font-mono text-[var(--ui-text)] truncate select-all">
                                   {service.workingDir}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1 flex-shrink-0">
-                                {/* Option 2: Browse & Edit Config Files */}
-                                <button
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <Button
+                                  size="sm"
+                                  variant={isFolderOpen ? 'primary' : 'secondary'}
+                                  leadingIcon={<AppIcon name="file" size={12} />}
                                   onClick={() => setExpandedFolderId(isFolderOpen ? null : service.id)}
-                                  className={`px-2 py-1 text-xs rounded font-medium transition-colors flex items-center gap-1 ${
-                                    isFolderOpen
-                                      ? 'bg-amber-600 text-white'
-                                      : 'bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
-                                  }`}
-                                  title="Buka daftar file & config di folder ini"
+                                  title="Browse files and configuration in this folder"
                                 >
-                                  <span>📄</span>
-                                  <span>{isFolderOpen ? 'Tutup Files' : 'Config / Files'}</span>
-                                </button>
+                                  {isFolderOpen ? 'Close Files' : 'Config / Files'}
+                                </Button>
 
-                                <button
+                                <Button
+                                  size="sm"
+                                  leadingIcon={<AppIcon name={copiedPath === service.workingDir ? 'check' : 'copy'} size={12} />}
                                   onClick={() => handleCopy(service.workingDir!)}
-                                  className="px-2 py-1 text-xs rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 font-medium transition-colors"
-                                  title="Salin folder path"
+                                  title="Copy folder path"
                                 >
-                                  {copiedPath === service.workingDir ? '✓ Tersalin' : 'Salin'}
-                                </button>
+                                  {copiedPath === service.workingDir ? 'Copied' : 'Copy'}
+                                </Button>
 
                                 {onOpenTerminal && (
-                                  <button
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    leadingIcon={<AppIcon name="command-line" size={12} />}
                                     onClick={() => {
                                       if (service.workingDir) {
                                         try {
                                           localStorage.setItem(`terminal-lastdir-${vmId}`, service.workingDir);
                                         } catch {
-                                          // Ignore
+                                          // Ignore storage quota errors
                                         }
                                       }
                                       onOpenTerminal(`cd "${service.workingDir}"`);
                                     }}
-                                    className="px-2 py-1 text-xs rounded bg-blue-50 dark:bg-blue-900/50 hover:bg-blue-100 dark:hover:bg-blue-800 text-blue-600 dark:text-blue-300 font-medium transition-colors flex items-center gap-1"
-                                    title="Buka terminal dan masuk ke folder ini"
+                                    title="Open terminal in this folder"
                                   >
-                                    <span>💻</span> Terminal
-                                  </button>
+                                    Terminal
+                                  </Button>
                                 )}
                               </div>
                             </div>
 
-                            {/* Option 2: Folder Files Browser */}
                             {isFolderOpen && (
                               <FolderFilesBrowser
                                 vmId={vmId}
@@ -1033,83 +979,79 @@ export default function ServicesModal({
                               />
                             )}
 
-                            {/* Feature 5: Git Info & Quick Pull */}
                             <GitInfoBlock vmId={vmId} workingDir={service.workingDir} />
                           </div>
                         )}
 
-                        {/* Executable Path */}
                         {service.execPath && (
-                          <div className="flex items-center justify-between gap-2 bg-gray-50 dark:bg-gray-900/60 p-2 rounded-md border border-gray-100 dark:border-gray-800">
+                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-base flex-shrink-0" title="Executable Binary">⚙️</span>
-                              <span className="text-gray-400 font-medium flex-shrink-0">Binary:</span>
-                              <span className="font-mono text-gray-800 dark:text-gray-200 truncate select-all">
+                              <AppIcon name="settings" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
+                              <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Binary:</span>
+                              <span className="font-mono text-[var(--ui-text)] truncate select-all">
                                 {service.execPath}
                               </span>
                             </div>
-                            <button
+                            <Button
+                              size="sm"
+                              leadingIcon={<AppIcon name={copiedPath === service.execPath ? 'check' : 'copy'} size={12} />}
                               onClick={() => handleCopy(service.execPath!)}
-                              className="px-2 py-1 text-xs rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 font-medium flex-shrink-0 transition-colors"
-                              title="Salin executable path"
+                              title="Copy executable path"
+                              className="shrink-0"
                             >
-                              {copiedPath === service.execPath ? '✓ Tersalin' : 'Salin'}
-                            </button>
+                              {copiedPath === service.execPath ? 'Copied' : 'Copy'}
+                            </Button>
                           </div>
                         )}
 
-                        {/* Unit File & Service Controls */}
                         {service.unitFile && (
-                          <div className="flex items-center justify-between gap-2 bg-gray-50 dark:bg-gray-900/60 p-2 rounded-md border border-gray-100 dark:border-gray-800">
+                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-base flex-shrink-0" title="Systemd Unit File">📄</span>
-                              <span className="text-gray-400 font-medium flex-shrink-0">Unit File:</span>
-                              <span className="font-mono text-gray-800 dark:text-gray-200 truncate select-all">
+                              <AppIcon name="file" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
+                              <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Unit File:</span>
+                              <span className="font-mono text-[var(--ui-text)] truncate select-all">
                                 {service.unitFile}
                               </span>
                             </div>
-                            <div className="flex items-center gap-1 flex-shrink-0">
-                              {/* Option 2: Edit Unit File in Web Editor */}
-                              <button
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Button
+                                size="sm"
+                                leadingIcon={<AppIcon name="edit" size={12} />}
                                 onClick={() => setSelectedEditFilePath(service.unitFile!)}
-                                className="px-2 py-1 text-xs rounded bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 font-medium transition-colors flex items-center gap-1"
-                                title="Edit unit file ini di web editor"
+                                title="Edit this unit file in the editor"
                               >
-                                <span>✏️</span>
-                                <span>Edit</span>
-                              </button>
+                                Edit
+                              </Button>
 
-                              <button
+                              <Button
+                                size="sm"
+                                leadingIcon={<AppIcon name={copiedPath === service.unitFile ? 'check' : 'copy'} size={12} />}
                                 onClick={() => handleCopy(service.unitFile!)}
-                                className="px-2 py-1 text-xs rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 font-medium transition-colors"
-                                title="Salin unit file path"
+                                title="Copy unit file path"
                               >
-                                {copiedPath === service.unitFile ? '✓ Tersalin' : 'Salin'}
-                              </button>
+                                {copiedPath === service.unitFile ? 'Copied' : 'Copy'}
+                              </Button>
                             </div>
                           </div>
                         )}
                       </div>
 
-                      {/* Expandable Command Line */}
                       {service.cmdline && (
                         <div className="mt-2.5">
                           <button
+                            type="button"
                             onClick={() => setExpandedId(isExpanded ? null : service.id)}
-                            className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
+                            className="text-xs text-[var(--ui-accent)] hover:underline flex items-center gap-1"
                           >
-                            <span>{isExpanded ? 'Sembunyikan Command Line' : 'Lihat Command Line Lengkap'}</span>
-                            <svg
-                              className={`w-3.5 h-3.5 transform transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                              fill="none"
-                              stroke="currentColor"
-                              viewBox="0 0 24 24"
-                            >
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                            </svg>
+                            <span>{isExpanded ? 'Hide Command Line' : 'Show Full Command Line'}</span>
+                            <AppIcon
+                              name="caret-down"
+                              size={13}
+                              className={`transform transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                            />
                           </button>
                           {isExpanded && (
-                            <div className="mt-1.5 p-2.5 bg-gray-900 text-green-400 font-mono text-xs rounded-lg overflow-x-auto select-all border border-gray-800">
+                            <div className="mt-1.5 p-2.5 bg-[#0c0c0d] text-emerald-400 font-mono text-xs rounded-lg overflow-x-auto select-all border border-[var(--ui-border)]">
                               {service.cmdline}
                             </div>
                           )}
@@ -1117,36 +1059,43 @@ export default function ServicesModal({
                       )}
                     </div>
 
-                    {/* Feature 1 & 2: Quick Service Actions Column */}
                     {unitName && (
-                      <div className="flex flex-row sm:flex-col items-end gap-1.5 flex-shrink-0 pt-1 sm:pt-0">
-                        {/* Feature 2: Quick Logs Button */}
-                        <button
+                      <div className="flex flex-row sm:flex-col items-end gap-1.5 shrink-0 pt-1 sm:pt-0">
+                        <Button
+                          size="sm"
+                          leadingIcon={<AppIcon name="file" size={13} />}
                           onClick={() => setSelectedLogsUnit(unitName)}
-                          className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 transition-colors"
-                          title="Lihat live log journalctl"
+                          title="View live journalctl logs"
                         >
-                          <span>📄</span>
-                          <span>Logs</span>
-                        </button>
+                          Logs
+                        </Button>
 
-                        {/* Feature 1: Restart Button */}
-                        <button
-                          onClick={() => setActionConfirm({ serviceName: unitName, action: 'restart' })}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          leadingIcon={
+                            <AppIcon
+                              name="reload"
+                              size={13}
+                              className={actionLoading === `${unitName}:restart` ? 'animate-spin' : ''}
+                            />
+                          }
+                          onClick={() => void openServiceActionPreview(unitName, 'restart')}
                           disabled={actionLoading === `${unitName}:restart`}
-                          className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-amber-50 dark:bg-amber-950/60 hover:bg-amber-100 dark:hover:bg-amber-900 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 transition-colors disabled:opacity-50"
                           title="Restart service via systemctl"
                         >
-                          <svg className={`w-3 h-3 ${actionLoading === `${unitName}:restart` ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                          </svg>
-                          <span>Restart</span>
-                        </button>
+                          Restart
+                        </Button>
 
-                        {/* Stop/Start toggle */}
                         <button
-                          onClick={() => setActionConfirm({ serviceName: unitName, action: service.status === 'running' || service.status === 'active' ? 'stop' : 'start' })}
-                          className="px-2 py-0.5 text-[11px] text-gray-500 hover:text-red-500 transition-colors"
+                          type="button"
+                          onClick={() =>
+                            void openServiceActionPreview(
+                              unitName,
+                              service.status === 'running' || service.status === 'active' ? 'stop' : 'start',
+                            )
+                          }
+                          className="px-2 py-0.5 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-danger-fg)] transition-colors"
                         >
                           {service.status === 'running' || service.status === 'active' ? 'Stop service' : 'Start service'}
                         </button>
@@ -1159,21 +1108,26 @@ export default function ServicesModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-gray-200 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-800/80 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-          <span>Menampilkan {filteredServices.length} dari {services.length} services</span>
-          <button
-            onClick={onClose}
-            className="px-4 py-1.5 font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors"
-          >
-            Tutup
-          </button>
+        <div className="px-6 py-3 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex items-center justify-between text-xs text-[var(--ui-text-muted)]">
+          <span>Showing {filteredServices.length} of {services.length} services</span>
+          <Button size="sm" onClick={onClose}>
+            Close
+          </Button>
         </div>
       </div>
 
-      {/* Confirmation Modal for Service Actions (Restart/Stop) */}
-      {actionConfirm&&<ConfirmDialog confirmation={{title:'Konfirmasi '+actionConfirm.action.toUpperCase(),target:vmLabel+' · '+actionConfirm.serviceName,description:'Jalankan systemctl '+actionConfirm.action+' pada service ini?',action:()=>handleServiceAction(actionConfirm.serviceName,actionConfirm.action)}} onClose={()=>setActionConfirm(null)}/>}
+      {actionConfirm && (
+        <ConfirmDialog
+          confirmation={{
+            title: `Preview & Confirm ${actionConfirm.action.toUpperCase()}`,
+            target: `${vmLabel} · ${actionConfirm.serviceName}`,
+            description: actionConfirm.impact || `Run systemctl ${actionConfirm.action} on this service?`,
+            action: () => handleServiceAction(actionConfirm.serviceName, actionConfirm.action),
+          }}
+          onClose={() => setActionConfirm(null)}
+        />
+      )}
 
-      {/* Feature 2: Service Logs Modal */}
       {selectedLogsUnit && (
         <ServiceLogsModal
           vmId={vmId}
@@ -1183,7 +1137,6 @@ export default function ServicesModal({
         />
       )}
 
-      {/* Web File Editor Modal (Option 2) */}
       {selectedEditFilePath && (
         <FileEditorModal
           vmId={vmId}

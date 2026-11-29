@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Badge, Button } from '@/components/ui';
 import {
   getStatusIndicator,
   getAvailableActions,
@@ -46,10 +47,10 @@ export default function ConnectionList({
     return (
       <div
         data-testid="connection-list-empty"
-        className="text-center py-8 text-gray-500 dark:text-gray-400"
+        className="text-center py-8 text-[var(--ui-text-muted)]"
       >
         <svg
-          className="mx-auto h-12 w-12 text-gray-400 dark:text-gray-500 mb-3"
+          className="mx-auto h-12 w-12 opacity-60 mb-3"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -78,7 +79,7 @@ export default function ConnectionList({
           <div
             key={connection.id}
             data-testid={`connection-item-${connection.id}`}
-            className="p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg"
+            className="p-3 bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] rounded-xl"
           >
             {/* Connection info */}
             <div className="flex items-center justify-between mb-2">
@@ -89,20 +90,20 @@ export default function ConnectionList({
                   title={indicator.label}
                   aria-label={`Status: ${indicator.label}`}
                 />
-                <span className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                <span className="text-sm font-medium truncate">
                   {connection.label || `${connection.host}:${connection.port}`}
                 </span>
-                <span className="text-xs px-1.5 py-0.5 bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded flex-shrink-0">
+                <Badge className="flex-shrink-0">
                   {formatDbType(connection.dbType)}
-                </span>
+                </Badge>
               </div>
-              <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0 ml-2">
+              <span className="text-xs text-[var(--ui-text-muted)] flex-shrink-0 ml-2">
                 {indicator.label}
               </span>
             </div>
 
             {/* Connection details */}
-            <div className="text-xs text-gray-600 dark:text-gray-400 mb-2">
+            <div className="text-xs text-[var(--ui-text-muted)] mb-2">
               <span>{connection.username}@{connection.host}:{connection.port}</span>
             </div>
 
@@ -113,7 +114,7 @@ export default function ConnectionList({
                   type="button"
                   onClick={() => onConnect(connection.id)}
                   data-testid={`connect-btn-${connection.id}`}
-                  className="px-2 py-1 text-xs font-medium text-green-700 dark:text-green-300 bg-green-50 dark:bg-green-900/30 hover:bg-green-100 dark:hover:bg-green-900/50 border border-green-200 dark:border-green-700 rounded transition-colors"
+                  className="px-2.5 py-1 text-xs font-medium text-[var(--ui-success-fg)] bg-[var(--ui-success-soft)] border border-[color-mix(in_srgb,var(--ui-success-fg)_25%,transparent)] rounded-lg transition-colors"
                 >
                   Connect
                 </button>
@@ -123,7 +124,7 @@ export default function ConnectionList({
                   type="button"
                   onClick={() => onDisconnect(connection.id)}
                   data-testid={`disconnect-btn-${connection.id}`}
-                  className="px-2 py-1 text-xs font-medium text-orange-700 dark:text-orange-300 bg-orange-50 dark:bg-orange-900/30 hover:bg-orange-100 dark:hover:bg-orange-900/50 border border-orange-200 dark:border-orange-700 rounded transition-colors"
+                  className="px-2.5 py-1 text-xs font-medium text-[var(--ui-warning-fg)] bg-[var(--ui-warning-soft)] border border-[color-mix(in_srgb,var(--ui-warning)_25%,transparent)] rounded-lg transition-colors"
                 >
                   Disconnect
                 </button>
@@ -132,7 +133,7 @@ export default function ConnectionList({
                 type="button"
                 onClick={() => onEdit(connection.id)}
                 data-testid={`edit-btn-${connection.id}`}
-                className="px-2 py-1 text-xs font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-600 hover:bg-gray-200 dark:hover:bg-gray-500 border border-gray-300 dark:border-gray-500 rounded transition-colors"
+                className="px-2.5 py-1 text-xs font-medium bg-[var(--ui-surface)] hover:bg-[var(--ui-hover)] border border-[var(--ui-border)] rounded-lg transition-colors"
               >
                 Edit
               </button>
@@ -140,7 +141,7 @@ export default function ConnectionList({
                 type="button"
                 onClick={() => handleDeleteClick(connection.id)}
                 data-testid={`delete-btn-${connection.id}`}
-                className="px-2 py-1 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/30 hover:bg-red-100 dark:hover:bg-red-900/50 border border-red-200 dark:border-red-700 rounded transition-colors"
+                className="px-2.5 py-1 text-xs font-medium text-[var(--ui-danger-fg)] bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_25%,transparent)] rounded-lg transition-colors"
               >
                 Delete
               </button>
@@ -153,40 +154,39 @@ export default function ConnectionList({
       {deleteConfirmId && (
         <div
           data-testid="delete-confirm-dialog"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-dialog-title"
         >
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 max-w-sm mx-4 w-full">
+          <div className="ui-dialog rounded-2xl p-6 max-w-sm mx-4 w-full">
             <h3
               id="delete-dialog-title"
-              className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2"
+              className="text-lg font-semibold mb-2"
             >
               Delete Connection
             </h3>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+            <p className="text-sm text-[var(--ui-text-muted)] mb-4">
               Are you sure you want to delete this connection? This will remove the connection
               configuration, stored credentials, and all associated query history. This action
               cannot be undone.
             </p>
             <div className="flex gap-3 justify-end">
-              <button
+              <Button
                 type="button"
                 onClick={handleCancelDelete}
                 data-testid="delete-cancel-btn"
-                className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors"
               >
                 Cancel
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="danger"
                 onClick={handleConfirmDelete}
                 data-testid="delete-confirm-btn"
-                className="px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-md transition-colors"
               >
                 Delete
-              </button>
+              </Button>
             </div>
           </div>
         </div>

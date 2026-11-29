@@ -83,7 +83,7 @@ fn set_builtin(
 }
 
 fn walk(root: &Path, prefix: &str, depth: usize, files: &mut Vec<String>) -> Result<(), AppError> {
-    let fail = |_| AppError::internal("Direktori skill tidak dapat dibaca.");
+    let fail = |_| AppError::internal("Unable to read skills directory.");
     for entry in std::fs::read_dir(root).map_err(fail)? {
         let entry = entry.map_err(fail)?;
         let file = entry.file_name().to_string_lossy().into_owned();
@@ -118,7 +118,7 @@ fn entries(state: &AppState, user: &str) -> Result<BTreeMap<String, bool>, AppEr
 }
 
 fn lookup(state: &AppState, user: &str, id: &str) -> Result<(String, bool), AppError> {
-    let missing = || AppError::not_found("Skill tidak ditemukan.");
+    let missing = || AppError::not_found("Skill not found.");
     if let Some(default) = builtin(id) {
         let row = state
             .db
@@ -209,7 +209,7 @@ fn check_hash(content: &str, hash: &str) -> Result<(), AppError> {
     if hash != core::content_hash(content) {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "Skill berubah. Muat ulang sebelum menyimpan.",
+            "Skill changed. Reload before saving.",
         ));
     }
     Ok(())
@@ -228,7 +228,7 @@ async fn update(
         check_hash(&current, input.hash.as_deref().unwrap_or(""))?;
         if content.trim().is_empty() || content.len() > 512_000 {
             return Err(AppError::bad_request(
-                "Isi skill kosong atau terlalu besar.",
+                "Skill content is empty or too large.",
             ));
         }
     }
@@ -243,7 +243,7 @@ async fn update(
         };
         if input.content.is_some() && enabled != current_enabled {
             return Err(AppError::bad_request(
-                "Simpan isi dan ubah status secara terpisah.",
+                "Save content and toggle status separately.",
             ));
         }
         if input.content.is_some() {
@@ -305,7 +305,7 @@ pub(crate) fn selected_prompt(
     }
     let (content, enabled) = lookup(state, user, id)?;
     if !enabled {
-        return Err(AppError::bad_request("Skill ini dinonaktifkan di Library."));
+        return Err(AppError::bad_request("This skill is disabled in Library."));
     }
     Ok(Some(content.chars().take(8000).collect()))
 }

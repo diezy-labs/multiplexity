@@ -27,13 +27,13 @@ pub(crate) fn tls_client(pem: &str) -> Result<reqwest::Client, AppError> {
     if !pem.is_empty() {
         if pem.len() > 32 * 1024 || pem.contains("PRIVATE KEY") {
             return Err(AppError::bad_request(
-                "CA harus berupa sertifikat PEM publik, maksimal 32 KB.",
+                "CA must be a public PEM certificate, up to 32 KB.",
             ));
         }
         let certificates = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
-            .map_err(|_| AppError::bad_request("Sertifikat CA PEM tidak valid."))?;
+            .map_err(|_| AppError::bad_request("Invalid PEM CA certificate."))?;
         if certificates.is_empty() {
-            return Err(AppError::bad_request("Sertifikat CA PEM tidak valid."));
+            return Err(AppError::bad_request("Invalid PEM CA certificate."));
         }
         for certificate in certificates {
             builder = builder.add_root_certificate(certificate);
@@ -41,7 +41,7 @@ pub(crate) fn tls_client(pem: &str) -> Result<reqwest::Client, AppError> {
     }
     builder
         .build()
-        .map_err(|_| AppError::bad_request("Konfigurasi TLS konektor tidak valid."))
+        .map_err(|_| AppError::bad_request("Invalid connector TLS configuration."))
 }
 
 pub(super) fn profile_row(state: &AppState, user: &str) -> Result<Option<Value>, AppError> {
@@ -51,7 +51,7 @@ pub(super) fn profile_row(state: &AppState, user: &str) -> Result<Option<Value>,
     )?;
     if rows.len() > 1 {
         return Err(AppError::bad_request(
-            "Aktifkan satu profil GitHub Enterprise di Settings.",
+            "Enable a single GitHub Enterprise profile in Settings.",
         ));
     }
     Ok(rows.pop())
@@ -75,22 +75,22 @@ fn gh_error(status: StatusCode) -> AppError {
     let (code, message) = match status {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => (
             StatusCode::FORBIDDEN,
-            "GitHub menolak akses. Periksa token dan izin baca repository.",
+            "GitHub denied access. Check your token and repository read permissions.",
         ),
         StatusCode::NOT_FOUND => (
             StatusCode::NOT_FOUND,
-            "Data GitHub tidak ditemukan atau berada di luar akses token.",
+            "GitHub data not found or outside token access.",
         ),
         StatusCode::TOO_MANY_REQUESTS => {
-            (status, "Batas permintaan GitHub tercapai. Coba lagi nanti.")
+            (status, "GitHub rate limit reached. Try again later.")
         }
         status if status.is_redirection() => (
             StatusCode::BAD_GATEWAY,
-            "Redirect GitHub ditolak. Gunakan origin profil kanonis.",
+            "GitHub redirect rejected. Use the canonical profile origin.",
         ),
         _ => (
             StatusCode::BAD_GATEWAY,
-            "Bagian ini gagal dimuat dari GitHub Enterprise.",
+            "Failed to load this section from GitHub Enterprise.",
         ),
     };
     AppError::new(code, message)
@@ -104,14 +104,14 @@ fn transport(error: reqwest::Error) -> AppError {
         if reason.contains("certificate") || reason.contains("tls") {
             return AppError::new(
                 StatusCode::BAD_GATEWAY,
-                "Verifikasi TLS GitHub gagal. Periksa CA perusahaan di Settings.",
+                "GitHub TLS verification failed. Check the enterprise CA in Settings.",
             );
         }
         source = cause.source();
     }
     AppError::new(
         StatusCode::SERVICE_UNAVAILABLE,
-        "GitHub tidak dapat dijangkau.",
+        "GitHub is unreachable.",
     )
 }
 
@@ -245,7 +245,7 @@ impl Ghes {
         if !search_slug(login) {
             return Err(AppError::new(
                 StatusCode::BAD_GATEWAY,
-                "Identitas akun GitHub tidak tersedia.",
+                "GitHub account identity unavailable.",
             ));
         }
         let author_query = format!("author:{login}");
@@ -386,7 +386,7 @@ pub(super) fn next_page(next: bool, page: u32) -> Option<u32> {
 pub(super) fn array(value: &Value) -> Result<&Vec<Value>, AppError> {
     value
         .as_array()
-        .ok_or_else(|| AppError::new(StatusCode::BAD_GATEWAY, "Daftar dari GitHub tidak valid."))
+        .ok_or_else(|| AppError::new(StatusCode::BAD_GATEWAY, "Invalid list response from GitHub."))
 }
 
 pub(crate) async fn probe(state: &AppState, row: &Value) -> Result<String, AppError> {
@@ -403,7 +403,7 @@ pub(crate) async fn probe(state: &AppState, row: &Value) -> Result<String, AppEr
     .trim_start_matches("enterprise-server@");
     if version.is_empty() || !search_slug(value_text(&actor.body, "login")) {
         return Err(AppError::bad_request(
-            "Instans GitHub Enterprise dan identitas token tidak dapat diverifikasi.",
+            "Unable to verify GitHub Enterprise instance and token identity.",
         ));
     }
     Ok(bounded(version, 64))
@@ -446,7 +446,7 @@ pub(super) fn with_cache(
                 value_text(&row, "auth_tag"),
             )?;
             let mut data: Value = serde_json::from_str(&decrypted)
-                .map_err(|_| AppError::internal("Cache GitHub tidak valid."))?;
+                .map_err(|_| AppError::internal("Invalid GitHub cache entry."))?;
             data["stale"] = json!(true);
             data["cachedAt"] = json!(row["updated_at"]);
             Ok(data)

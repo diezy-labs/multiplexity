@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui';
 
 export default function PoliciesSettings() {
   const [envs, setEnvs] = useState('dev, development, sit, uat, staging, qa, nonprod, sandbox');
@@ -44,10 +45,10 @@ export default function PoliciesSettings() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan kebijakan.');
-      setMessage('Kebijakan tersimpan.');
+      if (!res.ok) throw new Error(data.error || 'Failed to save policies.');
+      setMessage('Policies saved.');
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Gagal menyimpan kebijakan.');
+      setMessage(err instanceof Error ? err.message : 'Failed to save policies.');
     } finally {
       setBusy(false);
     }
@@ -56,20 +57,20 @@ export default function PoliciesSettings() {
   return (
     <form onSubmit={(e) => void save(e)} className="space-y-3 text-xs">
       <label className="block">
-        Allowlist Environment Non-Produksi (pisahkan koma)
+        Allowed Non-Production Environments (comma-separated)
         <input className="ui-field w-full mt-1" value={envs} onChange={(e) => setEnvs(e.target.value)} />
       </label>
       <label className="block">
-        Regex Redaksi Kustom (satu per baris)
+        Custom Redaction Regex Patterns (one per line)
         <textarea
-          className="ui-field w-full mt-1 h-24 font-mono"
+          className="ui-field ui-textarea w-full mt-1 h-24 font-mono"
           value={patterns}
           onChange={(e) => setPatterns(e.target.value)}
           placeholder="CORP-[0-9]{4,}"
         />
       </label>
       <label className="block">
-        Batas Karakter Payload AI
+        AI Payload Character Limit
         <input
           type="number"
           min={2000}
@@ -80,18 +81,18 @@ export default function PoliciesSettings() {
         />
       </label>
       <label className="block">
-        Perintah Test Lokal Diizinkan (satu per baris)
+        Allowed Local Test Commands (one per line)
         <textarea
-          className="ui-field w-full mt-1 h-20 font-mono"
+          className="ui-field ui-textarea w-full mt-1 h-20 font-mono"
           value={testCommands}
           onChange={(e) => setTestCommands(e.target.value)}
           placeholder="cargo test&#10;npm test"
         />
       </label>
-      <button type="submit" className="ui-button" disabled={busy}>
-        Simpan Kebijakan
-      </button>
-      {message && <p role="status" className="opacity-80">{message}</p>}
+      <Button type="submit" variant="primary" disabled={busy}>
+        Save Policies
+      </Button>
+      {message && <p role="status" className="text-[var(--ui-text-muted)]">{message}</p>}
     </form>
   );
 }

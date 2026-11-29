@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import { AppIcon, Button, IconButton } from '@/components/ui';
 
 interface SearchPreset {
   id: string;
   label: string;
   description: string;
-  icon: string;
+  icon: Parameters<typeof AppIcon>[0]['name'];
   buildCommand: (keyword: string, logFile: string) => string;
   placeholder: string;
   needsKeyword: boolean;
@@ -16,8 +17,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-keyword',
     label: 'Search Keyword',
-    description: 'Cari keyword dengan highlight warna',
-    icon: '🔍',
+    description: 'Search keyword with color highlighting',
+    icon: 'search',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -in "${keyword}" ${logFile}`,
     placeholder: 'error|warning|timeout',
@@ -26,8 +27,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'tail-grep',
     label: 'Live Tail + Search',
-    description: 'Monitor real-time + filter (Ctrl+C stop)',
-    icon: '📡',
+    description: 'Real-time stream + filter (Ctrl+C to stop)',
+    icon: 'activity',
     buildCommand: (keyword, logFile) =>
       `tail -f ${logFile} | grep --color=always --line-buffered -i "${keyword}"`,
     placeholder: 'error|fatal|panic',
@@ -36,8 +37,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-context',
     label: 'Search + Context (±5 lines)',
-    description: 'Keyword + 5 baris sebelum & sesudah',
-    icon: '📋',
+    description: 'Match with 5 lines before & after',
+    icon: 'file',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -in -B5 -A5 "${keyword}" ${logFile}`,
     placeholder: 'exception|stack|trace',
@@ -46,8 +47,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-count',
     label: 'Count Occurrences',
-    description: 'Hitung jumlah kemunculan',
-    icon: '🔢',
+    description: 'Count matching lines',
+    icon: 'list-bullet',
     buildCommand: (keyword, logFile) =>
       `grep -ic "${keyword}" ${logFile}`,
     placeholder: 'error|404|500',
@@ -56,18 +57,18 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-multi',
     label: 'Multiple Keywords (OR)',
-    description: 'Cari beberapa keyword sekaligus',
-    icon: '🎯',
+    description: 'Search multiple patterns together',
+    icon: 'filter',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -inE "${keyword}" ${logFile}`,
-    placeholder: 'error|warning|fatal (pisah |)',
+    placeholder: 'error|warning|fatal (separate with |)',
     needsKeyword: true,
   },
   {
     id: 'grep-exclude',
     label: 'Exclude Keyword',
-    description: 'Tampilkan semua KECUALI keyword',
-    icon: '🚫',
+    description: 'Show all lines EXCEPT keyword',
+    icon: 'x',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -inv "${keyword}" ${logFile}`,
     placeholder: 'DEBUG|INFO|health_check',
@@ -76,8 +77,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-timestamp',
     label: 'Search by Time',
-    description: 'Filter berdasarkan waktu',
-    icon: '🕐',
+    description: 'Filter entries by timestamp',
+    icon: 'clock',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -in "${keyword}" ${logFile}`,
     placeholder: '2026-05-07 10:|15:30',
@@ -87,27 +88,27 @@ const SEARCH_PRESETS: SearchPreset[] = [
     id: 'grep-errors',
     label: 'Errors Only',
     description: 'Filter ERROR/FATAL/PANIC/CRITICAL',
-    icon: '🔴',
+    icon: 'warning',
     buildCommand: (_keyword, logFile) =>
       `grep --color=always -inE "(error|fatal|panic|critical)" ${logFile}`,
-    placeholder: '(otomatis)',
+    placeholder: '(automatic)',
     needsKeyword: false,
   },
   {
     id: 'grep-warnings',
     label: 'Warnings Only',
-    description: 'Filter WARNING/WARN',
-    icon: '🟡',
+    description: 'Filter WARNING/WARN entries',
+    icon: 'warning',
     buildCommand: (_keyword, logFile) =>
       `grep --color=always -inE "(warn|warning)" ${logFile}`,
-    placeholder: '(otomatis)',
+    placeholder: '(automatic)',
     needsKeyword: false,
   },
   {
     id: 'tail-lines',
     label: 'Last N Lines',
-    description: 'Tampilkan N baris terakhir',
-    icon: '📄',
+    description: 'Show the last N lines',
+    icon: 'file',
     buildCommand: (keyword, logFile) =>
       `tail -n ${keyword || '100'} ${logFile}`,
     placeholder: '100',
@@ -116,18 +117,18 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'tail-live',
     label: 'Live Tail (All)',
-    description: 'Monitor semua output (Ctrl+C stop)',
-    icon: '🔄',
+    description: 'Follow all output (Ctrl+C to stop)',
+    icon: 'reload',
     buildCommand: (_keyword, logFile) =>
       `tail -f ${logFile}`,
-    placeholder: '(otomatis)',
+    placeholder: '(automatic)',
     needsKeyword: false,
   },
   {
     id: 'top-errors',
     label: 'Top Errors (Ranking)',
-    description: 'Error paling sering muncul',
-    icon: '🏆',
+    description: 'Most frequent matching errors',
+    icon: 'activity',
     buildCommand: (keyword, logFile) =>
       `grep -i "${keyword || 'error'}" ${logFile} | sort | uniq -c | sort -rn | head -20`,
     placeholder: 'error|fatal',
@@ -136,8 +137,8 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'grep-http',
     label: 'HTTP Status Codes',
-    description: 'Cari 4xx, 5xx response codes',
-    icon: '🌐',
+    description: 'Find 4xx and 5xx response codes',
+    icon: 'globe',
     buildCommand: (keyword, logFile) =>
       `grep --color=always -inE "\\b(${keyword})\\b" ${logFile}`,
     placeholder: '500|502|503|404',
@@ -146,18 +147,18 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'cat-file',
     label: 'View File (cat)',
-    description: 'Lihat seluruh isi file',
-    icon: '👁️',
+    description: 'Print entire file contents',
+    icon: 'eye',
     buildCommand: (_keyword, logFile) =>
       `cat ${logFile}`,
-    placeholder: '(otomatis)',
+    placeholder: '(automatic)',
     needsKeyword: false,
   },
   {
     id: 'head-file',
     label: 'Head (First N lines)',
-    description: 'Lihat N baris pertama file',
-    icon: '⬆️',
+    description: 'View first N lines of file',
+    icon: 'caret-up',
     buildCommand: (keyword, logFile) =>
       `head -n ${keyword || '50'} ${logFile}`,
     placeholder: '50',
@@ -166,21 +167,21 @@ const SEARCH_PRESETS: SearchPreset[] = [
   {
     id: 'less-file',
     label: 'Less (Scrollable)',
-    description: 'Buka file dengan scroll (q untuk keluar)',
-    icon: '📖',
+    description: 'Open scrollable pager (press q to quit)',
+    icon: 'file',
     buildCommand: (_keyword, logFile) =>
       `less ${logFile}`,
-    placeholder: '(otomatis)',
+    placeholder: '(automatic)',
     needsKeyword: false,
   },
   {
     id: 'cd-dir',
-    label: 'CD (Pindah Folder)',
-    description: 'Pindah ke folder yang sedang dibuka di file browser',
-    icon: '📂',
+    label: 'CD (Change Folder)',
+    description: 'Change to folder currently open in file browser',
+    icon: 'folder',
     buildCommand: (_keyword, logFile) =>
       `cd ${logFile}`,
-    placeholder: '(pilih folder dari file browser)',
+    placeholder: '(select folder in file browser)',
     needsKeyword: false,
   },
 ];
@@ -311,40 +312,36 @@ export default function TerminalSearchBar({
   if (!visible) return null;
 
   return (
-    <div className="bg-gray-800 border-b border-gray-700 px-3 py-2">
+    <div className="bg-[#141416] border-b border-[#27272a] px-3 py-2 text-[#e5e7eb]">
       <div className="flex items-center gap-2 flex-wrap">
         {/* Preset selector */}
         <div className="relative" ref={dropdownRef}>
           <button
             onClick={() => setShowPresets(!showPresets)}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-md border border-gray-600 transition-colors min-w-[180px]"
+            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-[#1f2024] hover:bg-[#27272a] text-[#f5f5f5] rounded-md border border-[#3f3f46] transition-colors min-w-[180px]"
           >
-            <svg className="w-4 h-4 text-blue-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+            <AppIcon name={selectedPreset?.icon || 'search'} size={15} className="text-[var(--ui-accent)] shrink-0" />
             <span className="truncate flex-1 text-left">
-              {selectedPreset ? `${selectedPreset.icon} ${selectedPreset.label}` : 'Jenis Search...'}
+              {selectedPreset ? selectedPreset.label : 'Search mode...'}
             </span>
-            <svg className="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
+            <AppIcon name="caret-down" size={13} className="shrink-0 opacity-70" />
           </button>
 
           {showPresets && (
-            <div className="ui-menu absolute top-full left-0 mt-1 w-[340px] max-w-[calc(100vw-32px)] max-h-[380px] overflow-y-auto bg-gray-800 border border-gray-600 rounded-xl shadow-xl z-50">
+            <div className="ui-menu absolute top-full left-0 mt-1 w-[340px] max-w-[calc(100vw-32px)] max-h-[380px] overflow-y-auto bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-xl z-50 text-[var(--ui-text)]">
               {SEARCH_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
                   onClick={() => handleSelectPreset(preset)}
-                  className={`w-full text-left px-3 py-2 hover:bg-gray-700 transition-colors border-b border-gray-700/40 last:border-0 ${
-                    selectedPreset?.id === preset.id ? 'bg-blue-900/30' : ''
+                  className={`w-full text-left px-3 py-2 hover:bg-[var(--ui-hover)] transition-colors border-b border-[var(--ui-border)] last:border-0 ${
+                    selectedPreset?.id === preset.id ? 'bg-[var(--ui-info-bg)]' : ''
                   }`}
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="text-base">{preset.icon}</span>
+                  <div className="flex items-center gap-2.5">
+                    <AppIcon name={preset.icon} size={15} className="text-[var(--ui-text-muted)] shrink-0" />
                     <div>
-                      <p className="text-sm text-gray-200 font-medium">{preset.label}</p>
-                      <p className="text-xs text-gray-400">{preset.description}</p>
+                      <p className="text-sm text-[var(--ui-text)] font-medium">{preset.label}</p>
+                      <p className="text-xs text-[var(--ui-text-muted)]">{preset.description}</p>
                     </div>
                   </div>
                 </button>
@@ -357,43 +354,39 @@ export default function TerminalSearchBar({
         <div className="relative" ref={fileDropdownRef}>
           <button
             onClick={() => setShowFileBrowser(!showFileBrowser)}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-md border border-gray-600 transition-colors min-w-[180px] max-w-[280px]"
+            className="flex items-center gap-2 px-3 py-1.5 text-sm bg-[#1f2024] hover:bg-[#27272a] text-[#f5f5f5] rounded-md border border-[#3f3f46] transition-colors min-w-[180px] max-w-[280px]"
           >
-            <svg className="w-4 h-4 text-green-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-            </svg>
+            <AppIcon name="file" size={15} className="text-[var(--ui-success-fg)] shrink-0" />
             <span className="truncate flex-1 text-left">
-              {selectedFile ? getFileName(selectedFile) : 'Pilih File...'}
+              {selectedFile ? getFileName(selectedFile) : 'Select file...'}
             </span>
             {loadingLogs && (
-              <div className="w-3 h-3 border border-blue-400 border-t-transparent rounded-full animate-spin flex-shrink-0" />
+              <AppIcon name="reload" size={13} className="animate-spin text-[var(--ui-accent)] shrink-0" />
             )}
-            <svg className="w-3 h-3 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
+            <AppIcon name="caret-down" size={13} className="shrink-0 opacity-70" />
           </button>
 
           {showFileBrowser && (
-            <div className="ui-menu absolute top-full left-0 mt-1 w-[420px] max-w-[calc(100vw-32px)] max-h-[380px] bg-gray-800 border border-gray-600 rounded-xl shadow-xl z-50 flex flex-col">
+            <div className="ui-menu absolute top-full left-0 mt-1 w-[420px] max-w-[calc(100vw-32px)] max-h-[380px] bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-xl z-50 flex flex-col text-[var(--ui-text)]">
               {/* Current path + filter */}
-              <div className="p-2 border-b border-gray-700 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs text-gray-400 font-mono">
+              <div className="p-2 border-b border-[var(--ui-border)] space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs text-[var(--ui-text-muted)] font-mono">
                   <span className="truncate">{currentDir}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
+                  <Button
+                    size="sm"
                     onClick={handleGoUp}
                     disabled={currentDir === '/'}
-                    className="px-2 py-1 text-xs bg-gray-700 hover:bg-gray-600 disabled:opacity-40 text-gray-300 rounded transition-colors"
                   >
                     ↑ Up
-                  </button>
+                  </Button>
                   <input
                     type="text"
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                     placeholder="Filter..."
-                    className="flex-1 px-2 py-1 text-sm bg-gray-900 border border-gray-600 rounded text-gray-200 placeholder-gray-500 focus:outline-none focus:border-blue-500"
+                    className="ui-field ui-field-sm flex-1"
                     autoFocus
                   />
                 </div>
@@ -402,32 +395,28 @@ export default function TerminalSearchBar({
               {/* Entries */}
               <div className="overflow-y-auto flex-1">
                 {loadingLogs && (
-                  <div className="p-3 text-center text-gray-400 text-sm">
-                    <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin mx-auto mb-1" />
+                  <div className="p-3 text-center text-[var(--ui-text-muted)] text-sm flex flex-col items-center gap-1">
+                    <AppIcon name="reload" size={16} className="animate-spin text-[var(--ui-accent)]" />
                     Loading...
                   </div>
                 )}
                 {!loadingLogs && sortedEntries.length === 0 && (
-                  <div className="p-3 text-center text-gray-500 text-sm">Kosong</div>
+                  <div className="p-3 text-center text-[var(--ui-text-muted)] text-sm">Empty</div>
                 )}
                 {!loadingLogs && sortedEntries.map((entry) => (
                   <button
                     key={entry.path}
                     onClick={() => handleSelectFile(entry)}
-                    className={`w-full text-left px-3 py-1.5 hover:bg-gray-700 transition-colors flex items-center gap-2 border-b border-gray-700/30 ${
-                      selectedFile === entry.path ? 'bg-blue-900/30' : ''
+                    className={`w-full text-left px-3 py-1.5 hover:bg-[var(--ui-hover)] transition-colors flex items-center gap-2 border-b border-[var(--ui-border)] last:border-0 ${
+                      selectedFile === entry.path ? 'bg-[var(--ui-info-bg)]' : ''
                     }`}
                   >
-                    {entry.isDir ? (
-                      <svg className="w-4 h-4 text-yellow-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                      </svg>
-                    ) : (
-                      <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                      </svg>
-                    )}
-                    <span className={`text-sm font-mono truncate ${entry.isDir ? 'text-yellow-300' : 'text-gray-200'}`}>
+                    <AppIcon
+                      name={entry.isDir ? 'folder' : 'file'}
+                      size={15}
+                      className={entry.isDir ? 'text-[var(--ui-warn-fg)] shrink-0' : 'text-[var(--ui-text-muted)] shrink-0'}
+                    />
+                    <span className={`text-sm font-mono truncate ${entry.isDir ? 'text-[var(--ui-warn-fg)] font-medium' : 'text-[var(--ui-text)]'}`}>
                       {entry.name}{entry.isDir ? '/' : ''}
                     </span>
                   </button>
@@ -446,39 +435,34 @@ export default function TerminalSearchBar({
             onChange={(e) => setKeyword(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={selectedPreset.placeholder}
-            className="flex-1 min-w-[130px] px-3 py-1.5 text-sm bg-gray-900 border border-gray-600 rounded-md text-gray-200 placeholder-gray-500 focus:outline-none focus:border-blue-500"
+            className="flex-1 min-w-[130px] px-3 py-1.5 text-sm bg-[#0c0c0d] border border-[#3f3f46] rounded-md text-[#f5f5f5] placeholder-[#71717a] focus:outline-none focus:border-[var(--ui-accent)]"
           />
         )}
 
         {/* Run */}
-        <button
+        <Button
+          size="sm"
+          variant="primary"
+          leadingIcon={<AppIcon name="play" size={14} />}
           onClick={handleExecute}
           disabled={!canExecute}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-green-600 hover:bg-green-700 disabled:bg-gray-700 disabled:text-gray-500 text-white rounded-md transition-colors"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
           Run
-        </button>
+        </Button>
 
         {/* Close */}
-        <button
+        <IconButton
+          icon="x"
+          size="sm"
           onClick={onToggle}
-          className="flex-shrink-0 p-1.5 text-gray-400 hover:text-gray-200 hover:bg-gray-700 rounded transition-colors"
-          aria-label="Close search bar"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+          ariaLabel="Close search bar"
+        />
       </div>
 
       {/* Preview */}
       {selectedPreset && (selectedFile || selectedPreset.id === 'cd-dir') && (
         <div className="mt-2">
-          <code className="text-xs text-green-400 bg-gray-900/80 px-2 py-1 rounded block truncate font-mono">
+          <code className="text-xs text-emerald-400 bg-[#0c0c0d] px-2 py-1 rounded block truncate font-mono">
             $ {selectedPreset.id === 'cd-dir' ? `cd ${currentDir}` : selectedPreset.buildCommand(keyword, selectedFile)}
           </code>
         </div>

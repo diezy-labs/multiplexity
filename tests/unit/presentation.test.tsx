@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import SnippetPanel from '@/components/SnippetPanel';
 import AIAnalyzeModal from '@/components/AIAnalyzeModal';
@@ -14,19 +15,19 @@ it('renders Markdown structure without executing HTML or loading remote images',
   expect(container.querySelector('table')).toBeTruthy();
   expect(container.querySelector('script,img')).toBeNull();
   expect(container.innerHTML).not.toContain('href="javascript:');
-  expect(screen.getByLabelText('Unduh Markdown')).toBeTruthy();
+  expect(screen.getByLabelText('Download Markdown')).toBeTruthy();
 });
 it('opens snippet editor only on demand and copies saved snippets directly',async()=>{
   const copy=vi.fn(async()=>{});vi.stubGlobal('navigator',{clipboard:{writeText:copy}});
   vi.stubGlobal('fetch',vi.fn(async(url:string)=>({ok:true,json:async()=>url.includes('?id=') ? {id:'s1',title:'Synthetic',kind:'credential',content:'synthetic-only'} : {snippets:[{id:'s1',title:'Synthetic',kind:'credential'}]}})));
   render(<SnippetPanel />);
-  const item=await screen.findByLabelText('Salin Synthetic');
-  expect(screen.queryByLabelText('Judul snipet')).toBeNull();
-  fireEvent.click(item);await screen.findByText('Synthetic disalin');
+  const item=await screen.findByLabelText('Copy Synthetic');
+  expect(screen.queryByLabelText('Snippet title')).toBeNull();
+  fireEvent.click(item);await screen.findByText('Synthetic copied');
   expect(copy).toHaveBeenCalledWith('synthetic-only');
-  expect(screen.queryByLabelText('Isi snipet')).toBeNull();
-  fireEvent.click(screen.getByText('Tambah baru'));
-  expect(screen.getByLabelText('Judul snipet')).toBeTruthy();expect(screen.getByLabelText('Isi snipet')).toBeTruthy();
+  expect(screen.queryByLabelText('Snippet content')).toBeNull();
+  fireEvent.click(screen.getByText('Add snippet'));
+  expect(screen.getByLabelText('Snippet title')).toBeTruthy();expect(screen.getByLabelText('Snippet content')).toBeTruthy();
 });
 it('ships valid dark and light palettes from the pinned upstream theme source',()=>{
   expect(themePresets.length).toBeGreaterThanOrEqual(3);
@@ -34,9 +35,10 @@ it('ships valid dark and light palettes from the pinned upstream theme source',(
   for(const preset of themePresets) expect(validAppearance({...defaultAppearance,theme:preset.theme,colors:preset.colors})).toBe(true);
 });
 it('uses the same Markdown renderer for service AI analysis',async()=>{
-  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({analysis:'## Diagnosis\n\n**Synthetic evidence**',artifact:'artifacts/result.md'})})));
-  render(<AIAnalyzeModal isOpen onClose={()=>{}} logText="Synthetic log" />);
-  fireEvent.click(screen.getByText('Analisis'));
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,json:async()=>({destination:{provider:'openai',model:'gpt-5'},redactedPayload:'Synthetic log',analysis:'## Diagnosis\n\n**Synthetic evidence**',artifact:'artifacts/result.md'})})));
+  render(<MemoryRouter><AIAnalyzeModal isOpen onClose={()=>{}} logText="Synthetic log" /></MemoryRouter>);
+  fireEvent.click(screen.getByText('Preview & Analyze'));
+  fireEvent.click(await screen.findByText('Send to Provider'));
   expect(await screen.findByRole('heading',{name:'Diagnosis'})).toBeTruthy();
   expect((await screen.findByText('Synthetic evidence')).tagName).toBe('STRONG');
 });

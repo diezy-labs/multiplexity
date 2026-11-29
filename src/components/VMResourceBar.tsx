@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { AppIcon, Skeleton } from '@/components/ui';
 import type { VMResources } from '@/lib/services/resource-monitor';
 
 interface VMResourceBarProps {
@@ -50,7 +51,7 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
 
   if (!isOnline) {
     return (
-      <div className="text-xs text-gray-400 dark:text-gray-500 italic py-1">
+      <div className="text-xs text-[var(--ui-text-muted)] italic py-1">
         VM offline — resources unavailable
       </div>
     );
@@ -58,22 +59,21 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
 
   if (loading && !resources) {
     return (
-      <div role="status" className="flex items-center gap-2 py-2 text-xs text-gray-400">
-        <span aria-hidden="true" className="size-2 rounded-full bg-blue-500" />
-        Memuat data CPU/RAM/Disk...
+      <div className="py-2 space-y-1.5">
+        <Skeleton variant="line" className="w-2/3" label="Memuat data CPU/RAM/Disk..." />
       </div>
     );
   }
 
   if (error && !resources) {
     return (
-      <div className="flex items-center justify-between py-1 text-xs text-gray-400">
-        <span>Gagal memuat resource</span>
+      <div className="flex items-center justify-between py-1 text-xs text-[var(--ui-text-muted)]">
+        <span>Failed to load resources</span>
         <button
           onClick={fetchResources}
-          className="text-blue-500 hover:underline"
+          className="text-[var(--custom-focus,var(--ui-ring))] hover:underline"
         >
-          Coba lagi
+          Retry
         </button>
       </div>
     );
@@ -83,48 +83,47 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
 
   if (compact) {
     return (
-      <div className="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-300 font-mono">
+      <div className="flex items-center gap-3 text-xs text-[var(--ui-text-secondary,var(--ui-text-muted))] font-mono">
         <span title={`CPU Usage: ${resources.cpuPercent}%`}>
-          CPU: <strong>{resources.cpuPercent}%</strong>
+          CPU: <strong className="text-[var(--ui-text)]">{resources.cpuPercent}%</strong>
         </span>
         <span title={`RAM: ${formatBytes(resources.ram.usedBytes)} / ${formatBytes(resources.ram.totalBytes)}`}>
-          RAM: <strong>{resources.ram.percent}%</strong>
+          RAM: <strong className="text-[var(--ui-text)]">{resources.ram.percent}%</strong>
         </span>
         <span title={`Disk: ${formatBytes(resources.disk.usedBytes)} / ${formatBytes(resources.disk.totalBytes)}`}>
-          Disk: <strong>{resources.disk.percent}%</strong>
+          Disk: <strong className="text-[var(--ui-text)]">{resources.disk.percent}%</strong>
         </span>
       </div>
     );
   }
 
   return (
-    <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-700/60 text-xs space-y-2">
-      {/* Top Header info (Uptime & Refresh) */}
-      <div className="flex items-center justify-between text-gray-500 dark:text-gray-400">
-        <span className="truncate max-w-[200px]" title={resources.uptime}>
-          🕒 {resources.uptime}
+    <div className="mt-2 pt-2.5 border-t border-[var(--ui-border)] text-xs space-y-2">
+      <div className="flex items-center justify-between text-[var(--ui-text-muted)]">
+        <span className="inline-flex items-center gap-1.5 truncate max-w-[200px]" title={resources.uptime}>
+          <AppIcon name="clock" size={12} />
+          <span className="truncate">{resources.uptime}</span>
         </span>
         <button
           onClick={fetchResources}
           disabled={loading}
-          className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-gray-600 transition-colors"
-          title="Pindai ulang resource"
+          className="icon-action !w-6 !h-6 text-[var(--ui-text-muted)]"
+          title="Refresh resources"
+          aria-label="Refresh resources"
         >
-          <svg className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-blue-500' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <AppIcon name="reload" size={13} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
 
       {/* CPU */}
       <div>
         <div className="flex justify-between text-xs mb-1">
-          <span className="text-gray-500 dark:text-gray-400">CPU</span>
-          <span className="font-mono font-medium text-gray-700 dark:text-gray-300">
+          <span className="text-[var(--ui-text-muted)]">CPU</span>
+          <span className="font-mono font-medium text-[var(--ui-text)]">
             {resources.cpuPercent}%
           </span>
         </div>
-        <div className="w-full bg-gray-100 dark:bg-gray-700 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${getProgressColor(resources.cpuPercent)}`}
             style={{ width: `${Math.min(100, resources.cpuPercent)}%` }}
@@ -135,12 +134,12 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
       {/* RAM */}
       <div>
         <div className="flex justify-between text-xs mb-1">
-          <span className="text-gray-500 dark:text-gray-400">RAM</span>
-          <span className="font-mono font-medium text-gray-700 dark:text-gray-300">
+          <span className="text-[var(--ui-text-muted)]">RAM</span>
+          <span className="font-mono font-medium text-[var(--ui-text)]">
             {formatBytes(resources.ram.usedBytes)} / {formatBytes(resources.ram.totalBytes)} ({resources.ram.percent}%)
           </span>
         </div>
-        <div className="w-full bg-gray-100 dark:bg-gray-700 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${getProgressColor(resources.ram.percent)}`}
             style={{ width: `${Math.min(100, resources.ram.percent)}%` }}
@@ -151,12 +150,12 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
       {/* Disk */}
       <div>
         <div className="flex justify-between text-xs mb-1">
-          <span className="text-gray-500 dark:text-gray-400">Disk ({resources.disk.mount})</span>
-          <span className="font-mono font-medium text-gray-700 dark:text-gray-300">
+          <span className="text-[var(--ui-text-muted)]">Disk ({resources.disk.mount})</span>
+          <span className="font-mono font-medium text-[var(--ui-text)]">
             {formatBytes(resources.disk.freeBytes)} free ({resources.disk.percent}%)
           </span>
         </div>
-        <div className="w-full bg-gray-100 dark:bg-gray-700 h-1.5 rounded-full overflow-hidden">
+        <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
             className={`h-full transition-all duration-300 ${getProgressColor(resources.disk.percent)}`}
             style={{ width: `${Math.min(100, resources.disk.percent)}%` }}

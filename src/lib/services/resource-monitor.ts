@@ -1,4 +1,6 @@
-import { getSSHManager } from '../ssh/ssh-manager';
+export interface SshCommandExecutor {
+  executeCommand(vmId: string, command: string): Promise<string>;
+}
 
 export interface VMResources {
   cpuPercent: number;
@@ -160,13 +162,16 @@ export function parseCpu(raw: string): { cpuPercent: number; loadAvg: [number, n
 }
 
 export class ResourceMonitor {
-  private sshManager: { executeCommand(vmId: string, command: string): Promise<string> };
+  private sshManager?: SshCommandExecutor;
 
-  constructor(sshManager?: { executeCommand(vmId: string, command: string): Promise<string> }) {
-    this.sshManager = sshManager || getSSHManager();
+  constructor(sshManager?: SshCommandExecutor) {
+    this.sshManager = sshManager;
   }
 
   async getResources(vmId: string): Promise<VMResources> {
+    if (!this.sshManager) {
+      throw new Error('SSH execution is handled by the Rust backend');
+    }
     const raw = await this.sshManager.executeCommand(vmId, RESOURCE_SCAN_SCRIPT);
 
     const uptimeSection = extractSection(raw, '===UPTIME_START===', '===UPTIME_END===');

@@ -338,7 +338,7 @@ async fn review_preview_is_single_use_scoped_and_cancellation_releases_run() {
     let finished = axum::body::to_bytes(response.into_body(), 16_000)
         .await
         .unwrap();
-    assert!(String::from_utf8_lossy(&finished).contains("Simulasi lokal"));
+    assert!(String::from_utf8_lossy(&finished).contains("Local simulation"));
 
     let mut stale = payload;
     stale["headSha"] = json!(NEXT_HEAD);

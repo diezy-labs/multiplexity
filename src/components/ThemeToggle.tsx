@@ -1,23 +1,32 @@
 'use client';
 
-import { Moon, Sun } from 'lucide-react';
+import { AppIcon } from '@/components/ui';
 import { useTheme } from '@/hooks/useTheme';
 
-export function ThemeToggle() {
+export function ThemeToggle({ showLabel = false, className = '' }: { showLabel?: boolean; className?: string }) {
   const { theme, toggleTheme } = useTheme();
+  const isDark = theme === 'dark';
 
   return (
     <button
       type="button"
       onClick={toggleTheme}
-      className="flex items-center justify-center size-9 rounded-md text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-      aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-      title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      className={`flex items-center gap-2.5 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] hover:bg-[var(--ui-hover)] text-[var(--ui-text)] transition-colors ${showLabel ? 'w-full px-3 py-1.5 text-xs font-medium justify-between' : 'justify-center size-8'} ${className}`.trim()}
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+      title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
     >
-      {theme === 'dark' ? (
-        <Sun aria-hidden="true" className="size-5" strokeWidth={2} />
-      ) : (
-        <Moon aria-hidden="true" className="size-5" strokeWidth={2} />
+      <span className="inline-flex items-center gap-2">
+        <AppIcon
+          name={isDark ? 'moon' : 'sun'}
+          size={15}
+          className="text-[var(--custom-accent,var(--ui-brand))]"
+        />
+        {showLabel && <span>{isDark ? 'Dark · Charcoal' : 'Day · Paper'}</span>}
+      </span>
+      {showLabel && (
+        <span className="text-[10px] opacity-65 uppercase tracking-wide">
+          {isDark ? 'Dark' : 'Day'}
+        </span>
       )}
     </button>
   );

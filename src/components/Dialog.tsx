@@ -1,6 +1,6 @@
 'use client';
 import { createContext, useEffect, useRef, useId, useState } from 'react';
-import { X } from 'lucide-react';
+import { IconButton } from './ui';
 
 export const DialogPortalContext = createContext<HTMLElement | null>(null);
 
@@ -79,21 +79,21 @@ export default function Dialog({
       ref={dialogRef}
       aria-labelledby={titleId}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className={`m-auto w-[calc(100%-2rem)] ${className} max-h-[90dvh] overflow-y-auto rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-2xl p-5 text-gray-900 dark:text-gray-100`}
+      className={`ui-dialog m-auto w-[calc(100%-2rem)] ${className} max-h-[90dvh] overflow-y-auto rounded-2xl p-5`}
     >
       <DialogPortalContext.Provider value={portalTarget}>
-        <div className="flex items-center justify-between gap-3 mb-5">
-          <h1 id={titleId} className="text-lg font-semibold">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h1 id={titleId} className="text-base font-semibold tracking-tight">
             {title}
           </h1>
-          <button
-            type="button"
+          <IconButton
+            icon="x"
+            size="sm"
+            variant="ghost"
+            ariaLabel="Close"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Tutup"
-            className="icon-action text-gray-500 dark:text-gray-400"
-          >
-            <X aria-hidden="true" size={16} strokeWidth={2} />
-          </button>
+            className="text-[var(--ui-text-muted)]"
+          />
         </div>
         {children}
       </DialogPortalContext.Provider>

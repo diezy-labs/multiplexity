@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { reviewJson, type Page } from './model';
 
-const errorText = (error: unknown) => error instanceof Error ? error.message : 'Permintaan gagal.';
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'Request failed.';
 
 export function useReviewResource<T>(url: string | null) {
   const [version, setVersion] = useState(0);

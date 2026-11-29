@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { AppIcon, Badge, Button } from '@/components/ui';
+import Dialog from '@/components/Dialog';
+import { executeOpsAction, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
 interface FileEditorModalProps {
   vmId: string;
@@ -27,6 +30,7 @@ export default function FileEditorModal({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showSearch, setShowSearch] = useState<boolean>(false);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  const [opsPreview, setOpsPreview] = useState<{ request: OpsPreviewRequest; preview: OpsPreviewResponse['preview'] } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
@@ -42,13 +46,13 @@ export default function FileEditorModal({
       const res = await fetch(`/api/vms/${vmId}/files/read?path=${encodeURIComponent(filePath)}`);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${res.status}: Gagal membaca file`);
+        throw new Error(data.error || `HTTP ${res.status}: Failed to read file`);
       }
       const data = await res.json();
       setContent(data.content || '');
       setInitialContent(data.content || '');
-    } catch (err: any) {
-      setError(err.message || 'Gagal memuat file.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load file.');
     } finally {
       setLoading(false);
     }
@@ -58,42 +62,59 @@ export default function FileEditorModal({
     loadFile();
   }, [loadFile]);
 
-  // Save handler
+  // Save handler: request policy preview and show impact before mutating remote file
   const handleSave = useCallback(async () => {
-    if (saving) return;
+    if (saving || !isDirty) return;
+    setError(null);
+    setSaveMessage(null);
+    try {
+      const prevLines = initialContent.split('\n').length;
+      const nextLines = content.split('\n').length;
+      const req: OpsPreviewRequest = {
+        opType: 'vm_config',
+        vmId,
+        clusterId: vmId,
+        clusterLabel: vmLabel,
+        target: filePath,
+        kind: filePath.endsWith('.service') ? 'SystemdUnitFile' : 'ConfigFile',
+        environment: 'staging',
+        diffPreview: `Before: ${prevLines} lines (${initialContent.length} bytes)\nAfter: ${nextLines} lines (${content.length} bytes)\nAuto-backup: ${createBackup ? 'enabled' : 'disabled'}`,
+        payload: { path: filePath, content, createBackup },
+      };
+      const preview = await requestOpsPreview(req);
+      setOpsPreview({ request: req, preview });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Preview blocked by policy');
+    }
+  }, [saving, isDirty, initialContent, vmId, vmLabel, filePath, content, createBackup]);
+
+  const executePreviewSave = async () => {
+    if (!opsPreview || saving) return;
     setSaving(true);
     setError(null);
     setSaveMessage(null);
     try {
-      const res = await fetch(`/api/vms/${vmId}/files/save`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path: filePath,
-          content,
-          createBackup,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Gagal menyimpan file.');
+      const res = await executeOpsAction<{ backupPath?: string }>(opsPreview.request);
+      if (!res.success) {
+        throw new Error(res.receipt?.summary || 'Failed to save file.');
       }
-
+      setOpsPreview(null);
       setInitialContent(content);
-      const backupInfo = data.backupPath ? ` (Backup: ${data.backupPath.split('/').pop()})` : '';
-      setSaveMessage(`File berhasil disimpan!${backupInfo}`);
+      const backupPath = res.result?.backupPath;
+      const backupInfo = backupPath ? ` (Backup: ${backupPath.split('/').pop()})` : '';
+      const receiptInfo = res.receipt?.status ? ` [${res.receipt.status}]` : '';
+      setSaveMessage(`File saved!${backupInfo}${receiptInfo}`);
       onSaved?.();
 
       setTimeout(() => {
         setSaveMessage(null);
       }, 4000);
-    } catch (err: any) {
-      setError(err.message || 'Gagal menyimpan perubahan');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save changes');
     } finally {
       setSaving(false);
     }
-  }, [saving, vmId, filePath, content, createBackup, onSaved]);
+  };
 
   // Keyboard shortcut Ctrl+S / Cmd+S
   useEffect(() => {
@@ -150,7 +171,7 @@ export default function FileEditorModal({
   const handleSafeClose = () => {
     if (isDirty) {
       const confirmLeave = window.confirm(
-        'Ada perubahan yang belum disimpan. Yakin ingin keluar tanpa menyimpan?'
+        'You have unsaved changes. Discard changes and close?'
       );
       if (!confirmLeave) return;
     }
@@ -168,36 +189,33 @@ export default function FileEditorModal({
       data-testid="file-editor-modal"
     >
       <div
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
+        className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
         onClick={handleSafeClose}
         aria-hidden="true"
       />
 
-      <div className="relative w-full max-w-5xl h-[92vh] bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-gray-100">
+      <div role="dialog" aria-modal="true" className="relative w-full max-w-5xl h-[92vh] ui-dialog rounded-2xl flex flex-col overflow-hidden z-10">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-800 bg-gray-950 flex-shrink-0">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex-shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="p-1.5 rounded-lg bg-emerald-900/60 text-emerald-400 text-lg flex-shrink-0">
-              ✏️
+            <span className="p-1.5 rounded-lg bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] flex-shrink-0">
+              <AppIcon name="edit" size={16} />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h3 className="font-mono font-bold text-base text-gray-100 truncate">
+                <h3 className="font-mono font-bold text-base truncate">
                   {filename}
                 </h3>
                 {isDirty && (
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-medium"
-                    title="Ada perubahan belum tersimpan"
-                  >
-                    ● Belum disimpan
-                  </span>
+                  <Badge tone="warning" title="Unsaved changes">
+                    Unsaved
+                  </Badge>
                 )}
-                <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-medium flex-shrink-0">
+                <Badge className="flex-shrink-0">
                   {vmLabel}
-                </span>
+                </Badge>
               </div>
-              <p className="text-xs font-mono text-gray-400 truncate max-w-xl" title={filePath}>
+              <p className="text-xs font-mono text-[var(--ui-text-muted)] truncate max-w-xl" title={filePath}>
                 {filePath}
               </p>
             </div>
@@ -205,125 +223,113 @@ export default function FileEditorModal({
 
           <div className="flex items-center gap-2 flex-shrink-0">
             {/* Auto backup option */}
-            <label className="hidden sm:flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer hover:text-gray-200">
+            <label className="hidden sm:flex items-center gap-1.5 text-xs text-[var(--ui-text-muted)] cursor-pointer hover:text-[var(--ui-text)]">
               <input
                 type="checkbox"
                 checked={createBackup}
                 onChange={(e) => setCreateBackup(e.target.checked)}
-                className="rounded border-gray-700 text-blue-600 focus:ring-0 bg-gray-800"
+                className="ui-checkbox ui-checkbox-sm"
               />
               <span>Auto-backup (.bak)</span>
             </label>
 
             {/* Search toggle */}
-            <button
+            <Button
+              size="sm"
+              variant={showSearch ? 'primary' : 'secondary'}
+              leadingIcon={<AppIcon name="search" size={13} />}
               onClick={() => setShowSearch((prev) => !prev)}
-              className={`p-1.5 rounded text-xs transition-colors ${
-                showSearch
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-gray-800 hover:bg-gray-700 text-gray-300'
-              }`}
-              title="Cari kata kunci (Ctrl+F)"
+              title="Find in file (Ctrl+F)"
             >
-              🔍 Cari
-            </button>
+              Find
+            </Button>
 
             {/* Save button */}
-            <button
+            <Button
+              size="sm"
+              variant="primary"
               onClick={handleSave}
               disabled={saving || !isDirty}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                isDirty
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-900/30'
-                  : 'bg-gray-800 text-gray-500 cursor-not-allowed'
-              }`}
-              title="Simpan perubahan (Ctrl+S)"
+              leadingIcon={<AppIcon name="check" size={13} />}
+              title="Save changes (Ctrl+S)"
             >
-              <svg className={`w-3.5 h-3.5 ${saving ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-              </svg>
-              <span>{saving ? 'Menyimpan...' : 'Simpan (Ctrl+S)'}</span>
-            </button>
+              <span>{saving ? 'Saving...' : 'Save (Ctrl+S)'}</span>
+            </Button>
 
             {/* Close button */}
             <button
+              type="button"
               onClick={handleSafeClose}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-100 hover:bg-gray-800 transition-colors"
-              aria-label="Tutup editor"
+              className="icon-action text-[var(--ui-text-muted)]"
+              aria-label="Close editor"
             >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <AppIcon name="x" size={18} />
             </button>
           </div>
         </div>
 
         {/* Search bar inside editor */}
         {showSearch && (
-          <div className="px-4 py-2 border-b border-gray-800 bg-gray-950/80 flex items-center gap-2">
-            <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+          <div className="px-4 py-2 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] flex items-center gap-2">
+            <AppIcon name="search" size={14} className="text-[var(--ui-text-muted)]" />
             <input
               type="text"
-              placeholder="Cari teks dalam file..."
+              placeholder="Find text in file..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent text-xs text-gray-100 placeholder-gray-500 focus:outline-none"
+              className="w-full bg-transparent text-xs placeholder:text-[var(--ui-text-muted)] focus:outline-none"
               autoFocus
             />
             {searchQuery && (
-              <span className="text-[11px] text-gray-400 whitespace-nowrap">
-                {(content.match(new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')) || []).length} hasil
+              <span className="text-[11px] text-[var(--ui-text-muted)] whitespace-nowrap">
+                {(content.match(new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')) || []).length} matches
               </span>
             )}
             <button
+              type="button"
               onClick={() => {
                 setSearchQuery('');
                 setShowSearch(false);
               }}
-              className="text-xs text-gray-400 hover:text-gray-200"
+              className="text-xs text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]"
             >
-              Tutup
+              Close
             </button>
           </div>
         )}
 
         {/* Notifications */}
         {saveMessage && (
-          <div className="px-4 py-2 text-xs font-medium bg-emerald-950/80 text-emerald-300 border-b border-emerald-800 flex items-center justify-between">
+          <div role="status" className="px-4 py-2 text-xs font-medium bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] border-b border-[color-mix(in_srgb,var(--ui-success-fg)_30%,transparent)] flex items-center justify-between">
             <span>{saveMessage}</span>
-            <button onClick={() => setSaveMessage(null)} className="underline ml-2">
-              Tutup
+            <button type="button" onClick={() => setSaveMessage(null)} className="underline ml-2">
+              Close
             </button>
           </div>
         )}
 
         {error && (
-          <div className="px-4 py-2 text-xs font-medium bg-red-950/80 text-red-300 border-b border-red-800 flex items-center justify-between">
+          <div role="alert" className="px-4 py-2 text-xs font-medium bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] border-b border-[color-mix(in_srgb,var(--ui-danger)_30%,transparent)] flex items-center justify-between">
             <span>{error}</span>
-            <button onClick={() => setError(null)} className="underline ml-2">
-              Tutup
+            <button type="button" onClick={() => setError(null)} className="underline ml-2">
+              Close
             </button>
           </div>
         )}
 
         {/* Editor Body */}
-        <div className="flex-1 flex overflow-hidden relative bg-black/90">
+        <div className="flex-1 flex overflow-hidden relative bg-[#0c0c0d]">
           {loading ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-gray-500">
-              <svg className="w-8 h-8 animate-spin text-emerald-500 mb-3" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-              </svg>
-              <p className="text-sm font-medium">Membaca file {filename} via SSH...</p>
+            <div className="flex-1 flex flex-col items-center justify-center text-neutral-400">
+              <AppIcon name="reload" size={24} className="animate-spin text-[var(--ui-success-fg)] mb-3" />
+              <p className="text-sm font-medium">Reading {filename} over SSH...</p>
             </div>
           ) : (
             <>
               {/* Line Numbers Column */}
               <div
                 ref={lineNumbersRef}
-                className="w-12 py-3 px-2 text-right font-mono text-xs text-gray-600 bg-gray-950/80 select-none border-r border-gray-800 overflow-hidden leading-relaxed"
+                className="w-12 py-3 px-2 text-right font-mono text-xs text-neutral-500 bg-neutral-950/80 select-none border-r border-neutral-800 overflow-hidden leading-relaxed"
                 aria-hidden="true"
               >
                 {Array.from({ length: lineCount }, (_, i) => (
@@ -343,7 +349,7 @@ export default function FileEditorModal({
                 onKeyDown={handleTextareaKeyDown}
                 onScroll={handleScroll}
                 spellCheck={false}
-                className="flex-1 p-3 font-mono text-xs sm:text-sm text-gray-200 bg-transparent resize-none focus:outline-none leading-relaxed overflow-y-auto select-text whitespace-pre"
+                className="flex-1 p-3 font-mono text-xs sm:text-sm text-neutral-200 bg-transparent resize-none focus:outline-none leading-relaxed overflow-y-auto select-text whitespace-pre"
                 style={{
                   tabSize: 2,
                 }}
@@ -353,36 +359,50 @@ export default function FileEditorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-2.5 border-t border-gray-800 bg-gray-950 flex items-center justify-between text-xs text-gray-500 font-mono flex-shrink-0">
+        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex items-center justify-between text-xs text-[var(--ui-text-muted)] font-mono flex-shrink-0">
           <div className="flex items-center gap-4">
             <span>
               Ln {cursorPos.line}, Col {cursorPos.col}
             </span>
-            <span>Total: {lineCount} baris</span>
-            <span>Ukuran: {Math.round(content.length / 1024 * 10) / 10} KB</span>
+            <span>Total: {lineCount} lines</span>
+            <span>Size: {Math.round(content.length / 1024 * 10) / 10} KB</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleSafeClose}
-              className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors font-sans"
-            >
-              Batal
-            </button>
-            <button
-              onClick={handleSave}
+          <div className="flex items-center gap-2 font-sans">
+            <Button size="sm" onClick={handleSafeClose}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void handleSave()}
               disabled={saving || !isDirty}
-              className={`px-3 py-1 font-semibold rounded font-sans transition-colors ${
-                isDirty
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                  : 'bg-gray-800 text-gray-500 cursor-not-allowed'
-              }`}
             >
-              {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
-            </button>
+              {saving ? 'Saving...' : 'Save Changes'}
+            </Button>
           </div>
         </div>
       </div>
+
+      {opsPreview && (
+        <Dialog title="Preview & Confirm Remote Config Save" onClose={() => { if (!saving) setOpsPreview(null); }}>
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
+              <div className="font-semibold flex items-center gap-1.5"><AppIcon name="warning" size={14} /> {vmLabel} · {opsPreview.preview.target}</div>
+              <div>{opsPreview.preview.impact}</div>
+            </div>
+            {opsPreview.preview.diffPreview && (
+              <pre className="rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">{opsPreview.preview.diffPreview}</pre>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button size="sm" onClick={() => setOpsPreview(null)} disabled={saving}>Cancel</Button>
+              <Button size="sm" variant="primary" onClick={() => void executePreviewSave()} disabled={saving}>
+                {saving ? 'Saving...' : 'Confirm & Save'}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

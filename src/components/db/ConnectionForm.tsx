@@ -1,5 +1,6 @@
 'use client';
 import Select from '@/components/Select';
+import { Button } from '@/components/ui';
 
 import { useState, useEffect, useCallback } from 'react';
 import {
@@ -38,22 +39,19 @@ export default function ConnectionForm({
   const [port, setPort] = useState(String(initialData?.port ?? DEFAULT_PORTS['mysql']));
   const [username, setUsername] = useState(initialData?.username ?? '');
   const [password, setPassword] = useState('');
+  const [sslMode, setSslMode] = useState(initialData?.sslMode ?? '');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Auto-fill port when database type changes (only if user hasn't manually edited port
-  // or if the current port matches a known default)
   const handleDbTypeChange = useCallback((newType: DatabaseType) => {
     setDbType(newType);
     const currentPort = parseInt(port, 10);
-    // Auto-fill if port is empty, matches any default port, or is NaN
     const isDefaultPort = Object.values(DEFAULT_PORTS).includes(currentPort);
     if (!port || isNaN(currentPort) || isDefaultPort) {
       setPort(String(DEFAULT_PORTS[newType]));
     }
   }, [port]);
 
-  // Set initial port based on initialData or default
   useEffect(() => {
     if (initialData) {
       setDbType(initialData.dbType);
@@ -61,6 +59,7 @@ export default function ConnectionForm({
       setPort(String(initialData.port));
       setUsername(initialData.username);
       setPassword('');
+      setSslMode(initialData.sslMode ?? '');
       setErrors({});
     }
   }, [initialData]);
@@ -87,6 +86,7 @@ export default function ConnectionForm({
       port: parseInt(port, 10),
       username: username.trim(),
       password,
+      sslMode,
     };
 
     const result = onSubmit(formData);
@@ -101,11 +101,10 @@ export default function ConnectionForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" data-testid="connection-form">
-      {/* Database Type */}
       <div>
         <label
           htmlFor="db-type"
-          className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          className="block text-sm font-medium mb-1"
         >
           Database Type
         </label>
@@ -117,7 +116,7 @@ export default function ConnectionForm({
             if (errors.dbType) setErrors((prev) => ({ ...prev, dbType: undefined }));
           }}
           disabled={isSubmitting}
-          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
+          className="ui-field w-full disabled:opacity-50"
           aria-invalid={!!errors.dbType}
           aria-describedby={errors.dbType ? 'db-type-error' : undefined}
         >
@@ -128,17 +127,16 @@ export default function ConnectionForm({
           ))}
         </Select>
         {errors.dbType && (
-          <p id="db-type-error" className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+          <p id="db-type-error" className="mt-1 text-sm text-[var(--ui-danger-fg)]" role="alert">
             {errors.dbType}
           </p>
         )}
       </div>
 
-      {/* Host */}
       <div>
         <label
           htmlFor="db-host"
-          className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          className="block text-sm font-medium mb-1"
         >
           Host
         </label>
@@ -152,22 +150,21 @@ export default function ConnectionForm({
           }}
           disabled={isSubmitting}
           placeholder="localhost"
-          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
+          className="ui-field w-full disabled:opacity-50"
           aria-invalid={!!errors.host}
           aria-describedby={errors.host ? 'db-host-error' : undefined}
         />
         {errors.host && (
-          <p id="db-host-error" className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+          <p id="db-host-error" className="mt-1 text-sm text-[var(--ui-danger-fg)]" role="alert">
             {errors.host}
           </p>
         )}
       </div>
 
-      {/* Port */}
       <div>
         <label
           htmlFor="db-port"
-          className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          className="block text-sm font-medium mb-1"
         >
           Port
         </label>
@@ -183,22 +180,21 @@ export default function ConnectionForm({
           }}
           disabled={isSubmitting}
           placeholder="3306"
-          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
+          className="ui-field w-full disabled:opacity-50"
           aria-invalid={!!errors.port}
           aria-describedby={errors.port ? 'db-port-error' : undefined}
         />
         {errors.port && (
-          <p id="db-port-error" className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+          <p id="db-port-error" className="mt-1 text-sm text-[var(--ui-danger-fg)]" role="alert">
             {errors.port}
           </p>
         )}
       </div>
 
-      {/* Username */}
       <div>
         <label
           htmlFor="db-username"
-          className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          className="block text-sm font-medium mb-1"
         >
           Username
         </label>
@@ -212,26 +208,25 @@ export default function ConnectionForm({
           }}
           disabled={isSubmitting}
           placeholder="e.g. root"
-          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
+          className="ui-field w-full disabled:opacity-50"
           aria-invalid={!!errors.username}
           aria-describedby={errors.username ? 'db-username-error' : undefined}
         />
         {errors.username && (
-          <p id="db-username-error" className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+          <p id="db-username-error" className="mt-1 text-sm text-[var(--ui-danger-fg)]" role="alert">
             {errors.username}
           </p>
         )}
       </div>
 
-      {/* Password */}
       <div>
         <label
           htmlFor="db-password"
-          className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          className="block text-sm font-medium mb-1"
         >
           Password
           {isEditMode && (
-            <span className="text-gray-400 dark:text-gray-500 ml-1">(leave blank to keep current)</span>
+            <span className="text-[var(--ui-text-muted)] ml-1">(leave blank to keep current)</span>
           )}
         </label>
         <input
@@ -244,33 +239,51 @@ export default function ConnectionForm({
           }}
           disabled={isSubmitting}
           placeholder={isEditMode ? '••••••••' : 'Enter password'}
-          className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
+          className="ui-field w-full disabled:opacity-50"
           aria-invalid={!!errors.password}
           aria-describedby={errors.password ? 'db-password-error' : undefined}
         />
         {errors.password && (
-          <p id="db-password-error" className="mt-1 text-sm text-red-600 dark:text-red-400" role="alert">
+          <p id="db-password-error" className="mt-1 text-sm text-[var(--ui-danger-fg)]" role="alert">
             {errors.password}
           </p>
         )}
       </div>
 
-      {/* Actions */}
-      <div className="flex gap-3 pt-2">
+      <div>
+        <label htmlFor="db-ssl-mode" className="block text-sm font-medium mb-1">
+          TLS / SSL Mode
+        </label>
+        <Select
+          id="db-ssl-mode"
+          value={sslMode}
+          onChange={(e) => setSslMode(e.target.value)}
+          disabled={isSubmitting}
+          className="ui-field w-full disabled:opacity-50"
+        >
+          <option value="">Default (driver standard)</option>
+          <option value="disable">Disable</option>
+          <option value="prefer">Prefer TLS</option>
+          <option value="require">Require TLS</option>
+          <option value="verify-ca">Verify CA</option>
+          <option value="verify-full">Verify Full Hostname</option>
+        </Select>
+      </div>
+
+      <div className="flex gap-2 justify-end pt-2">
         {onCancel && (
-          <button
+          <Button
             type="button"
             onClick={onCancel}
             disabled={isSubmitting}
-            className="flex-1 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-md transition-colors disabled:opacity-50"
           >
             Cancel
-          </button>
+          </Button>
         )}
-        <button
+        <Button
           type="submit"
+          variant="primary"
           disabled={isSubmitting}
-          className="flex-1 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed rounded-md transition-colors"
         >
           {isSubmitting
             ? isEditMode
@@ -279,7 +292,7 @@ export default function ConnectionForm({
             : isEditMode
               ? 'Save Changes'
               : 'Add Connection'}
-        </button>
+        </Button>
       </div>
     </form>
   );

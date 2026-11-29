@@ -13,7 +13,7 @@ const MAX_SARIF_BYTES: usize = 2 * 1024 * 1024;
 fn opt_str(body: &Value, key: &str, max_len: usize) -> Result<String, AppError> {
     let raw = body.get(key).and_then(Value::as_str).unwrap_or("").trim();
     if raw.chars().count() > max_len {
-        return Err(AppError::bad_request(format!("{key} terlalu panjang.")));
+        return Err(AppError::bad_request(format!("{key} exceeds maximum length.")));
     }
     Ok(raw.to_owned())
 }
@@ -29,7 +29,7 @@ fn require_case(
             "SELECT * FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user_id)],
         )?
-        .ok_or_else(|| AppError::not_found("Evidence Case tidak ditemukan."))
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))
 }
 
 pub async fn list_cases(
@@ -51,7 +51,7 @@ pub async fn save_case(
 ) -> ApiResult {
     let title = opt_str(&body, "title", 180)?;
     if title.is_empty() {
-        return Err(AppError::bad_request("Judul kasus wajib diisi."));
+        return Err(AppError::bad_request("Case title is required."));
     }
     let service_name = opt_str(&body, "serviceName", 120)?;
     let environment = opt_str(&body, "environment", 60)?;
@@ -123,7 +123,7 @@ pub async fn delete_case(
         &[json!(id), json!(user.id)],
     )?;
     if deleted == 0 {
-        return Err(AppError::not_found("Evidence Case tidak ditemukan."));
+        return Err(AppError::not_found("Evidence Case not found."));
     }
     Ok(Json(json!({ "deleted": true })))
 }
@@ -142,14 +142,14 @@ pub async fn add_evidence(
         .trim();
     if raw_content.is_empty() {
         return Err(AppError::bad_request(
-            "Cuplikan log atau bukti tidak boleh kosong.",
+            "Log excerpt or evidence content cannot be empty.",
         ));
     }
     let source_type = match body.get("sourceType").and_then(Value::as_str).unwrap_or("openshift_log") {
         "openshift_log" | "sarif" | "ci_run" | "note" => {
             body.get("sourceType").and_then(Value::as_str).unwrap_or("openshift_log")
         }
-        _ => return Err(AppError::bad_request("Tipe evidence tidak didukung.")),
+        _ => return Err(AppError::bad_request("Unsupported evidence type.")),
     };
     let cluster_label = opt_str(&body, "clusterLabel", 120)?;
     let namespace_name = opt_str(&body, "namespace", 120)?;
@@ -157,7 +157,7 @@ pub async fn add_evidence(
     let source_url = opt_str(&body, "source", 300)?;
     let raw_time = opt_str(&body, "sourceTime", 80)?;
     let source_time = if raw_time.is_empty() {
-        "tidak tersedia".to_owned()
+        "unavailable".to_owned()
     } else {
         raw_time
     };
@@ -200,7 +200,7 @@ pub async fn add_evidence(
             "SELECT * FROM evidence_items WHERE id=? AND user_id=?",
             &[json!(item_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::internal("Evidence tidak tersimpan."))?;
+        .ok_or_else(|| AppError::internal("Failed to save evidence."))?;
     Ok(Json(json!({ "item": item })))
 }
 
@@ -214,7 +214,7 @@ pub async fn delete_evidence(
         &[json!(item_id), json!(case_id), json!(user.id)],
     )?;
     if deleted == 0 {
-        return Err(AppError::not_found("Evidence Item tidak ditemukan."));
+        return Err(AppError::not_found("Evidence Item not found."));
     }
     Ok(Json(json!({ "deleted": true })))
 }
@@ -229,18 +229,18 @@ pub async fn import_sarif(
     let raw = body
         .get("sarif")
         .and_then(Value::as_str)
-        .ok_or_else(|| AppError::bad_request("Konten SARIF wajib berupa teks JSON."))?;
+        .ok_or_else(|| AppError::bad_request("SARIF content must be a JSON string."))?;
     if raw.len() > MAX_SARIF_BYTES {
         return Err(AppError::bad_request(
-            "Ukuran file SARIF melebihi batas 2 MB.",
+            "SARIF file size exceeds 2 MB limit.",
         ));
     }
     let parsed: Value = serde_json::from_str(raw)
-        .map_err(|_| AppError::bad_request("Format JSON SARIF tidak valid atau rusak."))?;
+        .map_err(|_| AppError::bad_request("Invalid or malformed SARIF JSON."))?;
     let runs = parsed
         .get("runs")
         .and_then(Value::as_array)
-        .ok_or_else(|| AppError::bad_request("Dokumen bukan SARIF 2.1.0 (field runs tidak ditemukan)."))?;
+        .ok_or_else(|| AppError::bad_request("Document is not valid SARIF 2.1.0 (missing runs field)."))?;
     let source_name = opt_str(&body, "sourceName", 160)?;
     let revision = opt_str(&body, "revision", 80)?;
 
@@ -286,7 +286,7 @@ pub async fn import_sarif(
             }
             let content = redact(&format!(
                 "[{severity}] {rule} ({tool})\nFile: {file}:{line}\nRevision: {}\nMessage: {message}",
-                if revision.is_empty() { "tidak diketahui" } else { &revision }
+                if revision.is_empty() { "unknown" } else { &revision }
             ));
             let meta = json!({
                 "tool": tool,

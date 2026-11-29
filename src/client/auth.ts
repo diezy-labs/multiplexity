@@ -6,9 +6,9 @@ export async function signIn(_provider: 'credentials', input: { username: string
 }
 export async function signOut({ callbackUrl='/login' }: {callbackUrl?:string} = {}) {
   const response=await fetch('/api/auth/csrf');
-  if(!response.ok) throw new Error('Tidak dapat keluar. Coba lagi.');
+  if(!response.ok) throw new Error('Unable to sign out. Please try again.');
   const csrf=await response.json();
   const result=await fetch('/api/auth/signout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({csrfToken:csrf.csrfToken,callbackUrl})});
-  if(!result.ok) throw new Error('Tidak dapat keluar. Coba lagi.');
+  if(!result.ok) throw new Error('Unable to sign out. Please try again.');
   window.location.assign((await result.json()).url);
 }

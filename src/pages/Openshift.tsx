@@ -1,27 +1,17 @@
 'use client';
 import { useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ArrowUpRight,
-  CheckCircle2,
-  FileText,
-  Plus,
-  RefreshCw,
-  RotateCw,
-  Save,
-  Server,
-  Terminal,
-  Trash2,
-} from 'lucide-react';
 import { PageActions } from '@/components/PageHeader';
 import Select from '@/components/Select';
 import Dialog from '@/components/Dialog';
 import ConfirmDialog, { type Confirmation } from '@/components/ConfirmDialog';
 import OpenshiftLogsModal from '@/components/OpenshiftLogsModal';
+import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs, useSnackbar, type BadgeTone } from '@/components/ui';
+import { executeOpsAction, openExternalUrl, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
 const OpenshiftTerminalModal = lazy(() => import('@/components/OpenshiftTerminalModal'));
 
-type ResourceKind = 'pods' | 'deployments' | 'configmaps' | 'services' | 'routes';
+type ResourceKind = 'pods' | 'deployments' | 'configmaps' | 'services' | 'routes' | 'events';
 
 interface ClusterSummary {
   id: string;
@@ -102,10 +92,20 @@ interface RouteItem {
   };
 }
 
-type ResourceItem = PodItem & DeploymentItem & ConfigMapItem & ServiceItem & RouteItem;
+interface EventItem {
+  metadata: K8sMetadata;
+  reason?: string;
+  message?: string;
+  type?: string;
+  count?: number;
+  lastTimestamp?: string;
+  eventTime?: string;
+  involvedObject?: { kind?: string; name?: string };
+}
 
-const field = 'w-full bg-transparent border border-gray-300 dark:border-gray-600 rounded-xl px-3 py-2 text-sm';
-const button = 'border border-gray-300 dark:border-gray-600 rounded-xl px-3 py-2 text-xs disabled:opacity-40 inline-flex items-center gap-1.5 hover:bg-gray-100 dark:hover:bg-gray-800';
+type ResourceItem = PodItem & DeploymentItem & ConfigMapItem & ServiceItem & RouteItem & EventItem;
+
+const field = 'ui-field w-full';
 
 const RESOURCE_TABS: { id: ResourceKind; label: string }[] = [
   { id: 'pods', label: 'Pods' },
@@ -113,35 +113,37 @@ const RESOURCE_TABS: { id: ResourceKind; label: string }[] = [
   { id: 'configmaps', label: 'ConfigMaps' },
   { id: 'services', label: 'Services' },
   { id: 'routes', label: 'Routes' },
+  { id: 'events', label: 'Events' },
 ];
 
-function podBadge(pod: PodItem): { label: string; cls: string } {
+function podBadge(pod: PodItem): { label: string; tone: BadgeTone } {
   const waitingReason = pod.status?.containerStatuses?.find(c => c.state?.waiting?.reason)?.state?.waiting?.reason;
   const phase = waitingReason || pod.status?.phase || 'Unknown';
   if (phase === 'Running' || phase === 'Succeeded') {
-    return { label: phase, cls: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30' };
+    return { label: phase, tone: 'success' };
   }
   if (phase === 'Pending' || phase === 'ContainerCreating') {
-    return { label: phase, cls: 'bg-amber-500/15 text-amber-500 border-amber-500/30' };
+    return { label: phase, tone: 'warning' };
   }
-  return { label: phase, cls: 'bg-red-500/15 text-red-500 border-red-500/30' };
+  return { label: phase, tone: 'danger' };
 }
 
 export default function OpenshiftPage() {
+  const { notify } = useSnackbar();
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [activeClusterId, setActiveClusterId] = useState<string>('');
   const [editingClusterId, setEditingClusterId] = useState<string | undefined>(undefined);
 
-  const [label, setLabel] = useState('OCP New Dev BRI');
-  const [consoleUrl, setConsoleUrl] = useState('https://console-openshift-console.apps.ocp-new-dev.bri.co.id');
-  const [apiUrl, setApiUrl] = useState('https://api.ocp-new-dev.bri.co.id:6443');
+  const [label, setLabel] = useState('');
+  const [consoleUrl, setConsoleUrl] = useState('');
+  const [apiUrl, setApiUrl] = useState('');
   const [authMode, setAuthMode] = useState<'token' | 'credentials'>('credentials');
   const [idp, setIdp] = useState('Local Login');
   const [token, setToken] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [hasToken, setHasToken] = useState(false);
-  const [insecureTls, setInsecureTls] = useState(true);
+  const [insecureTls, setInsecureTls] = useState(false);
   const [params] = useSearchParams();
   const connectFromLibrary = params.get('connect') === '1';
   const connectOnInitialLoad = useRef(connectFromLibrary);
@@ -154,7 +156,6 @@ export default function OpenshiftPage() {
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [snackbar, setSnackbar] = useState('');
 
   const [detailItem, setDetailItem] = useState<ResourceItem | null>(null);
   const [showRawJson, setShowRawJson] = useState(false);
@@ -165,31 +166,26 @@ export default function OpenshiftPage() {
   const [cmError, setCmError] = useState('');
 
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const [opsPreview, setOpsPreview] = useState<{ request: OpsPreviewRequest; preview: OpsPreviewResponse['preview'] } | null>(null);
   const [logTarget, setLogTarget] = useState<{ pod: string; containers: string[] } | null>(null);
   const [execTarget, setExecTarget] = useState<{ pod: string; containers: string[] } | null>(null);
 
   const activeCluster = clusters.find(c => c.id === activeClusterId) ?? clusters[0];
   const connected = clusters.length > 0;
 
-  useEffect(() => {
-    if (!snackbar) return;
-    const timer = window.setTimeout(() => setSnackbar(''), 3500);
-    return () => window.clearTimeout(timer);
-  }, [snackbar]);
-
   const populateFormFromCluster = useCallback((cluster?: ClusterSummary) => {
     if (!cluster) {
       setEditingClusterId(undefined);
-      setLabel('OCP New Dev BRI');
-      setConsoleUrl('https://console-openshift-console.apps.ocp-new-dev.bri.co.id');
-      setApiUrl('https://api.ocp-new-dev.bri.co.id:6443');
+      setLabel('');
+      setConsoleUrl('');
+      setApiUrl('');
       setAuthMode('credentials');
       setIdp('Local Login');
       setUsername('');
       setPassword('');
       setToken('');
       setHasToken(false);
-      setInsecureTls(true);
+      setInsecureTls(false);
       return;
     }
     setEditingClusterId(cluster.id);
@@ -253,7 +249,7 @@ export default function OpenshiftPage() {
         setItems((data.items ?? []) as ResourceItem[]);
       } catch (error) {
         setItems([]);
-        setMessage(error instanceof Error ? error.message : 'Gagal memuat resource OpenShift.');
+        setMessage(error instanceof Error ? error.message : 'Failed to load OpenShift resources.');
       } finally {
         setBusy(false);
       }
@@ -263,7 +259,7 @@ export default function OpenshiftPage() {
 
   useEffect(() => {
     void loadClusters().catch(error => {
-      setMessage(error instanceof Error ? error.message : 'Gagal memuat daftar cluster.');
+      setMessage(error instanceof Error ? error.message : 'Failed to load cluster list.');
     });
   }, [loadClusters]);
 
@@ -273,7 +269,7 @@ export default function OpenshiftPage() {
     setProject('');
     setItems([]);
     void loadProjects(activeClusterId).catch(error => {
-      setMessage(error instanceof Error ? error.message : 'Gagal memuat project.');
+      setMessage(error instanceof Error ? error.message : 'Failed to load projects.');
     });
   }, [activeClusterId, loadProjects]);
 
@@ -302,13 +298,13 @@ export default function OpenshiftPage() {
       setPassword('');
       setConnectionOpen(false);
       await loadClusters();
-      window.dispatchEvent(new Event("library-apps-changed"));
+      window.dispatchEvent(new Event('library-apps-changed'));
       if (data.cluster?.id) {
         setActiveClusterId(data.cluster.id);
       }
-      setSnackbar(`Cluster ${data.cluster?.label || label} terhubung!`);
+      notify({ message: `Connected to cluster ${data.cluster?.label || label}`, tone: 'success' });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Koneksi gagal.');
+      setMessage(error instanceof Error ? error.message : 'Connection failed.');
     } finally {
       setBusy(false);
     }
@@ -316,18 +312,18 @@ export default function OpenshiftPage() {
 
   function requestDeleteCluster(cluster: ClusterSummary) {
     setConfirmation({
-      title: 'Hapus Cluster',
+      title: 'Delete Cluster',
       target: cluster.label,
-      description: 'Hapus konfigurasi cluster OpenShift ini dari akun Anda?',
+      description: 'Remove this OpenShift cluster configuration from your account?',
       action: async () => {
         const res = await fetch(`/api/openshift?clusterId=${encodeURIComponent(cluster.id)}`, {
           method: 'DELETE',
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Gagal menghapus cluster.');
-        setSnackbar(`Cluster ${cluster.label} dihapus.`);
+        if (!res.ok) throw new Error(data.error || 'Failed to delete cluster.');
+        notify({ message: `Deleted cluster ${cluster.label}`, tone: 'success' });
         await loadClusters();
-        window.dispatchEvent(new Event("library-apps-changed"));
+        window.dispatchEvent(new Event('library-apps-changed'));
       },
     });
   }
@@ -357,10 +353,10 @@ export default function OpenshiftPage() {
       setDetailItem(refreshed);
       setCmEntries(Object.entries(refreshed.data ?? {}).map(([key, value]) => ({ key, value })));
       setCmDeletedKeys([]);
-      setSnackbar('ConfigMap dimuat ulang!');
+      notify({ message: 'ConfigMap reloaded', tone: 'success' });
       await loadResources(project, 'configmaps', activeClusterId);
     } catch (err) {
-      setCmError(err instanceof Error ? err.message : 'Gagal memuat ulang ConfigMap.');
+      setCmError(err instanceof Error ? err.message : 'Failed to reload ConfigMap.');
     } finally {
       setCmSaving(false);
     }
@@ -368,7 +364,6 @@ export default function OpenshiftPage() {
 
   async function saveConfigMap(name: string) {
     if (!project || !activeClusterId) return;
-    setCmSaving(true);
     setCmError('');
     try {
       const payloadData: Record<string, string | null> = {};
@@ -379,56 +374,74 @@ export default function OpenshiftPage() {
         if (!entry.key.trim()) continue;
         payloadData[entry.key.trim()] = entry.value;
       }
-
-      const res = await fetch('/api/openshift', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          clusterId: activeClusterId,
-          action: 'save-configmap',
-          project,
-          name,
-          data: payloadData,
-        }),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error);
-      setDetailItem(result.item as ResourceItem);
-      setCmDeletedKeys([]);
-      setSnackbar('ConfigMap berhasil disimpan!');
-      await loadResources(project, 'configmaps', activeClusterId);
+      const req: OpsPreviewRequest = {
+        opType: 'ocp_configmap',
+        clusterId: activeClusterId,
+        clusterLabel: activeCluster?.label || '',
+        namespace: project,
+        target: name,
+        kind: 'ConfigMap',
+        environment: 'staging',
+        diffPreview: Object.entries(payloadData)
+          .map(([k, v]) => (v === null ? `- ${k}` : `+ ${k}=${v}`))
+          .join('\n') || '(no key changes)',
+        payload: { data: payloadData },
+      };
+      const preview = await requestOpsPreview(req);
+      setOpsPreview({ request: req, preview });
     } catch (err) {
-      setCmError(err instanceof Error ? err.message : 'Gagal menyimpan ConfigMap.');
-    } finally {
-      setCmSaving(false);
+      setCmError(err instanceof Error ? err.message : 'ConfigMap preview denied.');
     }
   }
 
   function requestRolloutRestart(item: DeploymentItem) {
     const depName = item.metadata.name;
     const depKind = item.kind === 'DeploymentConfig' ? 'DeploymentConfig' : 'Deployment';
-    setConfirmation({
-      title: 'Restart Rollout',
-      target: `${project} / ${depName}`,
-      description: `Lakukan rollout restart pada ${depKind} ini? Semua pod akan di-recreate secara bertahap.`,
-      action: async () => {
-        const res = await fetch('/api/openshift', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            clusterId: activeClusterId,
-            action: 'rollout-restart',
-            project,
-            name: depName,
-            kind: depKind,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        setSnackbar(`Rollout restart ${depName} dimulai!`);
+    const req: OpsPreviewRequest = {
+      opType: 'ocp_rollout',
+      clusterId: activeClusterId,
+      clusterLabel: activeCluster?.label || '',
+      namespace: project,
+      target: depName,
+      kind: depKind,
+      environment: 'staging',
+      payload: {},
+    };
+    void requestOpsPreview(req)
+      .then((preview) => setOpsPreview({ request: req, preview }))
+      .catch((err) => setMessage(err instanceof Error ? err.message : 'Preview denied.'));
+  }
+
+  async function executePreviewedOcpMutation() {
+    if (!opsPreview) return;
+    const req = opsPreview.request;
+    setBusy(true);
+    setCmSaving(true);
+    setCmError('');
+    try {
+      const res = await executeOpsAction<ResourceItem>(req);
+      const status = res.receipt?.status || 'recorded';
+      if (!res.success) {
+        throw new Error(res.receipt?.summary || `OpenShift action ended with status: ${status}`);
+      }
+      setOpsPreview(null);
+      if (req.opType === 'ocp_configmap') {
+        if (res.result) setDetailItem(res.result);
+        setCmDeletedKeys([]);
+        notify({ message: `ConfigMap saved (${status})`, tone: 'success' });
+        await loadResources(project, 'configmaps', activeClusterId);
+      } else {
+        notify({ message: `Rollout restart sent for ${req.target} (${status})`, tone: 'success' });
         await loadResources(project, 'deployments', activeClusterId);
-      },
-    });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'OpenShift action failed.';
+      if (req.opType === 'ocp_configmap') setCmError(msg);
+      else setMessage(msg);
+    } finally {
+      setBusy(false);
+      setCmSaving(false);
+    }
   }
 
   const filteredItems = items.filter(item =>
@@ -449,30 +462,28 @@ export default function OpenshiftPage() {
       )}
 
       <PageActions>
-        <div className="flex gap-2">
-          <a
-            href={activeCluster?.consoleUrl || consoleUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={button}
-          >
-            Buka Console
-            <ArrowUpRight aria-hidden="true" size={13} />
-          </a>
-          <button
-            type="button"
-            className={button}
+        <div className="flex flex-wrap gap-2">
+          {(activeCluster?.consoleUrl || consoleUrl) && (
+            <Button
+              size="sm"
+              onClick={() => void openExternalUrl(activeCluster?.consoleUrl || consoleUrl)}
+            >
+              Open Console
+              <AppIcon name="arrow-up-right" size={13} />
+            </Button>
+          )}
+          <Button
+            size="sm"
+            leadingIcon={<AppIcon name="add-small" size={13} />}
             onClick={() => {
               populateFormFromCluster(undefined);
               setConnectionOpen(true);
             }}
           >
-            <Plus aria-hidden="true" size={13} />
-            Tambah Cluster
-          </button>
-          <button
-            type="button"
-            className={button}
+            Add Cluster
+          </Button>
+          <Button
+            size="sm"
             onClick={() => {
               if (connectionOpen) {
                 setConnectionOpen(false);
@@ -482,179 +493,171 @@ export default function OpenshiftPage() {
               }
             }}
           >
-            Koneksi
-          </button>
-          <button
-            type="button"
-            className={button}
+            Connection
+          </Button>
+          <Button
+            size="sm"
+            leadingIcon={<AppIcon name="reload" size={13} className={busy ? 'animate-spin' : ''} />}
             disabled={busy || !connected || !project}
             onClick={() => void loadResources(project, kind, activeClusterId)}
           >
-            <RefreshCw aria-hidden="true" size={13} className={busy ? 'animate-spin' : ''} />
             Refresh
-          </button>
+          </Button>
         </div>
       </PageActions>
 
       {connectionOpen && (
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            void connect();
-          }}
-          className="rounded-2xl border border-gray-200 dark:border-gray-700 p-4 grid gap-3 max-w-xl"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">
-              {editingClusterId ? 'Edit Cluster OpenShift' : 'Tambah Cluster OpenShift'}
-            </h2>
-            {editingClusterId && activeCluster && (
-              <button
-                type="button"
-                onClick={() => requestDeleteCluster(activeCluster)}
-                className={`${button} text-red-400`}
-              >
-                <Trash2 aria-hidden="true" size={13} />
-                Hapus Cluster
-              </button>
-            )}
-          </div>
+        <Card as="section" className="p-4 max-w-xl">
+          <form
+            onSubmit={event => {
+              event.preventDefault();
+              void connect();
+            }}
+            className="grid gap-3"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">
+                {editingClusterId ? 'Edit OpenShift Cluster' : 'Add OpenShift Cluster'}
+              </h2>
+              {editingClusterId && activeCluster && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  leadingIcon={<AppIcon name="trash" size={13} />}
+                  onClick={() => requestDeleteCluster(activeCluster)}
+                >
+                  Delete Cluster
+                </Button>
+              )}
+            </div>
 
-          <label className="text-sm">
-            Nama / Label Cluster
-            <input
-              aria-label="Label Cluster"
-              type="text"
-              required
-              className={`${field} mt-1`}
-              value={label}
-              onChange={event => setLabel(event.target.value)}
-              placeholder="OCP New Dev BRI"
-            />
-          </label>
-          <label className="text-sm">
-            Web Console URL
-            <input
-              aria-label="OpenShift Console URL"
-              type="url"
-              required
-              className={`${field} mt-1`}
-              value={consoleUrl}
-              onChange={event => setConsoleUrl(event.target.value)}
-              placeholder="https://console-openshift-console.apps.ocp-new-dev.bri.co.id"
-            />
-          </label>
-          <label className="text-sm">
-            Cluster API URL (opsional, otomatis dari Console URL)
-            <input
-              aria-label="OpenShift API URL"
-              type="url"
-              className={`${field} mt-1 font-mono`}
-              value={apiUrl}
-              onChange={event => setApiUrl(event.target.value)}
-              placeholder="https://api.ocp-new-dev.bri.co.id:6443"
-            />
-          </label>
-
-          <div role="tablist" aria-label="Metode login OpenShift" className="panel-tabs">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'credentials'}
-              onClick={() => setAuthMode('credentials')}
-              className="panel-tab text-xs"
-            >
-              Local Login
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={authMode === 'token'}
-              onClick={() => setAuthMode('token')}
-              className="panel-tab text-xs"
-            >
-              Bearer Token
-            </button>
-          </div>
-
-          {authMode === 'token' ? (
             <label className="text-sm">
-              Bearer Token (`oc whoami -t`)
+              Cluster Name / Label
               <input
-                aria-label="OpenShift Bearer Token"
-                type="password"
-                autoComplete="off"
-                className={`${field} mt-1 font-mono`}
-                value={token}
-                onChange={event => setToken(event.target.value)}
-                placeholder={hasToken ? 'Token tersimpan (kosongkan untuk pertahankan)' : 'sha256~...'}
+                aria-label="Cluster Label"
+                type="text"
+                required
+                className={`${field} mt-1`}
+                value={label}
+                onChange={event => setLabel(event.target.value)}
+                placeholder="e.g. Nonprod App Cluster"
               />
             </label>
-          ) : (
-            <div className="space-y-3">
-              <label className="block text-sm">
-                Identity Provider
+            <label className="text-sm">
+              Web Console URL
+              <input
+                aria-label="OpenShift Console URL"
+                type="url"
+                required
+                className={`${field} mt-1`}
+                value={consoleUrl}
+                onChange={event => setConsoleUrl(event.target.value)}
+                placeholder="https://console-openshift-console.apps.cluster.internal"
+              />
+            </label>
+            <label className="text-sm">
+              Cluster API URL (optional, derived from Console URL)
+              <input
+                aria-label="OpenShift API URL"
+                type="url"
+                className={`${field} mt-1 font-mono`}
+                value={apiUrl}
+                onChange={event => setApiUrl(event.target.value)}
+                placeholder="https://api.cluster.internal:6443"
+              />
+            </label>
+
+            <PanelTabs
+              ariaLabel="OpenShift login method"
+              size="sm"
+              value={authMode}
+              onChange={setAuthMode}
+              tabs={[
+                { id: 'credentials', label: 'Local Login' },
+                { id: 'token', label: 'Bearer Token' },
+              ]}
+            />
+
+            {authMode === 'token' ? (
+              <label className="text-sm">
+                Bearer Token (`oc whoami -t`)
                 <input
-                  aria-label="OpenShift Identity Provider"
-                  type="text"
-                  required
-                  className={`${field} mt-1`}
-                  value={idp}
-                  onChange={event => setIdp(event.target.value)}
-                  placeholder="Local Login"
+                  aria-label="OpenShift Bearer Token"
+                  type="password"
+                  autoComplete="off"
+                  className={`${field} mt-1 font-mono`}
+                  value={token}
+                  onChange={event => setToken(event.target.value)}
+                  placeholder={hasToken ? 'Token saved (leave blank to keep)' : 'sha256~...'}
                 />
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="text-sm">
-                  Username
+            ) : (
+              <div className="space-y-3">
+                <label className="block text-sm">
+                  Identity Provider
                   <input
-                    aria-label="OpenShift Username"
+                    aria-label="OpenShift Identity Provider"
                     type="text"
                     required
-                    autoComplete="username"
                     className={`${field} mt-1`}
-                    value={username}
-                    onChange={event => setUsername(event.target.value)}
+                    value={idp}
+                    onChange={event => setIdp(event.target.value)}
+                    placeholder="Local Login"
                   />
                 </label>
-                <label className="text-sm">
-                  Password
-                  <input
-                    aria-label="OpenShift Password"
-                    type="password"
-                    required={!hasToken}
-                    autoComplete="current-password"
-                    className={`${field} mt-1`}
-                    value={password}
-                    onChange={event => setPassword(event.target.value)}
-                    placeholder={hasToken ? 'Kosongkan untuk pertahankan token' : ''}
-                  />
-                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="text-sm">
+                    Username
+                    <input
+                      aria-label="OpenShift Username"
+                      type="text"
+                      required
+                      autoComplete="username"
+                      className={`${field} mt-1`}
+                      value={username}
+                      onChange={event => setUsername(event.target.value)}
+                    />
+                  </label>
+                  <label className="text-sm">
+                    Password
+                    <input
+                      aria-label="OpenShift Password"
+                      type="password"
+                      required={!hasToken}
+                      autoComplete="current-password"
+                      className={`${field} mt-1`}
+                      value={password}
+                      onChange={event => setPassword(event.target.value)}
+                      placeholder={hasToken ? 'Leave blank to keep token' : ''}
+                    />
+                  </label>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <label className="text-xs flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={insecureTls}
-              onChange={event => setInsecureTls(event.target.checked)}
-            />
-            Skip verifikasi sertifikat TLS (direkomendasikan untuk cluster internal)
-          </label>
+            <label className="text-xs flex items-center gap-2">
+              <input
+                type="checkbox"
+                className="ui-checkbox ui-checkbox-sm"
+                checked={insecureTls}
+                onChange={event => setInsecureTls(event.target.checked)}
+              />
+              Allow lab/internal TLS certificates (development/nonprod only)
+            </label>
 
-          <button type="submit" disabled={busy} className={`${button} justify-self-start bg-blue-600 text-white border-transparent`}>
-            {busy ? 'Menghubungkan…' : 'Hubungkan'}
-          </button>
-        </form>
+            <Button variant="primary" type="submit" disabled={busy} className="justify-self-start">
+              {busy ? 'Connecting…' : 'Connect'}
+            </Button>
+          </form>
+        </Card>
       )}
 
       <div className="flex flex-wrap gap-3 items-center">
         {clusters.length > 0 && (
           <div className="w-52 flex items-center gap-2">
-            <Server aria-hidden="true" size={14} className="text-gray-400 shrink-0" />
+            <AppIcon name="capacity" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
             <Select
-              aria-label="Cluster OpenShift"
+              aria-label="OpenShift Cluster"
               value={activeClusterId}
               disabled={busy}
               onChange={event => setActiveClusterId(event.target.value)}
@@ -671,13 +674,13 @@ export default function OpenshiftPage() {
 
         <div className="w-52">
           <Select
-            aria-label="Project OpenShift"
+            aria-label="OpenShift Project"
             value={project}
             disabled={!connected || !projects.length || busy}
             onChange={event => setProject(event.target.value)}
             className={field}
           >
-            {!projects.length && <option value="">Pilih Project</option>}
+            {!projects.length && <option value="">Select Project</option>}
             {projects.map(name => (
               <option key={name} value={name}>
                 {name}
@@ -686,38 +689,33 @@ export default function OpenshiftPage() {
           </Select>
         </div>
 
-        <div role="tablist" aria-label="Resource OpenShift" className="panel-tabs">
-          {RESOURCE_TABS.map(tab => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={kind === tab.id}
-              key={tab.id}
-              onClick={() => {
-                setKind(tab.id);
-                setSearch('');
-              }}
-              className="panel-tab text-xs"
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <PanelTabs
+          ariaLabel="OpenShift Resources"
+          size="sm"
+          value={kind}
+          onChange={next => {
+            setKind(next);
+            setSearch('');
+          }}
+          tabs={RESOURCE_TABS}
+        />
 
         <input
-          aria-label="Cari resource OpenShift"
+          aria-label="Search OpenShift resources"
           value={search}
           onChange={event => setSearch(event.target.value)}
-          placeholder="Cari…"
+          placeholder="Search…"
           className={`${field} max-w-xs ml-auto`}
         />
       </div>
 
-      <p role="status" className="text-sm text-gray-500">
-        {busy ? 'Memuat…' : message}
-      </p>
+      {message || busy ? (
+        <p role="status" className="text-sm text-[var(--ui-text-muted)]">
+          {busy ? 'Loading…' : message}
+        </p>
+      ) : null}
 
-      <div className="rounded-2xl overflow-hidden border border-gray-200 dark:border-gray-700 divide-y divide-gray-200 dark:divide-gray-700">
+      <Card as="section" className="overflow-hidden divide-y divide-[var(--ui-border)]">
         {filteredItems.map(item => {
           const name = item.metadata?.name || '';
           const badge = kind === 'pods' ? podBadge(item) : null;
@@ -734,7 +732,7 @@ export default function OpenshiftPage() {
           return (
             <div
               key={`${kind}-${name}`}
-              className="flex flex-wrap gap-3 p-4 items-center hover:bg-gray-50 dark:hover:bg-gray-800/60"
+              className="flex flex-wrap gap-3 p-4 items-center hover:bg-[var(--ui-hover)] transition-colors"
             >
               <button
                 type="button"
@@ -742,20 +740,20 @@ export default function OpenshiftPage() {
                 className="flex-1 min-w-0 text-left focus:outline-none"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-sm font-medium truncate hover:text-blue-400 transition-colors">{name}</h2>
+                  <h2 className="text-sm font-medium truncate hover:text-[var(--ui-accent)] transition-colors">{name}</h2>
                   {badge && (
-                    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium ${badge.cls}`}>
+                    <Badge dot tone={badge.tone}>
                       {badge.label}
-                    </span>
+                    </Badge>
                   )}
                   {kind === 'routes' && item.spec?.tls && (
-                    <span className="shrink-0 rounded-full border border-blue-500/30 bg-blue-500/15 px-2 py-0.5 text-xs text-blue-400">
+                    <Badge tone="neutral">
                       TLS ({item.spec.tls.termination || 'edge'})
-                    </span>
+                    </Badge>
                   )}
                 </div>
 
-                <p className="text-xs text-gray-500 font-mono break-all mt-1">
+                <p className="text-xs text-[var(--ui-text-muted)] font-mono break-all mt-1">
                   {kind === 'pods' &&
                     `IP: ${item.status?.podIP || '-'} · Node: ${item.spec?.nodeName || '-'} · Restarts: ${restarts}`}
                   {kind === 'deployments' &&
@@ -766,62 +764,67 @@ export default function OpenshiftPage() {
                     `${item.spec?.type || 'ClusterIP'} · ${item.spec?.clusterIP || '-'} · Ports: ${(item.spec?.ports ?? []).map(p => `${p.port}->${p.targetPort ?? p.port}/${p.protocol ?? 'TCP'}`).join(', ') || '-'}`}
                   {kind === 'routes' &&
                     `${routeHref || '-'} → ${item.spec?.to?.name || '-'}`}
+                  {kind === 'events' &&
+                    `[${item.type || 'Normal'}] ${item.reason || '-'} (${item.involvedObject?.kind || ''}/${item.involvedObject?.name || '-'}): ${item.message || '-'}`}
                 </p>
               </button>
 
               {kind === 'routes' && routeHref && (
-                <a
-                  href={routeHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={button}
+                <Button
+                  size="sm"
+                  onClick={() => void openExternalUrl(routeHref)}
                 >
-                  Buka
-                  <ArrowUpRight aria-hidden="true" size={13} />
-                </a>
+                  Open
+                  <AppIcon name="arrow-up-right" size={13} />
+                </Button>
               )}
               {kind === 'pods' && (
                 <>
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="file" size={13} />}
                     onClick={() => setLogTarget({ pod: name, containers })}
-                    className={button}
                   >
-                    <FileText aria-hidden="true" size={13} />
                     Logs
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="command-line" size={13} />}
                     onClick={() => setExecTarget({ pod: name, containers })}
-                    className={button}
                   >
-                    <Terminal aria-hidden="true" size={13} />
                     Exec
-                  </button>
+                  </Button>
                 </>
               )}
               {kind === 'deployments' && (
-                <button type="button" onClick={() => requestRolloutRestart(item)} className={button}>
-                  <RotateCw aria-hidden="true" size={13} />
+                <Button
+                  size="sm"
+                  leadingIcon={<AppIcon name="reload" size={13} />}
+                  onClick={() => requestRolloutRestart(item)}
+                >
                   Restart Rollout
-                </button>
+                </Button>
               )}
-              <button type="button" onClick={() => openDetail(item)} className={button}>
-                <FileText aria-hidden="true" size={13} />
+              <Button
+                size="sm"
+                leadingIcon={<AppIcon name="file" size={13} />}
+                onClick={() => openDetail(item)}
+              >
                 {kind === 'configmaps' ? 'Edit / Detail' : 'Detail'}
-              </button>
+              </Button>
             </div>
           );
         })}
 
         {!filteredItems.length && (
-          <p className="p-8 text-sm text-gray-500">
-            {connected
-              ? 'Belum ada resource di project ini.'
-              : 'Hubungkan OpenShift API untuk melihat Pods, Deployments, ConfigMaps, Services, dan Routes.'}
-          </p>
+          <EmptyState
+            title={connected ? 'No resources in this project yet.' : 'Connect OpenShift API'}
+            description={connected
+              ? 'Switch projects or resource tabs to inspect cluster workloads.'
+              : 'Connect an OpenShift cluster to view Pods, Deployments, ConfigMaps, Services, and Routes.'}
+          />
         )}
-      </div>
+      </Card>
 
       {logTarget && (
         <OpenshiftLogsModal
@@ -852,71 +855,65 @@ export default function OpenshiftPage() {
           className="max-w-4xl"
         >
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 border-b border-gray-200 dark:border-gray-700 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ui-text-muted)] border-b border-[var(--ui-border)] pb-3">
               <div className="flex flex-wrap gap-3 font-mono">
-                <span>Namespace: <strong className="text-gray-200">{detailItem.metadata?.namespace || project}</strong></span>
+                <span>Namespace: <strong className="text-[var(--ui-text)]">{detailItem.metadata?.namespace || project}</strong></span>
                 {detailItem.metadata?.creationTimestamp && (
-                  <span>Created: <strong className="text-gray-200">{new Date(detailItem.metadata.creationTimestamp).toLocaleString()}</strong></span>
+                  <span>Created: <strong className="text-[var(--ui-text)]">{new Date(detailItem.metadata.creationTimestamp).toLocaleString()}</strong></span>
                 )}
               </div>
               <div className="flex items-center gap-2">
                 {kind === 'deployments' && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="reload" size={13} />}
                     onClick={() => requestRolloutRestart(detailItem)}
-                    className={button}
                   >
-                    <RotateCw aria-hidden="true" size={13} />
                     Restart Rollout
-                  </button>
+                  </Button>
                 )}
                 {kind === 'configmaps' && (
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="reload" size={13} className={cmSaving ? 'animate-spin' : ''} />}
                     disabled={cmSaving}
                     onClick={() => void reloadConfigMap(detailItem.metadata.name)}
-                    className={button}
                   >
-                    <RefreshCw aria-hidden="true" size={13} className={cmSaving ? 'animate-spin' : ''} />
                     Reload
-                  </button>
+                  </Button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setShowRawJson(v => !v)}
-                  className={button}
-                >
-                  {showRawJson ? 'Ringkasan' : 'Raw JSON'}
-                </button>
+                <Button size="sm" onClick={() => setShowRawJson(v => !v)}>
+                  {showRawJson ? 'Summary' : 'Raw JSON'}
+                </Button>
               </div>
             </div>
 
             {showRawJson ? (
-              <pre className="max-h-[60dvh] overflow-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 p-4 text-xs font-mono whitespace-pre-wrap break-all">
+              <pre className="max-h-[60dvh] overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-muted)] p-4 text-xs font-mono whitespace-pre-wrap break-all">
                 {JSON.stringify(detailItem, null, 2)}
               </pre>
             ) : kind === 'configmaps' ? (
               <div className="space-y-4">
                 {cmError && (
-                  <p role="alert" className="text-xs text-red-400">
+                  <p role="alert" className="text-xs text-[var(--ui-danger-fg)]">
                     {cmError}
                   </p>
                 )}
                 <div className="space-y-3 max-h-[52dvh] overflow-y-auto pr-1">
                   {cmEntries.map((entry, idx) => (
-                    <div key={entry.key} className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+                    <div key={entry.key} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-semibold text-blue-400">{entry.key}</span>
+                        <span className="text-xs font-mono font-semibold text-[var(--ui-accent)]">{entry.key}</span>
                         <button
                           type="button"
-                          aria-label={`Hapus key ${entry.key}`}
+                          aria-label={`Delete key ${entry.key}`}
                           onClick={() => {
                             setCmDeletedKeys(prev => [...prev, entry.key]);
                             setCmEntries(prev => prev.filter((_, i) => i !== idx));
                           }}
-                          className="icon-action text-red-400 hover:text-red-300"
+                          className="icon-action text-[var(--ui-danger-fg)]"
                         >
-                          <Trash2 aria-hidden="true" size={14} />
+                          <AppIcon name="trash" size={14} />
                         </button>
                       </div>
                       <textarea
@@ -928,60 +925,60 @@ export default function OpenshiftPage() {
                             prev.map((row, i) => (i === idx ? { ...row, value: e.target.value } : row)),
                           )
                         }
-                        className="ui-field w-full font-mono text-xs"
+                        className="ui-field ui-textarea w-full font-mono text-xs"
                       />
                     </div>
                   ))}
                   {!cmEntries.length && (
-                    <p className="text-xs text-gray-500">ConfigMap ini belum memiliki key data.</p>
+                    <p className="text-xs text-[var(--ui-text-muted)]">This ConfigMap has no data keys yet.</p>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--ui-border)]">
                   <input
-                    aria-label="Key baru"
+                    aria-label="New key"
                     value={cmNewKey}
                     onChange={e => setCmNewKey(e.target.value)}
-                    placeholder="Key baru (mis. application.properties)"
+                    placeholder="New key (e.g. application.properties)"
                     className="ui-field flex-1 min-w-[200px] font-mono text-xs"
                   />
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    leadingIcon={<AppIcon name="add-small" size={13} />}
                     disabled={!cmNewKey.trim() || cmEntries.some(e => e.key === cmNewKey.trim())}
                     onClick={() => {
                       setCmEntries(prev => [...prev, { key: cmNewKey.trim(), value: '' }]);
                       setCmDeletedKeys(prev => prev.filter(k => k !== cmNewKey.trim()));
                       setCmNewKey('');
                     }}
-                    className={button}
                   >
-                    <Plus aria-hidden="true" size={13} />
-                    Tambah Key
-                  </button>
-                  <button
-                    type="button"
+                    Add Key
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    leadingIcon={<AppIcon name="check" size={13} />}
                     disabled={cmSaving}
                     onClick={() => void saveConfigMap(detailItem.metadata.name)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 px-4 py-2 text-xs font-medium text-white disabled:opacity-40 ml-auto"
+                    className="ml-auto"
                   >
-                    <Save aria-hidden="true" size={13} />
-                    {cmSaving ? 'Menyimpan…' : 'Simpan'}
-                  </button>
+                    {cmSaving ? 'Saving…' : 'Save'}
+                  </Button>
                 </div>
               </div>
             ) : (
               <div className="space-y-3 text-xs">
                 {kind === 'pods' && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-1">
-                      <p className="text-gray-400">Status & Network</p>
+                    <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1">
+                      <p className="text-[var(--ui-text-muted)]">Status &amp; Network</p>
                       <p className="font-mono">Phase: {detailItem.status?.phase || '-'}</p>
                       <p className="font-mono">Pod IP: {detailItem.status?.podIP || '-'}</p>
                       <p className="font-mono">Host IP: {detailItem.status?.hostIP || '-'}</p>
                       <p className="font-mono">Node: {detailItem.spec?.nodeName || '-'}</p>
                     </div>
-                    <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-1">
-                      <p className="text-gray-400">Containers</p>
+                    <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1">
+                      <p className="text-[var(--ui-text-muted)]">Containers</p>
                       {(detailItem.spec?.containers ?? []).map(c => (
                         <p key={c.name} className="font-mono break-all">
                           {c.name}: {c.image}
@@ -992,7 +989,7 @@ export default function OpenshiftPage() {
                 )}
 
                 {kind === 'deployments' && (
-                  <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-1.5 font-mono">
+                  <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1.5 font-mono">
                     <p>Kind: {detailItem.kind || 'Deployment'}</p>
                     <p>Replicas: {detailItem.status?.readyReplicas ?? 0} ready / {detailItem.spec?.replicas ?? 0} desired</p>
                     <p>Strategy: {detailItem.spec?.strategy?.type || 'RollingUpdate'}</p>
@@ -1003,7 +1000,7 @@ export default function OpenshiftPage() {
                 )}
 
                 {kind === 'services' && (
-                  <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-1.5 font-mono">
+                  <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1.5 font-mono">
                     <p>Type: {detailItem.spec?.type || 'ClusterIP'}</p>
                     <p>Cluster IP: {detailItem.spec?.clusterIP || '-'}</p>
                     <p>Ports: {(detailItem.spec?.ports ?? []).map(p => `${p.name || ''} ${p.port}->${p.targetPort ?? p.port}/${p.protocol ?? 'TCP'}`).join(', ') || '-'}</p>
@@ -1014,7 +1011,7 @@ export default function OpenshiftPage() {
                 )}
 
                 {kind === 'routes' && (
-                  <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-1.5 font-mono">
+                  <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1.5 font-mono">
                     <p>Host: {detailItem.spec?.host || '-'}</p>
                     <p>Path: {detailItem.spec?.path || '/'}</p>
                     <p>Target: {detailItem.spec?.to?.kind || 'Service'} / {detailItem.spec?.to?.name || '-'}</p>
@@ -1023,11 +1020,11 @@ export default function OpenshiftPage() {
                 )}
 
                 {detailItem.metadata?.labels && (
-                  <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3">
-                    <p className="text-gray-400 mb-2">Labels</p>
+                  <div className="rounded-xl border border-[var(--ui-border)] p-3">
+                    <p className="text-[var(--ui-text-muted)] mb-2">Labels</p>
                     <div className="flex flex-wrap gap-1.5">
                       {Object.entries(detailItem.metadata.labels).map(([k, v]) => (
-                        <span key={k} className="rounded-md bg-gray-100 dark:bg-gray-700 px-2 py-0.5 font-mono">
+                        <span key={k} className="rounded-md bg-[var(--ui-surface-muted)] px-2 py-0.5 font-mono">
                           {k}={v}
                         </span>
                       ))}
@@ -1039,16 +1036,30 @@ export default function OpenshiftPage() {
           </div>
         </Dialog>
       )}
-
-      {snackbar && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white shadow-lg"
+      {opsPreview && (
+        <Dialog
+          title={`Preview & Confirm ${opsPreview.request.kind}`}
+          onClose={() => { if (!busy && !cmSaving) setOpsPreview(null); }}
         >
-          <CheckCircle2 aria-hidden="true" size={16} />
-          <span>{snackbar}</span>
-        </div>
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AppIcon name="warning" size={14} />
+                <span>{opsPreview.preview.clusterLabel || activeCluster?.label || 'OpenShift'} · {opsPreview.preview.namespace} / {opsPreview.preview.target}</span>
+              </div>
+              <div>{opsPreview.preview.impact}</div>
+            </div>
+            {opsPreview.preview.diffPreview && (
+              <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">{opsPreview.preview.diffPreview}</pre>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setOpsPreview(null)} disabled={busy || cmSaving}>Cancel</Button>
+              <Button type="button" variant="primary" onClick={() => void executePreviewedOcpMutation()} disabled={busy || cmSaving}>
+                {busy || cmSaving ? 'Executing…' : 'Confirm & Execute'}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
       )}
     </div>
   );

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
-import { FileText, X } from 'lucide-react';
+import { AppIcon } from '@/components/ui';
 import QueryResults from './QueryResults';
 import type { QueryResult } from './query-results-utils';
 
@@ -48,7 +48,7 @@ export default function TableTabs({
     return (
       <div
         data-testid="table-tabs-empty"
-        className="flex items-center justify-center h-[150px] text-gray-500 dark:text-gray-400 border border-gray-300 dark:border-gray-600 rounded-lg"
+        className="flex items-center justify-center h-[150px] text-[var(--ui-text-muted)] border border-[var(--ui-border)] rounded-xl"
       >
         <p className="text-sm">Double-click a table to view its data here.</p>
       </div>
@@ -58,7 +58,7 @@ export default function TableTabs({
   return (
     <div className="flex flex-col h-full min-h-0" data-testid="table-tabs">
       {/* Tab bar */}
-      <div role="tablist" aria-label="Database table tabs" className="flex items-center border-b border-gray-200 dark:border-gray-700 overflow-x-auto flex-shrink-0 bg-gray-50 dark:bg-gray-800 rounded-t-lg">
+      <div role="tablist" aria-label="Database table tabs" className="flex items-center border-b border-[var(--ui-border)] overflow-x-auto flex-shrink-0 bg-[var(--ui-surface-muted)] rounded-t-xl">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           return (
@@ -66,8 +66,8 @@ export default function TableTabs({
               key={tab.id}
               className={`group flex items-center gap-1 pr-1.5 border-b-2 whitespace-nowrap transition-colors ${
                 isActive
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400 bg-white dark:bg-gray-900'
-                  : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                  ? 'border-[var(--ui-accent)] text-[var(--ui-accent)] bg-[var(--ui-surface)]'
+                  : 'border-transparent text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-hover)]'
               }`}
             >
               <button
@@ -79,14 +79,14 @@ export default function TableTabs({
                 data-testid={`table-tab-${tab.id}`}
                 className="flex items-center gap-1.5 pl-3 py-2 text-xs font-medium cursor-pointer select-none"
               >
-                <FileText aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+                <AppIcon name="file" size={14} className="shrink-0 opacity-75" />
                 <span className="max-w-[120px] truncate">{tab.tableName}</span>
-                <span className="text-xs text-gray-400 dark:text-gray-500 ml-0.5">
+                <span className="text-xs text-[var(--ui-text-muted)] ml-0.5">
                   ({tab.dbName})
                 </span>
                 {tab.isLoading && (
                   <svg
-                    className="animate-spin size-3 text-gray-400 ml-1 flex-shrink-0"
+                    className="animate-spin size-3 text-[var(--ui-text-muted)] ml-1 flex-shrink-0"
                     xmlns="http://www.w3.org/2000/svg"
                     fill="none"
                     viewBox="0 0 24 24"
@@ -101,13 +101,13 @@ export default function TableTabs({
               <button
                 type="button"
                 onClick={() => onCloseTab(tab.id)}
-                className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 transition-opacity flex-shrink-0 focus-visible:opacity-100 ${
+                className={`p-1 rounded hover:bg-[var(--ui-hover)] transition-opacity flex-shrink-0 focus-visible:opacity-100 ${
                   isActive ? 'opacity-100' : 'opacity-60 group-hover:opacity-100'
                 }`}
                 aria-label={`Close ${tab.tableName}`}
                 data-testid={`close-tab-${tab.id}`}
               >
-                <X aria-hidden="true" className="size-3" />
+                <AppIcon name="x-small" size={12} />
               </button>
             </div>
           );
@@ -118,14 +118,12 @@ export default function TableTabs({
           <button
             type="button"
             onClick={() => onRefreshTab(activeTab)}
-            className="ml-auto mr-2 p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-500 dark:text-gray-400 transition-colors flex-shrink-0"
+            className="ml-auto mr-2 icon-action text-[var(--ui-text-muted)] flex-shrink-0"
             aria-label="Refresh table data"
             title="Refresh"
             data-testid="refresh-tab-btn"
           >
-            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <AppIcon name="reload" size={14} />
           </button>
         )}
       </div>

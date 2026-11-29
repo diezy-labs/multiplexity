@@ -69,9 +69,9 @@ describe('DatabaseManagementPage - module structure', () => {
     expect(pageContent).toContain('min-w-[1024px]');
   });
 
-  it('should have dark mode classes', () => {
-    expect(pageContent).toContain('dark:bg-gray-800');
-    expect(pageContent).toContain('dark:text-gray-100');
+  it('should use semantic surface and text tokens', () => {
+    expect(pageContent).toContain('--ui-surface');
+    expect(pageContent).toContain('--ui-text');
   });
 
   it('should have sidebar with 300px width', () => {
@@ -81,20 +81,26 @@ describe('DatabaseManagementPage - module structure', () => {
 
 describe('DashboardLayout - navigation', () => {
   const layoutPath = resolve(__dirname, '../../src/client/DashboardLayout.tsx');
+  const libraryPath = resolve(__dirname, '../../src/lib/library.ts');
   const layoutContent = readFileSync(layoutPath, 'utf-8');
+  const libraryContent = readFileSync(libraryPath, 'utf-8');
 
   it('should be a client component', () => {
     expect(layoutContent).toContain("'use client'");
   });
 
-  it('should have a link to Virtual Machines page', () => {
-    expect(layoutContent).toContain("href: '/'");
-    expect(layoutContent).toContain('Virtual Machines');
+  it('should register Terminal SSH and Databases routes and titles', () => {
+    expect(layoutContent).toContain("'/': 'Terminal SSH'");
+    expect(layoutContent).toContain("'/databases': 'Databases'");
+    expect(libraryContent).toContain("href: '/'");
+    expect(libraryContent).toContain("href: '/databases'");
+    expect(libraryContent).toContain("name: 'Databases'");
   });
 
-  it('should have a link to Database Management page', () => {
-    expect(layoutContent).toContain("href: '/databases'");
-    expect(layoutContent).toContain("label: 'Databases'");
+  it('should render primary navigation and enabled Library apps', () => {
+    expect(layoutContent).toContain('primaryNav.map');
+    expect(layoutContent).toContain('visibleApps.map');
+    expect(layoutContent).toContain('LIBRARY_APPS');
   });
 
   it('should use useLocation for active state detection', () => {
@@ -106,8 +112,9 @@ describe('DashboardLayout - navigation', () => {
     expect(layoutContent).toContain('aria-current=');
   });
 
-  it('should support dark mode in navigation', () => {
-    expect(layoutContent).toContain('dark:bg-gray-700');
-    expect(layoutContent).toContain('dark:text-gray-100');
+  it('should support Day/Dark semantic theme tokens and ThemeToggle in navigation', () => {
+    expect(layoutContent).toContain('ThemeToggle');
+    expect(layoutContent).toContain('var(--ui-hover)');
+    expect(layoutContent).toContain('var(--ui-text)');
   });
 });

@@ -1,24 +1,11 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import {
-  AlertTriangle,
-  Bot,
-  CheckCircle2,
-  FileCode2,
-  FolderGit2,
-  GitBranch,
-  Play,
-  Plus,
-  RefreshCw,
-  Send,
-  ShieldAlert,
-  Trash2,
-} from 'lucide-react';
 import AIRunPanel from '@/components/AIRunPanel';
 import Dialog from '@/components/Dialog';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import Select from '@/components/Select';
+import { AppContainer, AppIcon, Badge, Button, Card, Checkbox, EmptyState, InlineCarousel, Skeleton } from '@/components/ui';
 import { useChatReveal } from '@/hooks/useChatReveal';
 import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import type { ProgressStage } from '@/lib/ai/stream-events';
@@ -95,6 +82,10 @@ export default function InvestigatePage() {
   const [selectedCase, setSelectedCase] = useState<EvidenceCase | null>(null);
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [connectors, setConnectors] = useState<ConnectorSummary[]>([]);
+  const [clusters, setClusters] = useState<{ id: string; label: string }[]>([]);
+  const [restartClusterId, setRestartClusterId] = useState('');
+  const [aiProviders, setAiProviders] = useState<{ provider: string; model: string; configured?: boolean; profile?: { label?: string; enabled?: boolean } }[]>([]);
+  const [jiraDrafts, setJiraDrafts] = useState<{ id: string; project_key: string; summary: string; body: string; acceptance_criteria: string; status: string; issue_key?: string }[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [caseError, setCaseError] = useState('');
@@ -110,7 +101,7 @@ export default function InvestigatePage() {
   const [repoPath, setRepoPath] = useState('');
   const [revision, setRevision] = useState('');
 
-  const [aiPrompt, setAiPrompt] = useState('Analisa akar masalah dari bukti terpilih, bedakan fakta dan hipotesis, lalu usulkan patch.');
+  const [aiPrompt, setAiPrompt] = useState('Analyze the root cause from selected evidence, separate facts from hypotheses, and propose a patch.');
   const [aiProvider, setAiProvider] = useState('openai');
   const [previewData, setPreviewData] = useState<PreviewData | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -144,7 +135,12 @@ export default function InvestigatePage() {
   } | null>(null);
 
   const loadList = useCallback(async () => {
-    const [casesRes, connRes] = await Promise.all([fetch('/api/cases'), fetch('/api/connectors')]);
+    const [casesRes, connRes, ocpRes, aiRes] = await Promise.all([
+      fetch('/api/cases'),
+      fetch('/api/connectors'),
+      fetch('/api/openshift?entity=clusters'),
+      fetch('/api/ai/settings'),
+    ]);
     if (casesRes.ok) {
       const data = await casesRes.json();
       setCases(data.cases || []);
@@ -153,38 +149,58 @@ export default function InvestigatePage() {
       const data = await connRes.json();
       setConnectors(data.connectors || []);
     }
+    if (ocpRes.ok) {
+      const data = await ocpRes.json();
+      const list = (data.clusters || []) as { id: string; label: string }[];
+      setClusters(list);
+      setRestartClusterId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0]?.id || ''));
+    }
+    if (aiRes.ok) {
+      const data = await aiRes.json();
+      const list = (data.connections || []) as { provider: string; model: string; configured?: boolean; profile?: { label?: string; enabled?: boolean } }[];
+      setAiProviders(list);
+      if (data.provider) setAiProvider(data.provider);
+    }
   }, []);
 
   const loadCase = useCallback(async (id: string) => {
     if (!id) {
       setSelectedCase(null);
       setItems([]);
+      setJiraDrafts([]);
       setCaseError('');
       return;
     }
     setLoading(true);
     setCaseError('');
     try {
-      const res = await fetch(`/api/cases/${encodeURIComponent(id)}`);
+      const [res, draftsRes] = await Promise.all([
+        fetch(`/api/cases/${encodeURIComponent(id)}`),
+        fetch(`/api/cases/${encodeURIComponent(id)}/jira-drafts`),
+      ]);
       const data = await res.json().catch(() => ({}));
       if (res.status === 404) {
         setSelectedCase(null);
         setItems([]);
-        setCaseError('Kasus tidak ditemukan atau telah dihapus.');
+        setCaseError('Case not found or has been deleted.');
         return;
       }
       if (res.status === 401 || res.status === 403) {
         setSelectedCase(null);
         setItems([]);
-        setCaseError('Akun tidak memiliki izin membuka kasus ini.');
+        setCaseError('Your account does not have permission to open this case.');
         return;
       }
-      if (!res.ok) throw new Error(data.error || 'Gagal memuat kasus.');
+      if (!res.ok) throw new Error(data.error || 'Failed to load case.');
       setSelectedCase(data.case);
       setItems(data.items || []);
       setSelectedIds((data.items || []).slice(0, 3).map((i: EvidenceItem) => i.id));
+      if (draftsRes.ok) {
+        const dData = await draftsRes.json().catch(() => ({}));
+        setJiraDrafts(dData.drafts || []);
+      }
     } catch (err) {
-      setCaseError(err instanceof Error ? err.message : 'Gagal memuat kasus.');
+      setCaseError(err instanceof Error ? err.message : 'Failed to load case.');
     } finally {
       setLoading(false);
     }
@@ -236,13 +252,13 @@ export default function InvestigatePage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal membuat kasus.');
+      if (!res.ok) throw new Error(data.error || 'Failed to create case.');
       setNewOpen(false);
       setTitle('');
       await loadList();
       setSearchParams({ caseId: data.case.id });
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal membuat kasus.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to create case.');
     } finally {
       setBusy(false);
     }
@@ -256,10 +272,10 @@ export default function InvestigatePage() {
         `/api/cases/${encodeURIComponent(selectedCase.id)}/evidence/${encodeURIComponent(itemId)}`,
         { method: 'DELETE' },
       );
-      if (!res.ok) throw new Error('Gagal menghapus bukti.');
+      if (!res.ok) throw new Error('Failed to delete evidence.');
       await loadCase(selectedCase.id);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal menghapus bukti.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to delete evidence.');
     } finally {
       setBusy(false);
     }
@@ -281,10 +297,10 @@ export default function InvestigatePage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal membuat preview.');
+      if (!res.ok) throw new Error(data.error || 'Failed to generate preview.');
       setPreviewData(data);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal membuat preview.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to generate preview.');
     } finally {
       setBusy(false);
     }
@@ -332,10 +348,10 @@ export default function InvestigatePage() {
     } catch (err) {
       setStatusMessage(
         abort.signal.aborted
-          ? 'Permintaan AI dibatalkan.'
+          ? 'AI request canceled.'
           : err instanceof Error
             ? err.message
-            : 'Analisis AI gagal.',
+            : 'AI analysis failed.',
       );
     } finally {
       setAiBusy(false);
@@ -350,11 +366,11 @@ export default function InvestigatePage() {
     try {
       const name = `artifacts/case-${selectedCase.id.slice(0, 8)}-${Date.now()}.md`;
       const content = [
-        `# Ringkasan Kasus: ${selectedCase.title}`,
+        `# Case Summary: ${selectedCase.title}`,
         `- Service: ${selectedCase.service_name || '-'} (${selectedCase.environment || '-'})`,
         `- Evidence: ${previewData.evidenceRefs.map((r) => r.id).join(', ') || '-'}`,
         '',
-        '## Cuplikan Teredaksi',
+        '## Redacted Excerpt',
         '```text',
         previewData.redactedPayload.slice(0, 8000),
         '```',
@@ -364,11 +380,11 @@ export default function InvestigatePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, content }),
       });
-      if (!res.ok) throw new Error('Gagal menyimpan Artifact.');
+      if (!res.ok) throw new Error('Failed to save Artifact.');
       setPreviewData(null);
-      setStatusMessage(`Artifact tersimpan: ${name}`);
+      setStatusMessage(`Artifact saved: ${name}`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal menyimpan Artifact.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to save Artifact.');
     } finally {
       setBusy(false);
     }
@@ -386,13 +402,13 @@ export default function InvestigatePage() {
         body: JSON.stringify({ sarif: sarifText, revision: selectedCase.revision }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Impor SARIF gagal.');
+      if (!res.ok) throw new Error(data.error || 'SARIF import failed.');
       setSarifOpen(false);
       setSarifText('');
-      setStatusMessage(`Impor SARIF: ${data.imported} baru, ${data.duplicates} duplikat.`);
+      setStatusMessage(`Imported SARIF: ${data.imported} new, ${data.duplicates} duplicates.`);
       await loadCase(selectedCase.id);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Impor SARIF gagal.');
+      setStatusMessage(err instanceof Error ? err.message : 'SARIF import failed.');
     } finally {
       setBusy(false);
     }
@@ -410,12 +426,12 @@ export default function InvestigatePage() {
         body: JSON.stringify({ connectorId: ciConnectorId, runKey: ciRunKey }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal mengambil evidence.');
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch evidence.');
       setCiRunKey('');
-      setStatusMessage(`Evidence ditambahkan dari ${data.sourceUrl}`);
+      setStatusMessage(`Evidence added from ${data.sourceUrl}`);
       await loadCase(selectedCase.id);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal mengambil evidence.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to fetch evidence.');
     } finally {
       setBusy(false);
     }
@@ -439,7 +455,7 @@ export default function InvestigatePage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan draft Jira.');
+      if (!res.ok) throw new Error(data.error || 'Failed to save Jira draft.');
       if (submitRemote && jiraConnectorId) {
         const sub = await fetch(
           `/api/cases/${encodeURIComponent(selectedCase.id)}/jira-drafts/${encodeURIComponent(data.draft.id)}/submit`,
@@ -450,14 +466,15 @@ export default function InvestigatePage() {
           },
         );
         const subData = await sub.json();
-        if (!sub.ok) throw new Error(subData.error || 'Submit Jira gagal.');
-        setStatusMessage(`Jira issue dibuat: ${subData.issueKey}`);
+        if (!sub.ok) throw new Error(subData.error || 'Jira submission failed.');
+        setStatusMessage(`Jira issue created: ${subData.issueKey}`);
       } else {
-        setStatusMessage('Draft Jira disimpan lokal.');
+        setStatusMessage('Jira draft saved locally.');
       }
       setJiraOpen(false);
+      await loadCase(selectedCase.id);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Gagal memproses draft Jira.');
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to process Jira draft.');
     } finally {
       setBusy(false);
     }
@@ -468,10 +485,12 @@ export default function InvestigatePage() {
     setBusy(true);
     setStatusMessage('');
     try {
+      const activeCluster = clusters.find((c) => c.id === restartClusterId) ?? clusters[0];
       const res = await fetch(`/api/cases/${encodeURIComponent(selectedCase.id)}/restart/preview`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          clusterLabel: activeCluster?.label || '',
           namespace: selectedCase.namespace_name || 'default',
           workload: selectedCase.workload_name || selectedCase.service_name || 'app',
           environment: selectedCase.environment,
@@ -479,39 +498,59 @@ export default function InvestigatePage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Target ditolak.');
+      if (!res.ok) throw new Error(data.error || 'Target denied.');
       setRestartPreview(data.preview);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Preview restart ditolak.');
+      setStatusMessage(err instanceof Error ? err.message : 'Restart preview denied.');
     } finally {
       setBusy(false);
     }
   }
 
   async function executeRestart() {
-    if (!selectedCase || !restartPreview) return;
+    if (!selectedCase || !restartPreview || !restartClusterId) return;
     setBusy(true);
     try {
+      const activeCluster = clusters.find((c) => c.id === restartClusterId);
       const res = await fetch(`/api/cases/${encodeURIComponent(selectedCase.id)}/restart/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          clusterLabel: restartPreview.cluster,
+          clusterId: restartClusterId,
+          clusterLabel: activeCluster?.label || restartPreview.cluster,
           namespace: restartPreview.namespace,
           workload: restartPreview.workload,
           kind: restartPreview.kind,
           environment: restartPreview.environment,
-          simulatedOutcome: 'success',
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Restart gagal.');
+      if (!res.ok) throw new Error(data.error || 'Restart failed.');
       setRestartPreview(null);
-      setStatusMessage(`Receipt tercatat (${data.receipt?.status || 'recorded'}).`);
+      setStatusMessage(`Receipt recorded (${data.receipt?.status || 'recorded'}).`);
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Restart gagal.');
+      setStatusMessage(err instanceof Error ? err.message : 'Restart failed.');
     } finally {
       setBusy(false);
+    }
+  }
+
+  function stashProposalForWorkspace() {
+    if (!selectedCase || (!proposal.diff && !proposal.path)) return;
+    try {
+      sessionStorage.setItem(
+        'multiplexity-workspace-draft',
+        JSON.stringify({
+          caseId: selectedCase.id,
+          repo: selectedCase.repo_path,
+          rev: selectedCase.revision,
+          diff: proposal.diff || '',
+          patchPath: proposal.path || '',
+          patchContent: proposal.content || '',
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors
     }
   }
 
@@ -523,37 +562,37 @@ export default function InvestigatePage() {
       repo: selectedCase.repo_path,
       rev: selectedCase.revision,
     });
-    if (proposal.diff) p.set('diff', proposal.diff);
-    if (proposal.path) p.set('patchPath', proposal.path);
-    if (proposal.content) p.set('patchContent', proposal.content);
     return `/workspace?${p.toString()}`;
-  }, [selectedCase, proposal]);
+  }, [selectedCase]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold">Investigate</h1>
-        <button type="button" className="ui-button inline-flex items-center gap-1.5" onClick={() => setNewOpen(true)}>
-          <Plus size={15} aria-hidden="true" /> Kasus baru
-        </button>
+        <div>
+          <h2 className="text-base font-semibold">Cases &amp; Evidence</h2>
+          <p className="text-xs text-[var(--ui-text-muted)]">Manage redacted evidence, AI analysis, and local patch drafts.</p>
+        </div>
+        <Button variant="primary" leadingIcon={<AppIcon name="add" size={15} />} onClick={() => setNewOpen(true)}>
+          New Case
+        </Button>
       </div>
 
       {statusMessage && (
-        <div role="status" className="rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface)] px-3 py-2 text-xs">
+        <div role="status" className="ui-card px-3 py-2 text-xs">
           {statusMessage}
         </div>
       )}
 
       <div className="grid gap-4 lg:grid-cols-[270px,1fr]">
-        <aside className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 space-y-2">
+        <Card as="aside" className="p-3 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold">Kasus Lokal</span>
-            <button type="button" aria-label="Refresh kasus" className="icon-action" onClick={() => void loadList()}>
-              <RefreshCw size={14} aria-hidden="true" />
+            <span className="text-xs font-semibold">Local Cases</span>
+            <button type="button" aria-label="Refresh cases" className="icon-action" onClick={() => void loadList()}>
+              <AppIcon name="reload" size={14} />
             </button>
           </div>
           {!cases.length ? (
-            <p className="text-xs opacity-70 py-4">Belum ada kasus.</p>
+            <EmptyState title="No cases yet" description="Create a new case to start collecting evidence." />
           ) : (
             <ul className="space-y-1.5">
               {cases.map((c) => (
@@ -563,53 +602,58 @@ export default function InvestigatePage() {
                     onClick={() => setSearchParams({ caseId: c.id })}
                     className={`w-full text-left rounded-xl px-3 py-2 text-xs border transition ${
                       c.id === activeCaseId
-                        ? 'bg-[var(--ui-hover)] border-[var(--ui-border)] font-semibold'
+                        ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)] font-semibold'
                         : 'border-transparent hover:bg-[var(--ui-hover)]'
                     }`}
                   >
                     <div className="truncate">{c.title}</div>
-                    <div className="opacity-70 mt-0.5 truncate">
-                      {c.service_name || 'service'} · {c.environment || 'env'} · {c.evidence_count ?? 0} bukti
+                    <div className="text-[var(--ui-text-muted)] mt-0.5 truncate">
+                      {c.service_name || 'service'} · {c.environment || 'env'} · {c.evidence_count ?? 0} items
                     </div>
                   </button>
                 </li>
               ))}
             </ul>
           )}
-        </aside>
+        </Card>
 
-        <section className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 space-y-4 min-w-0">
-          {loading && <p role="status" className="text-sm opacity-70">Memuat kasus…</p>}
+        <Card as="section" className="p-4 space-y-4 min-w-0">
+          {loading && <Skeleton variant="card" label="Loading case…" />}
           {!loading && caseError && (
-            <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm flex items-center gap-2">
-              <AlertTriangle size={16} aria-hidden="true" />
+            <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-4 text-sm flex items-center gap-2">
+              <AppIcon name="warning" size={16} />
               <span>{caseError}</span>
             </div>
           )}
           {!loading && !caseError && !selectedCase && (
-            <p className="text-sm opacity-70 py-8 text-center">Pilih kasus di panel kiri.</p>
+            <EmptyState
+              icon={<AppIcon name="folder" size={18} />}
+              title="Select a case on the left"
+              description="Or create a new case to import OpenShift logs, CI runs, and SARIF findings."
+              action={<Button variant="primary" size="sm" leadingIcon={<AppIcon name="add" size={14} />} onClick={() => setNewOpen(true)}>New Case</Button>}
+            />
           )}
           {!loading && selectedCase && (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ui-border)] pb-3">
                 <div>
                   <h2 className="text-base font-semibold">{selectedCase.title}</h2>
-                  <p className="text-xs opacity-75 mt-0.5">
+                  <p className="text-xs text-[var(--ui-text-muted)] mt-0.5">
                     {selectedCase.service_name || '-'} · {selectedCase.environment || '-'} · {selectedCase.namespace_name || '-'} / {selectedCase.workload_name || '-'}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => setSarifOpen(true)}>
-                    <FileCode2 size={14} aria-hidden="true" /> Impor SARIF
-                  </button>
-                  <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => { setJiraSummary(selectedCase.title); setJiraOpen(true); }}>
-                    <Send size={14} aria-hidden="true" /> Draft Jira
-                  </button>
-                  <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => void openRestartPreview()} disabled={busy}>
-                    <Play size={14} aria-hidden="true" /> Restart
-                  </button>
-                  <Link to={workspaceChangeHref} className="ui-button inline-flex items-center gap-1">
-                    <FolderGit2 size={14} aria-hidden="true" /> Workspace
+                  <Button size="sm" leadingIcon={<AppIcon name="code" size={14} />} onClick={() => setSarifOpen(true)}>
+                    Import SARIF
+                  </Button>
+                  <Button size="sm" leadingIcon={<AppIcon name="paper-plane" size={14} />} onClick={() => { setJiraSummary(selectedCase.title); setJiraOpen(true); }}>
+                    Jira Draft
+                  </Button>
+                  <Button size="sm" leadingIcon={<AppIcon name="play" size={14} />} onClick={() => void openRestartPreview()} disabled={busy}>
+                    Restart
+                  </Button>
+                  <Link to={workspaceChangeHref} onClick={stashProposalForWorkspace} className="ui-button ui-button-sm ui-button-primary inline-flex items-center gap-1">
+                    <AppIcon name="folder" size={14} /> Workspace
                   </Link>
                 </div>
               </div>
@@ -617,8 +661,8 @@ export default function InvestigatePage() {
               {readConnectors.length > 0 && (
                 <form onSubmit={(e) => void fetchCiRun(e)} className="flex flex-wrap items-end gap-2 rounded-xl border border-[var(--ui-border)] p-3 text-xs">
                   <div className="min-w-[180px]">
-                    <Select value={ciConnectorId} onChange={(e) => setCiConnectorId(e.target.value)} aria-label="Pilih konektor sumber">
-                      <option value="">Pilih sumber enterprise…</option>
+                    <Select value={ciConnectorId} onChange={(e) => setCiConnectorId(e.target.value)} aria-label="Select source connector">
+                      <option value="">Select enterprise source…</option>
                       {readConnectors.map((c) => (
                         <option key={c.id} value={c.id}>{c.label} ({c.kind})</option>
                       ))}
@@ -629,95 +673,125 @@ export default function InvestigatePage() {
                     value={ciRunKey}
                     onChange={(e) => setCiRunKey(e.target.value)}
                     placeholder="Key (PROJ-PLAN-1 / owner/repo / scan-id)"
-                    aria-label="Key sumber enterprise"
+                    aria-label="Enterprise source key"
                   />
-                  <button type="submit" className="ui-button" disabled={busy || !ciConnectorId || !ciRunKey}>Ambil</button>
+                  <Button type="submit" size="sm" disabled={busy || !ciConnectorId || !ciRunKey}>Fetch</Button>
                 </form>
               )}
 
               <div className="space-y-2">
                 <h3 className="text-sm font-semibold">Evidence ({items.length})</h3>
+                {items.length > 1 ? (
+                  <InlineCarousel ariaLabel="Case evidence summary" className="pb-2">
+                    {items.map((item) => (
+                      <Card key={`card-${item.id}`} tone="elevated" className="p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold truncate">[{item.source_type}]</span>
+                          <Badge dot tone={item.redaction_status === 'redacted' ? 'success' : 'neutral'}>{item.redaction_status}</Badge>
+                        </div>
+                        <p className="text-[11px] text-[var(--ui-text-muted)] truncate">{item.pod_name ? `${item.namespace_name}/${item.pod_name}` : item.source_time}</p>
+                        <pre className="text-[11px] font-mono line-clamp-3 rounded-lg bg-[var(--ui-hover)] p-2 overflow-hidden">{item.content}</pre>
+                      </Card>
+                    ))}
+                  </InlineCarousel>
+                ) : null}
                 {items.map((item) => {
                   const checked = selectedIds.includes(item.id);
                   return (
-                    <article key={item.id} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-1.5">
+                    <Card key={item.id} tone="elevated" className="p-3 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setSelectedIds((prev) =>
-                                e.target.checked ? [...prev, item.id] : prev.filter((x) => x !== item.id),
-                              )
-                            }
-                          />
-                          <span>[{item.source_type}]</span>
-                          {item.pod_name && <span>{item.namespace_name}/{item.pod_name}</span>}
-                        </label>
+                        <Checkbox
+                          size="sm"
+                          checked={checked}
+                          onCheckedChange={(next) =>
+                            setSelectedIds((prev) =>
+                              next ? [...prev, item.id] : prev.filter((x) => x !== item.id),
+                            )
+                          }
+                          label={
+                            <>
+                              <span className="font-medium">[{item.source_type}]</span>
+                              {item.pod_name && <span className="font-medium">{item.namespace_name}/{item.pod_name}</span>}
+                            </>
+                          }
+                        />
                         <div className="flex items-center gap-2">
-                          <span className="opacity-70">{item.source_time}</span>
-                          <span className="rounded px-1.5 py-0.5 text-[11px] border border-[var(--ui-border)]">{item.redaction_status}</span>
-                          <button type="button" aria-label={`Hapus bukti ${item.id}`} className="icon-action" onClick={() => void deleteItem(item.id)}>
-                            <Trash2 size={13} aria-hidden="true" />
+                          <span className="text-[var(--ui-text-muted)]">{item.source_time}</span>
+                          <Badge dot tone={item.redaction_status === 'redacted' ? 'success' : 'neutral'}>{item.redaction_status}</Badge>
+                          <button type="button" aria-label={`Delete evidence ${item.id}`} className="icon-action" onClick={() => void deleteItem(item.id)}>
+                            <AppIcon name="trash" size={13} />
                           </button>
                         </div>
                       </div>
                       <pre className="text-xs font-mono whitespace-pre-wrap max-h-36 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2">
                         {item.content}
                       </pre>
-                    </article>
+                    </Card>
                   );
                 })}
               </div>
 
-              <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Bot size={15} aria-hidden="true" /> Analisis AI
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Select value={aiProvider} onChange={(e) => setAiProvider(e.target.value)} aria-label="Provider AI">
-                    <option value="openai">OpenAI</option>
-                    <option value="anthropic">Anthropic</option>
-                    <option value="codex">Codex CLI</option>
-                    <option value="claude">Claude CLI</option>
-                  </Select>
-                  <input className="ui-field flex-1 min-w-[240px]" value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} aria-label="Instruksi ringkasan AI" />
-                  <button type="button" className="ui-button" disabled={busy || aiBusy || !selectedIds.length} onClick={() => void requestAiPreview()}>
-                    Preview ({selectedIds.length})
-                  </button>
-                </div>
-                {(aiBusy || aiAnswer) && (
-                  <div className="space-y-2 border-t border-[var(--ui-border)] pt-3">
-                    {aiBusy ? (
-                      <AIRunPanel text={reveal.text} busy stage={aiStage} steps={aiSteps} />
-                    ) : (
-                      <MarkdownOutput content={aiAnswer} />
-                    )}
-                    <div className="flex flex-wrap gap-2">
-                      {aiArtifact && (
-                        <a className="ui-button text-xs" href={`/artifacts?name=${encodeURIComponent(aiArtifact)}`}>
-                          Buka Artifact ↗
-                        </a>
-                      )}
-                      {(proposal.diff || proposal.path) && (
-                        <Link to={workspaceChangeHref} className="ui-button text-xs">
-                          Buka Patch di Workspace →
-                        </Link>
-                      )}
-                    </div>
+              <AppContainer
+                title="AI Analysis"
+                icon="extended-thinking"
+                countLabel={`${selectedIds.length} items`}
+                tone="elevated"
+                allowFullscreen
+              >
+                <div className="space-y-3">
+                  <div className="flex flex-wrap gap-2">
+                    <Select value={aiProvider} onChange={(e) => setAiProvider(e.target.value)} aria-label="AI Provider">
+                      {(aiProviders.length > 0
+                        ? aiProviders.filter((p) => p.profile?.enabled !== false)
+                        : [
+                            { provider: 'openai', model: '', profile: { label: 'OpenAI' } },
+                            { provider: 'claude', model: '', profile: { label: 'Claude' } },
+                            { provider: 'codex', model: '', profile: { label: 'Codex CLI' } },
+                          ]
+                      ).map((p) => (
+                        <option key={p.provider} value={p.provider}>
+                          {p.profile?.label || p.provider}
+                          {p.configured === false ? ' (not configured)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                    <input className="ui-field flex-1 min-w-[240px]" value={aiPrompt} onChange={(e) => setAiPrompt(e.target.value)} aria-label="AI summary prompt" />
+                    <Button variant="primary" disabled={busy || aiBusy || !selectedIds.length} onClick={() => void requestAiPreview()}>
+                      Preview ({selectedIds.length})
+                    </Button>
                   </div>
-                )}
-              </div>
+                  {(aiBusy || aiAnswer) && (
+                    <div className="space-y-2 border-t border-[var(--ui-border)] pt-3">
+                      {aiBusy ? (
+                        <AIRunPanel text={reveal.text} busy stage={aiStage} steps={aiSteps} />
+                      ) : (
+                        <MarkdownOutput content={aiAnswer} />
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {aiArtifact && (
+                          <Link className="ui-button ui-button-sm" to={`/artifacts?name=${encodeURIComponent(aiArtifact)}`}>
+                            Open Artifact ↗
+                          </Link>
+                        )}
+                        {(proposal.diff || proposal.path) && (
+                          <Link to={workspaceChangeHref} onClick={stashProposalForWorkspace} className="ui-button ui-button-sm">
+                            Open Patch in Workspace →
+                          </Link>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </AppContainer>
             </>
           )}
-        </section>
+        </Card>
       </div>
 
       {newOpen && (
-        <Dialog title="Kasus Baru" onClose={() => setNewOpen(false)}>
+        <Dialog title="New Case" onClose={() => setNewOpen(false)}>
           <form onSubmit={(e) => void createCase(e)} className="space-y-2.5 text-xs">
-            <label className="block">Judul *<input className="ui-field w-full mt-1" required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+            <label className="block">Title *<input className="ui-field w-full mt-1" required value={title} onChange={(e) => setTitle(e.target.value)} /></label>
             <div className="grid grid-cols-2 gap-2">
               <label className="block">Service<input className="ui-field w-full mt-1" value={serviceName} onChange={(e) => setServiceName(e.target.value)} /></label>
               <label className="block">Environment<input className="ui-field w-full mt-1" value={environment} onChange={(e) => setEnvironment(e.target.value)} /></label>
@@ -726,87 +800,123 @@ export default function InvestigatePage() {
               <label className="block">Namespace<input className="ui-field w-full mt-1" value={namespace} onChange={(e) => setNamespace(e.target.value)} /></label>
               <label className="block">Workload<input className="ui-field w-full mt-1" value={workload} onChange={(e) => setWorkload(e.target.value)} /></label>
             </div>
-            <label className="block">Repo Lokal<input className="ui-field w-full mt-1 font-mono" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} /></label>
-            <label className="block">Revisi<input className="ui-field w-full mt-1 font-mono" value={revision} onChange={(e) => setRevision(e.target.value)} /></label>
+            <label className="block">Local Repo<input className="ui-field w-full mt-1 font-mono" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} /></label>
+            <label className="block">Revision<input className="ui-field w-full mt-1 font-mono" value={revision} onChange={(e) => setRevision(e.target.value)} /></label>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" className="ui-button" onClick={() => setNewOpen(false)}>Batal</button>
-              <button type="submit" className="ui-button" disabled={busy}>Simpan</button>
+              <Button type="button" onClick={() => setNewOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={busy}>Save</Button>
             </div>
           </form>
         </Dialog>
       )}
 
       {previewData && (
-        <Dialog title="Preview Pengiriman AI" onClose={() => setPreviewData(null)} className="max-w-2xl">
+        <Dialog title="AI Send Preview" onClose={() => setPreviewData(null)} className="max-w-2xl">
           <div className="space-y-3 text-xs">
             <div className="rounded-lg border border-[var(--ui-border)] p-2.5 space-y-1">
-              <div><strong>Tujuan:</strong> {previewData.destination.provider} ({previewData.destination.model || 'default'}) · {previewData.totalChars} chars</div>
-              <div className="opacity-75">{previewData.promptInjectionGuard}</div>
+              <div><strong>Destination:</strong> {previewData.destination.provider} ({previewData.destination.model || 'default'}) · {previewData.totalChars} chars</div>
+              <div className="text-[var(--ui-text-muted)]">{previewData.promptInjectionGuard}</div>
             </div>
             <pre className="max-h-64 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">
               {previewData.redactedPayload}
             </pre>
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" className="ui-button" onClick={() => setPreviewData(null)}>Batal</button>
-              <button type="button" className="ui-button" onClick={() => void saveSummaryArtifact()} disabled={busy}>
-                Simpan Artifact Lokal
-              </button>
-              <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => void runAiChat()} disabled={aiBusy}>
-                <CheckCircle2 size={14} aria-hidden="true" /> Kirim ke AI
-              </button>
+              <Button type="button" onClick={() => setPreviewData(null)}>Cancel</Button>
+              <Button type="button" onClick={() => void saveSummaryArtifact()} disabled={busy}>
+                Save Local Artifact
+              </Button>
+              <Button type="button" variant="primary" leadingIcon={<AppIcon name="check-circle" size={14} />} onClick={() => void runAiChat()} disabled={aiBusy}>
+                Send to AI
+              </Button>
             </div>
           </div>
         </Dialog>
       )}
 
       {sarifOpen && (
-        <Dialog title="Impor SARIF 2.1.0" onClose={() => setSarifOpen(false)}>
+        <Dialog title="Import SARIF 2.1.0" onClose={() => setSarifOpen(false)}>
           <form onSubmit={(e) => void submitSarif(e)} className="space-y-3 text-xs">
             <input type="file" accept=".json,.sarif" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then(setSarifText); }} />
-            <textarea className="ui-field w-full h-48 font-mono" value={sarifText} onChange={(e) => setSarifText(e.target.value)} placeholder="Tempel JSON SARIF 2.1.0…" />
+            <textarea className="ui-field ui-textarea w-full h-48 font-mono" value={sarifText} onChange={(e) => setSarifText(e.target.value)} placeholder="Paste SARIF 2.1.0 JSON…" />
             <div className="flex justify-end gap-2">
-              <button type="button" className="ui-button" onClick={() => setSarifOpen(false)}>Batal</button>
-              <button type="submit" className="ui-button" disabled={busy || !sarifText.trim()}>Impor</button>
+              <Button type="button" onClick={() => setSarifOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="primary" disabled={busy || !sarifText.trim()}>Import</Button>
             </div>
           </form>
         </Dialog>
       )}
 
       {jiraOpen && (
-        <Dialog title="Draft Jira" onClose={() => setJiraOpen(false)}>
+        <Dialog title="Jira Draft" onClose={() => setJiraOpen(false)}>
           <div className="space-y-2.5 text-xs">
+            {jiraDrafts.length > 0 && (
+              <div className="rounded-lg border border-[var(--ui-border)] p-2 space-y-1">
+                <div className="font-semibold">Saved Drafts ({jiraDrafts.length})</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {jiraDrafts.map((d) => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className="ui-button ui-button-sm"
+                      onClick={() => {
+                        setJiraProject(d.project_key || '');
+                        setJiraSummary(d.summary || '');
+                        setJiraBody(d.body || '');
+                        setJiraAc(d.acceptance_criteria || '');
+                      }}
+                    >
+                      {d.issue_key ? `${d.issue_key}: ` : ''}{d.summary || d.id.slice(0, 8)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <label className="block">Project Key<input className="ui-field w-full mt-1" value={jiraProject} onChange={(e) => setJiraProject(e.target.value)} /></label>
-            <label className="block">Ringkasan<input className="ui-field w-full mt-1" value={jiraSummary} onChange={(e) => setJiraSummary(e.target.value)} /></label>
-            <label className="block">Deskripsi<textarea className="ui-field w-full mt-1 h-24" value={jiraBody} onChange={(e) => setJiraBody(e.target.value)} /></label>
-            <label className="block">Kriteria Selesai<textarea className="ui-field w-full mt-1 h-20" value={jiraAc} onChange={(e) => setJiraAc(e.target.value)} /></label>
+            <label className="block">Summary<input className="ui-field w-full mt-1" value={jiraSummary} onChange={(e) => setJiraSummary(e.target.value)} /></label>
+            <label className="block">Description<textarea className="ui-field ui-textarea w-full mt-1 h-24" value={jiraBody} onChange={(e) => setJiraBody(e.target.value)} /></label>
+            <label className="block">Acceptance Criteria<textarea className="ui-field ui-textarea w-full mt-1 h-20" value={jiraAc} onChange={(e) => setJiraAc(e.target.value)} /></label>
             {activeJiraConnectors.length > 0 && (
-              <Select value={jiraConnectorId} onChange={(e) => setJiraConnectorId(e.target.value)} aria-label="Konektor Jira">
-                <option value="">Simpan lokal saja</option>
+              <Select value={jiraConnectorId} onChange={(e) => setJiraConnectorId(e.target.value)} aria-label="Jira connector">
+                <option value="">Save locally only</option>
                 {activeJiraConnectors.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </Select>
             )}
             <div className="flex justify-end gap-2">
-              <button type="button" className="ui-button" onClick={() => setJiraOpen(false)}>Batal</button>
-              <button type="button" className="ui-button" onClick={() => void saveJiraDraft(false)} disabled={busy || !jiraSummary.trim()}>Simpan Lokal</button>
-              {jiraConnectorId && <button type="button" className="ui-button" onClick={() => void saveJiraDraft(true)} disabled={busy || !jiraProject.trim()}>Submit</button>}
+              <Button type="button" onClick={() => setJiraOpen(false)}>Cancel</Button>
+              <Button type="button" onClick={() => void saveJiraDraft(false)} disabled={busy || !jiraSummary.trim()}>Save Local</Button>
+              {jiraConnectorId && <Button type="button" variant="primary" onClick={() => void saveJiraDraft(true)} disabled={busy || !jiraProject.trim()}>Submit</Button>}
             </div>
           </div>
         </Dialog>
       )}
 
       {restartPreview && (
-        <Dialog title="Konfirmasi Restart Non-Produksi" onClose={() => setRestartPreview(null)}>
+        <Dialog title="Confirm Non-Production Restart" onClose={() => setRestartPreview(null)}>
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-1">
-              <div className="flex items-center gap-1.5 font-semibold"><ShieldAlert size={14} aria-hidden="true" /> Preview</div>
-              <div>{restartPreview.cluster} / {restartPreview.namespace} / {restartPreview.kind}/{restartPreview.workload} ({restartPreview.environment})</div>
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold"><AppIcon name="warning" size={14} /> Preview</div>
+              <div>{restartPreview.namespace} / {restartPreview.kind}/{restartPreview.workload} ({restartPreview.environment})</div>
               <div className="opacity-90">{restartPreview.impact}</div>
             </div>
+            {clusters.length > 0 ? (
+              <label className="block">
+                Target OpenShift Cluster
+                <Select value={restartClusterId} onChange={(e) => setRestartClusterId(e.target.value)} aria-label="Target OpenShift Cluster" className="mt-1">
+                  {clusters.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                  ))}
+                </Select>
+              </label>
+            ) : (
+              <p className="text-[var(--ui-danger-fg)]">
+                No OpenShift cluster connected. <Link to="/openshift" className="underline">Connect a cluster first</Link>.
+              </p>
+            )}
             <div className="flex justify-end gap-2">
-              <button type="button" className="ui-button" onClick={() => setRestartPreview(null)}>Batal</button>
-              <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => void executeRestart()} disabled={busy}>
-                <GitBranch size={13} aria-hidden="true" /> Jalankan & Catat Receipt
-              </button>
+              <Button type="button" onClick={() => setRestartPreview(null)}>Cancel</Button>
+              <Button type="button" variant="primary" leadingIcon={<AppIcon name="branch" size={13} />} onClick={() => void executeRestart()} disabled={busy || !restartClusterId}>
+                Execute &amp; Record Receipt
+              </Button>
             </div>
           </div>
         </Dialog>
