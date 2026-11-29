@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Dialog from './Dialog';
-import { AppIcon } from './ui';
+import Select from './Select';
+import { AppIcon, Button } from './ui';
 import ProviderBrandIcon from './ProviderBrandIcon';
 import { IdentityFields, RuntimeFields } from './AIProviderFields';
 import { PROVIDERS, type Connection, type ProviderDefinition } from '@/lib/ai/catalog';
@@ -110,23 +111,23 @@ export default function AISettingsModal({ connections, makeDefault, onClose, onS
         {step === 2 && definition && <>
           <RuntimeFields definition={definition} connection={detected} value={config} onChange={markConfig} busy={!!busy} testing={busy === 'test'} result={result} onTest={() => void perform('test')} onLogin={() => void perform('login')} />
           {result && <label className="ai-field mt-3"><span>Default model</span>
-            <select className="ai-input" value={model} onChange={event => setModel(event.target.value)}>
+            <Select aria-label="Default model" className="ui-field w-full" value={model} onChange={event => setModel(event.target.value)}>
               <option value="">{definition.mode === 'cli' ? 'CLI default' : 'Choose later'}</option>
               {model && !result.models.some(item => item.id === model) && <option value={model}>{model}</option>}
               {result.models.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-            </select>
+            </Select>
           </label>}
           {notice && <p role="status" className="ai-muted mt-3">{notice}</p>}
           {error && <p role="alert" className="ai-error mt-3">{error}</p>}
         </>}
       </div>
       <footer className="ai-wizard-footer">
-        <button type="button" disabled={!!busy} className="ui-button" onClick={step === 0 ? onClose : () => setStep(step - 1)}>
+        <Button type="button" disabled={!!busy} onClick={step === 0 ? onClose : () => setStep(step - 1)}>
           {step > 0 && <AppIcon name="arrow-left" size={15} />}{step === 0 ? 'Cancel' : 'Back'}
-        </button>
-        <button type="submit" className="ai-primary" disabled={!!busy || !definition || (step === 1 && !identity.label.trim()) || (step === 2 && !result)}>
+        </Button>
+        <Button type="submit" variant="primary" disabled={!!busy || !definition || (step === 1 && !identity.label.trim()) || (step === 2 && !result)}>
           {step === 2 ? <><AppIcon name="add-small" size={15} /> Add provider</> : <>Next <AppIcon name="arrow-right" size={15} /></>}
-        </button>
+        </Button>
       </footer>
     </form>
   </Dialog>;

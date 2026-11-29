@@ -2,7 +2,8 @@
 .ai-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .ai-page-heading h2 { font-size: 1.65rem; font-weight: 650; }
 .ai-page-heading p, .ai-muted, .ai-detail-heading p { color: var(--ui-text); opacity: .72; font-size: .82rem; }
-.ai-primary { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .55rem .85rem; border-radius: .55rem; background: var(--custom-button,#2563eb); color: var(--custom-button-fg,#fff); font-weight: 600; }
+.ai-primary { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; padding: .55rem .85rem; border-radius: .55rem; background: var(--custom-button,var(--ui-brand)); color: var(--custom-button-fg,var(--ui-brand-fg)); font-weight: 600; transition: filter .15s ease; }
+.ai-primary:hover:not(:disabled) { filter: brightness(1.06); }
 .ai-primary:disabled, .ai-text-button:disabled, .ai-switch:disabled { opacity: .55; cursor: default; }
 .ai-provider-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .9rem; }
 .ai-provider-list, .ai-provider-detail, .ai-empty { min-width: 0; border: 1px solid var(--ui-border); border-radius: .9rem; background: transparent; transition: background-color .15s ease, border-color .15s ease; }

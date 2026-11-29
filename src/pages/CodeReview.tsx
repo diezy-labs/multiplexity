@@ -77,7 +77,7 @@ export default function CodeReview() {
         <button ref={queueButton} type="button" className="ui-button review-open-queue" aria-haspopup="dialog" onClick={() => setQueueOpen(true)}>
           <AppIcon name="filter" size={15} /> PR Queue
         </button>
-        <Select aria-label="Code Review Provider" className="ui-button" value={fixture ? 'fixture' : provider}
+        <Select aria-label="Code Review Provider" className="ui-field w-auto min-w-[170px]" value={fixture ? 'fixture' : provider}
           onChange={event => event.target.value === 'fixture' ? openDemo() : setParams({ source: event.target.value })}>
           <option value="ghes">GitHub Enterprise</option>
           <option value="bitbucket">Bitbucket Data Center</option>

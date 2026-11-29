@@ -8,6 +8,35 @@ fn open_external(url: &str) -> std::io::Result<()> {
     open::that_detached(url)
 }
 
+fn is_safe_external_popup(url: &tauri::Url) -> bool {
+    const ALLOWED_DOCS: [&str; 5] = [
+        "https://platform.openai.com/api-keys",
+        "https://platform.claude.com/settings/keys",
+        "https://developers.openai.com/codex/auth",
+        "https://kiro.dev/docs/cli/authentication/",
+        "https://antigravity.google/docs/cli/install/",
+    ];
+    if ALLOWED_DOCS.contains(&url.as_str()) {
+        return true;
+    }
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let clean = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified()
+            }
+            std::net::IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified(),
+        };
+    }
+    !clean.eq_ignore_ascii_case("localhost") && !clean.to_ascii_lowercase().ends_with(".localhost")
+}
+
 fn frontend_directory(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if cfg!(debug_assertions) {
         Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist/client"))
@@ -68,18 +97,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("Multiplexity")
                 .inner_size(1440.0, 960.0)
-                .min_inner_size(1000.0, 680.0)
+                .min_inner_size(1024.0, 680.0)
                 .devtools(cfg!(debug_assertions))
                 .on_navigation(move |url| url.origin().ascii_serialization() == allowed_origin)
                 .on_new_window(|url, _features| {
-                    let allowed = [
-                        "https://platform.openai.com/api-keys",
-                        "https://platform.claude.com/settings/keys",
-                        "https://developers.openai.com/codex/auth",
-                        "https://kiro.dev/docs/cli/authentication/",
-                        "https://antigravity.google/docs/cli/install/",
-                    ];
-                    if allowed.contains(&url.as_str()) {
+                    if is_safe_external_popup(&url) {
                         let _ = open::that_detached(url.as_str());
                     }
                     tauri::webview::NewWindowResponse::Deny

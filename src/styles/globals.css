@@ -177,7 +177,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--custom-focus, v
 .markdown-output pre { overflow: auto; background: var(--ui-hover); border: 1px solid var(--ui-border); border-radius: 12px; padding: 1rem 3.5rem 1rem 1rem; }
 .markdown-output code { font-family: Consolas, monospace; font-size: .85em; } .markdown-output :not(pre) > code { background: var(--ui-hover); padding: .15rem .35rem; border-radius: 5px; }
 .markdown-output table { display: block; overflow: auto; border-collapse: collapse; } .markdown-output th, .markdown-output td { border: 1px solid var(--ui-border); padding: .5rem .75rem; text-align: left; }
-.markdown-output a { color: #60a5fa; text-decoration: underline; } .markdown-output blockquote { border-left: 3px solid var(--ui-border); padding-left: 1rem; opacity: .85; }
+.markdown-output a { color: var(--ui-brand); text-decoration: underline; text-underline-offset: 2px; } .markdown-output blockquote { border-left: 3px solid var(--ui-border); padding-left: 1rem; opacity: .85; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0ms !important; animation-duration: 0ms !important; } }
 
 @layer base {
@@ -215,7 +215,7 @@ dialog::backdrop {
 :root[data-custom-theme="true"] .app-shell input,
 :root[data-custom-theme="true"] .app-shell textarea,
 :root[data-custom-theme="true"] .app-shell select { background: var(--custom-input, var(--custom-base)) !important; color: var(--custom-input-fg, var(--custom-foreground)) !important; border-color: var(--custom-border) !important; }
-:root[data-custom-theme="true"] .app-shell .bg-blue-600 { background: var(--custom-button, #2563eb) !important; color: var(--custom-button-fg, #ffffff) !important; }
+:root[data-custom-theme="true"] .app-shell .bg-blue-600 { background: var(--custom-button, var(--ui-brand)) !important; color: var(--custom-button-fg, var(--ui-brand-fg)) !important; }
 
 @layer utilities {
   .text-balance {

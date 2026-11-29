@@ -9,6 +9,9 @@ import ChatProjectModal from '@/components/ChatProjectModal';
 import ChatComposer from '@/components/ChatComposer';
 import { LibraryProvider } from '@/components/LibraryProvider';
 import { SnackbarProvider } from '@/components/ui';
+import ArtifactPage from '@/pages/Artifacts';
+import ActivityPage from '@/pages/Activity';
+import CodeReview from '@/pages/CodeReview';
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -257,5 +260,77 @@ describe('15-Point UIUX Remediation Verification', () => {
       ),
     );
     expect(calls.some(c => c.url === '/api/ai/projects' && c.method === 'PATCH')).toBe(true);
+  });
+
+  it('Page alignment: Artifacts uses SecondaryShell/SecondarySidebar + primary Save, Activity rows toggle data-selected with transparent rest, and CodeReview Select uses ui-field', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/artifacts') {
+          return jsonResponse({ files: [{ name: 'AGENTS.md', size: 64 }] });
+        }
+        if (url.startsWith('/api/artifacts?name=')) {
+          return jsonResponse({ name: 'AGENTS.md', content: '# Rules', hash: 'abc123' });
+        }
+        if (url.startsWith('/api/activity')) {
+          return jsonResponse({
+            receipts: [
+              {
+                id: 'rec-1',
+                case_id: null,
+                actor: 'adiet95',
+                action_type: 'restart',
+                cluster_label: 'stg-ocp',
+                namespace_name: 'payments',
+                workload_name: 'payment-api',
+                workload_kind: 'Deployment',
+                environment: 'staging',
+                status: 'success',
+                summary: 'Restarted cleanly',
+                post_check: '2/2 ready',
+                created_at: '2026-11-30T01:00:00Z',
+              },
+            ],
+          });
+        }
+        if (url.startsWith('/api/scm/profile')) {
+          return jsonResponse({ profile: null, desktopOpen: false });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    render(<ArtifactPage />);
+    const fileNav = await screen.findByLabelText('Artifact files');
+    expect(fileNav.className).toContain('secondary-nav');
+    const docBtn = within(fileNav).getByTitle('AGENTS.md');
+    fireEvent.click(docBtn);
+    await waitFor(() => expect(docBtn.getAttribute('data-selected')).toBe('true'));
+    expect(screen.getByRole('button', { name: 'Save' }).className).toContain('ui-button-primary');
+
+    cleanup();
+
+    render(
+      <MemoryRouter>
+        <ActivityPage />
+      </MemoryRouter>,
+    );
+    const receiptBtn = (await screen.findByText(/restart · payments\/payment-api/)).closest('button')!;
+    expect(receiptBtn.className).toContain('border-transparent');
+    expect(receiptBtn.getAttribute('data-selected')).toBeNull();
+    fireEvent.click(receiptBtn);
+    expect(receiptBtn.getAttribute('data-selected')).toBe('true');
+
+    cleanup();
+
+    render(
+      <MemoryRouter>
+        <CodeReview />
+      </MemoryRouter>,
+    );
+    const providerCombo = await screen.findByRole('combobox', { name: 'Code Review Provider' });
+    expect(providerCombo.className).toContain('ui-field');
+    expect(providerCombo.className).not.toContain('ui-button');
   });
 });

@@ -591,7 +591,7 @@ export default function InvestigatePage() {
             <span>{statusMessage}</span>
           </div>
           {restartOutcome && (
-            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--custom-focus,#4682D5)]">
+            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--ui-brand)]">
               View receipt in Activity →
             </Link>
           )}
@@ -614,11 +614,12 @@ export default function InvestigatePage() {
                 <li key={c.id}>
                   <button
                     type="button"
+                    data-selected={c.id === activeCaseId ? 'true' : undefined}
                     onClick={() => setSearchParams({ caseId: c.id })}
                     className={`w-full text-left rounded-xl px-3 py-2 text-xs border transition ${
                       c.id === activeCaseId
                         ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)] font-semibold'
-                        : 'border-transparent hover:bg-[var(--ui-hover)]'
+                        : 'border-transparent bg-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
                     }`}
                   >
                     <div className="truncate">{c.title}</div>

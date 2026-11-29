@@ -6,6 +6,7 @@ import type { McpIconName } from '@/lib/icons/mcp-icons';
 export interface SecondaryNavItem {
   readonly id: string;
   readonly label: string;
+  readonly title?: string;
   readonly to?: string;
   readonly href?: string;
   readonly icon?: McpIconName;
@@ -69,6 +70,7 @@ export function SecondarySidebar({
                 <Link
                   key={item.id}
                   to={item.to}
+                  title={item.title}
                   className={cls}
                   aria-current={item.active ? 'page' : undefined}
                   data-selected={selected}
@@ -83,6 +85,7 @@ export function SecondarySidebar({
                 <a
                   key={item.id}
                   href={item.href}
+                  title={item.title}
                   className={cls}
                   aria-current={item.active ? 'page' : undefined}
                   data-selected={selected}
@@ -96,6 +99,7 @@ export function SecondarySidebar({
               <button
                 key={item.id}
                 type="button"
+                title={item.title}
                 className={cls}
                 aria-current={item.active ? 'page' : undefined}
                 data-selected={selected}

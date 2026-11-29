@@ -40,7 +40,7 @@
 .library-breadcrumb { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; font-size:.875rem; }
 .library-detail-header { display:flex; align-items:center; gap:1rem; justify-content:space-between; flex-wrap:wrap; padding:.25rem 0; }
 
-.library-hero-showcase { position:relative; border-radius:1rem; padding:1.15rem; border:1px solid var(--ui-border); background:linear-gradient(135deg, var(--ui-hover) 0%, color-mix(in srgb, var(--ui-accent, #c6613f) 11%, var(--ui-surface)) 55%, color-mix(in srgb, #4682d5 10%, var(--ui-hover)) 100%); display:grid; gap:.6rem; }
+.library-hero-showcase { position:relative; border-radius:1rem; padding:1.15rem; border:1px solid var(--ui-border); background:linear-gradient(135deg, var(--ui-hover) 0%, color-mix(in srgb, var(--ui-brand) 12%, var(--ui-surface)) 55%, color-mix(in srgb, var(--ui-brand) 6%, var(--ui-hover)) 100%); display:grid; gap:.6rem; }
 .library-hero-row { display:flex; align-items:center; justify-content:space-between; gap:.85rem; padding:.7rem .9rem; border-radius:.75rem; border:1px solid var(--ui-border); background:color-mix(in srgb, var(--ui-surface) 88%, transparent); color:var(--ui-text); text-decoration:none; transition:background .15s ease, border-color .15s ease, transform .15s ease; }
 .library-hero-row:hover { background:var(--ui-surface); border-color:var(--ui-scroll); }
 .library-hero-arrow { width:1.75rem; height:1.75rem; border-radius:9999px; display:grid; place-items:center; background:var(--ui-hover); flex:none; }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AppIcon } from '@/components/ui';
+import { AppIcon, Button } from '@/components/ui';
+import Select from './Select';
 import { PROVIDERS, validModel, type Connection, type ProviderDefinition, type ProviderModel } from '@/lib/ai/catalog';
 import { enabledProvider, mergeModels, providerFetch, providerSettingsEvent, providerWrite, runtimeConfig, type Identity, type ProbeResult, type ProviderSettings } from '@/lib/ai/provider-settings';
 import AISettingsModal from './AISettingsModal';
@@ -70,7 +71,9 @@ export default function AIProviderSettings() {
   return <section className="ai-provider-settings" aria-label="AI Provider">
     <header className="ai-page-heading">
       <div><h2>AI Provider</h2><p>Manage connections, runtimes, and models for Chat and Code Review.</p></div>
-      <button type="button" className="ai-primary" disabled={!settings || saved.length === PROVIDERS.length} onClick={() => setShowWizard(true)}><AppIcon name="add-small" size={16} /> Add provider</button>
+      <Button type="button" variant="primary" disabled={!settings || saved.length === PROVIDERS.length} leadingIcon={<AppIcon name="add-small" size={16} />} onClick={() => setShowWizard(true)}>
+        Add provider
+      </Button>
     </header>
     {error && <p role="alert" className="ai-error">{error}</p>}
     {notice && <p role="status" className="ai-probe-ok">{notice}</p>}
@@ -207,10 +210,10 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
     </section>
     <section className="ai-section" aria-label="Provider models">
       <div className="ai-section-heading"><h4>Models</h4><small>{models.length - disabled.filter(id => models.some(entry => entry.id === id)).length} enabled</small></div>
-      <label className="ai-field"><span>Default model</span><select className="ai-input" disabled={!!busy} value={model} onChange={event => setModel(event.target.value)}>
+      <label className="ai-field"><span>Default model</span><Select aria-label="Default model" className="ui-field w-full" disabled={!!busy} value={model} onChange={event => setModel(event.target.value)}>
         <option value="" disabled={definition.mode === 'cli' && disabled.length > 0 && !!model}>{definition.mode === 'cli' && !disabled.length ? 'CLI default' : 'Not selected'}</option>
         {models.filter(entry => !disabled.includes(entry.id)).map(entry => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
-      </select></label>
+      </Select></label>
       <label className="ai-filter"><AppIcon name="search" size={15} /><input aria-label="Filter models" placeholder="Filter models" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <div className="ai-models">
         {filtered.length ? filtered.map(entry => <div key={entry.id} className="ai-model-row">
@@ -229,7 +232,7 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
       {notice && <p role="status" className="ai-muted">{notice}</p>}
       {runtimeChanged && !result && !removeRequiredKey && <p className="ai-muted">Test the connection before saving runtime changes.</p>}
       <div className="ai-actions">
-        <button type="submit" className="ai-primary" disabled={saveBlocked}>Save</button>
+        <Button type="submit" variant="primary" disabled={saveBlocked}>Save</Button>
         {!isDefault && <button type="button" className="ui-button" disabled={saveBlocked || !online || !item.configured} onClick={() => void perform('save', true)}><AppIcon name="star" size={14} /> Set as default</button>}
         <button type="button" className="ai-text-button ai-danger" disabled={!!busy} onClick={() => void perform('remove')}><AppIcon name="trash" size={14} /> Remove provider</button>
       </div>

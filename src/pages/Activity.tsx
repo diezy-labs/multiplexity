@@ -110,9 +110,12 @@ export default function ActivityPage() {
                   <li key={r.id}>
                     <button
                       type="button"
+                      data-selected={selected?.id === r.id ? 'true' : undefined}
                       onClick={() => setSelected(r)}
                       className={`w-full text-left rounded-xl border p-3 text-xs transition ${
-                        selected?.id === r.id ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]' : 'border-[var(--ui-border)] hover:bg-[var(--ui-hover)]'
+                        selected?.id === r.id
+                          ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]'
+                          : 'border-transparent bg-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
