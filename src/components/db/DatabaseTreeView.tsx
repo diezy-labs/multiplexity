@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { FileSpreadsheet, Table2 } from 'lucide-react';
+import { AppIcon } from '@/components/ui';
 import {
   getTableNodeKey,
   formatColumnType,
@@ -67,22 +67,9 @@ export default function DatabaseTreeView({
     return (
       <div
         data-testid="tree-empty"
-        className="text-center py-6 text-gray-500 dark:text-gray-400"
+        className="text-center py-6 text-[var(--ui-text-muted)]"
       >
-        <svg
-          className="mx-auto h-10 w-10 text-gray-400 dark:text-gray-500 mb-2"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          aria-hidden="true"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={1.5}
-            d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"
-          />
-        </svg>
+        <AppIcon name="database" size={32} className="mx-auto mb-2 opacity-60" />
         <p className="text-sm">No databases available.</p>
         <p className="text-xs mt-1">Connect to a server to browse databases.</p>
       </div>
@@ -105,30 +92,26 @@ export default function DatabaseTreeView({
                 type="button"
                 onClick={() => handleToggleDatabase(dbName)}
                 data-testid={`db-node-${dbName}`}
-                className="w-full flex items-center gap-1.5 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
+                className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                 aria-label={`Database: ${dbName}${isAccessDenied ? ' (Access denied)' : ''}`}
                 disabled={isAccessDenied}
               >
                 {!isAccessDenied && (
-                  <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
+                  <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                     {getChevron(isExpanded)}
                   </span>
                 )}
                 {isAccessDenied && (
-                  <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
-                    🔒
-                  </span>
+                  <AppIcon name="lock" size={12} className="w-3 flex-shrink-0 text-[var(--ui-danger-fg)]" />
                 )}
-                <span className="flex-shrink-0">
-                  {isExpanded ? '📂' : '📁'}
-                </span>
-                <span className={`truncate ${isAccessDenied ? 'text-gray-400 dark:text-gray-500' : 'text-gray-900 dark:text-gray-100'}`}>
+                <AppIcon name="folder" size={14} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                <span className={`truncate ${isAccessDenied ? 'text-[var(--ui-text-muted)]' : ''}`}>
                   {dbName}
                 </span>
                 {isAccessDenied && (
                   <span
                     data-testid={`access-denied-${dbName}`}
-                    className="ml-auto text-xs text-red-500 dark:text-red-400 flex-shrink-0"
+                    className="ml-auto text-xs text-[var(--ui-danger-fg)] flex-shrink-0"
                   >
                     Access denied
                   </span>
@@ -144,7 +127,7 @@ export default function DatabaseTreeView({
               {isExpanded && !isAccessDenied && (
                 <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
                   {dbTables.length === 0 && !isDbLoading && (
-                    <li className="px-2 py-1 text-xs text-gray-400 dark:text-gray-500 italic">
+                    <li className="px-2 py-1 text-xs text-[var(--ui-text-muted)] italic">
                       No tables found
                     </li>
                   )}
@@ -169,16 +152,16 @@ export default function DatabaseTreeView({
                             onPreviewTable?.(dbName, tableName);
                           }}
                           data-testid={`table-node-${tableKey}`}
-                          className="w-full flex items-center gap-1.5 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
+                          className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                           aria-label={`Table: ${tableName}`}
                         >
-                          <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
+                          <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                             {getChevron(isTableExpanded)}
                           </span>
-                          <span className="flex-shrink-0 text-gray-500 dark:text-gray-400">
-                            {isTableExpanded ? <Table2 aria-hidden="true" size={14} /> : <FileSpreadsheet aria-hidden="true" size={14} />}
+                          <span className="flex-shrink-0 text-[var(--ui-text-muted)]">
+                            <AppIcon name="spreadsheet" size={14} />
                           </span>
-                          <span className="text-gray-900 dark:text-gray-100 truncate">
+                          <span className="truncate">
                             {tableName}
                           </span>
                           {isTableLoading && (
@@ -192,7 +175,7 @@ export default function DatabaseTreeView({
                         {isTableExpanded && (
                           <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
                             {columns.length === 0 && !isTableLoading && (
-                              <li className="px-2 py-0.5 text-xs text-gray-400 dark:text-gray-500 italic">
+                              <li className="px-2 py-0.5 text-xs text-[var(--ui-text-muted)] italic">
                                 No columns found
                               </li>
                             )}
@@ -203,27 +186,25 @@ export default function DatabaseTreeView({
                                 className="flex items-center gap-1.5 px-2 py-0.5 text-xs"
                                 role="treeitem"
                               >
-                                <span className="flex-shrink-0">
-                                  {col.primaryKey ? '🔑' : '🔹'}
-                                </span>
-                                <span className="font-medium text-gray-800 dark:text-gray-200">
+                                <AppIcon name={col.primaryKey ? 'key' : 'minus-small'} size={12} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                                <span className="font-medium">
                                   {col.name}
                                 </span>
-                                <span className="text-gray-500 dark:text-gray-400">
+                                <span className="text-[var(--ui-text-muted)]">
                                   {formatColumnType(col.type)}
                                 </span>
                                 {col.nullable && (
-                                  <span className="text-gray-400 dark:text-gray-500 text-[10px]">
+                                  <span className="text-[var(--ui-text-muted)] text-[10px]">
                                     NULL
                                   </span>
                                 )}
                                 {!col.nullable && (
-                                  <span className="text-orange-500 dark:text-orange-400 text-[10px]">
+                                  <span className="text-[var(--ui-warning-fg)] text-[10px]">
                                     NOT NULL
                                   </span>
                                 )}
                                 {col.defaultValue !== null && (
-                                  <span className="text-blue-500 dark:text-blue-400 text-[10px] truncate max-w-[100px]" title={`Default: ${col.defaultValue}`}>
+                                  <span className="text-[var(--ui-accent)] text-[10px] truncate max-w-[100px]" title={`Default: ${col.defaultValue}`}>
                                     ={col.defaultValue}
                                   </span>
                                 )}
@@ -250,7 +231,7 @@ export default function DatabaseTreeView({
 function LoadingSpinner() {
   return (
     <svg
-      className="animate-spin h-3.5 w-3.5 text-gray-400 dark:text-gray-500"
+      className="animate-spin h-3.5 w-3.5 text-[var(--ui-text-muted)]"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
 import Select from '@/components/Select';
+import { AppIcon, Button, Card, EmptyState } from '@/components/ui';
 
 interface ConfluentConnector {
   id: string;
@@ -41,7 +41,7 @@ export default function ConfluentPage() {
     try {
       const res = await fetch(`/api/connectors/${encodeURIComponent(selectedId)}/confluent-metadata`);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memuat metadata.');
+      if (!res.ok) throw new Error(data.error || 'Failed to load metadata.');
       const raw = data.topics;
       if (Array.isArray(raw)) {
         setTopics(raw.map((t) => (typeof t === 'string' ? t : JSON.stringify(t))));
@@ -51,7 +51,7 @@ export default function ConfluentPage() {
         setTopics([]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memuat metadata.');
+      setError(err instanceof Error ? err.message : 'Failed to load metadata.');
     } finally {
       setBusy(false);
     }
@@ -61,28 +61,28 @@ export default function ConfluentPage() {
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-semibold">Confluent Metadata</h1>
-          <p className="text-xs opacity-70">Read-only topic & schema metadata (tanpa membaca event payload).</p>
+          <h2 className="text-base font-semibold">Confluent Topics &amp; Schemas</h2>
+          <p className="text-xs text-[var(--ui-text-muted)]">Read-only topic &amp; schema metadata (without reading event payloads).</p>
         </div>
-        <button type="button" className="ui-button inline-flex items-center gap-1" disabled={busy || !selectedId} onClick={() => void loadMetadata()}>
-          <RefreshCw size={14} aria-hidden="true" /> Muat Topic
-        </button>
+        <Button leadingIcon={<AppIcon name="reload" size={14} />} disabled={busy || !selectedId} onClick={() => void loadMetadata()}>
+          Load Topics
+        </Button>
       </div>
 
       {!connectors.length ? (
-        <div className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 text-xs opacity-80">
-          Tambahkan konektor <strong>Confluent</strong> di Settings → Integrations terlebih dahulu.
-        </div>
+        <Card as="section" className="p-4">
+          <EmptyState title="No Confluent connectors yet" description="Add a Confluent connector in Settings → Integrations first." />
+        </Card>
       ) : (
-        <div className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 space-y-3 text-xs">
+        <Card as="section" className="p-4 space-y-3 text-xs">
           <div className="max-w-sm">
-            <Select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} aria-label="Pilih cluster Confluent">
+            <Select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} aria-label="Select Confluent cluster">
               {connectors.map((c) => (
                 <option key={c.id} value={c.id}>{c.label} ({c.baseUrl})</option>
               ))}
             </Select>
           </div>
-          {error && <p role="alert" className="text-red-500">{error}</p>}
+          {error && <p role="alert" className="text-[var(--ui-danger-fg)]">{error}</p>}
           {topics.length > 0 && (
             <ul className="divide-y divide-[var(--ui-border)] rounded-xl border border-[var(--ui-border)]">
               {topics.map((topic) => (
@@ -90,7 +90,7 @@ export default function ConfluentPage() {
               ))}
             </ul>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

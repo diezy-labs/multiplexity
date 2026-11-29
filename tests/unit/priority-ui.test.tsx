@@ -9,13 +9,13 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('keeps a failed confirmation open and blocks dismissal while its action is running',async()=>{
  let finish!:()=>void;const close=vi.fn();const action=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
  render(<ConfirmDialog confirmation={{title:'Fixture action',description:'Synthetic operation',action}} onClose={close}/>);
- fireEvent.click(screen.getByText('Lanjutkan'));fireEvent.click(screen.getByLabelText('Tutup'));
- expect(close).not.toHaveBeenCalled();expect((screen.getByText('Memproses…') as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.click(screen.getByText('Continue'));fireEvent.click(screen.getByLabelText('Close'));
+ expect(close).not.toHaveBeenCalled();expect((screen.getByText('Processing…') as HTMLButtonElement).disabled).toBe(true);
  finish();await waitFor(()=>expect(close).toHaveBeenCalledTimes(1));expect(action).toHaveBeenCalledTimes(1);
 });
 it('shows action failures inside the confirmation instead of implying success',async()=>{
  const close=vi.fn();render(<ConfirmDialog confirmation={{title:'Fixture action',description:'Synthetic operation',action:async()=>{throw new Error('Synthetic failure');}}} onClose={close}/>);
- fireEvent.click(screen.getByText('Lanjutkan'));expect(await screen.findByRole('alert')).toHaveProperty('textContent','Synthetic failure');expect(close).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByText('Continue'));expect(await screen.findByRole('alert')).toHaveProperty('textContent','Synthetic failure');expect(close).not.toHaveBeenCalled();
 });
 it('loads an old artifact version for review and requires Save before restoring it',async()=>{
  const posts:unknown[]=[];
@@ -30,10 +30,10 @@ it('loads an old artifact version for review and requires Save before restoring 
   return {ok:true,json:async()=>data};
  }));
  render(<ArtifactPage/>);fireEvent.click(await screen.findByTitle('artifacts/test.md'));
- await waitFor(()=>expect((screen.getByLabelText('Isi artifact') as HTMLTextAreaElement).value).toBe('Current document'));
- fireEvent.click(screen.getByRole('tab',{name:'Versi'}));fireEvent.click(await screen.findByText('2026-01-01 · bbbbbbbb'));
+ await waitFor(()=>expect((screen.getByLabelText('Artifact content') as HTMLTextAreaElement).value).toBe('Current document'));
+ fireEvent.click(screen.getByRole('tab',{name:'Versions'}));fireEvent.click(await screen.findByText('2026-01-01 · bbbbbbbb'));
  expect(await screen.findByText('Old document')).toBeTruthy();expect(screen.getByText('Current document')).toBeTruthy();
- fireEvent.click(screen.getByText('Muat versi ke editor'));
- expect((screen.getByLabelText('Isi artifact') as HTMLTextAreaElement).value).toBe('Old document');expect(posts).toHaveLength(0);
- fireEvent.click(screen.getByText('Simpan'));await waitFor(()=>expect(posts).toHaveLength(1));expect(posts[0]).toMatchObject({content:'Old document',expectedHash:'a'.repeat(64)});
+ fireEvent.click(screen.getByText('Load version into editor'));
+ expect((screen.getByLabelText('Artifact content') as HTMLTextAreaElement).value).toBe('Old document');expect(posts).toHaveLength(0);
+ fireEvent.click(screen.getByText('Save'));await waitFor(()=>expect(posts).toHaveLength(1));expect(posts[0]).toMatchObject({content:'Old document',expectedHash:'a'.repeat(64)});
 });

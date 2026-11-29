@@ -1,8 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Clock, HelpCircle, RefreshCw } from 'lucide-react';
 import Select from '@/components/Select';
+import { AppIcon, Badge, Button, Card, EmptyState, Skeleton, type BadgeTone, type McpIconName } from '@/components/ui';
 
 interface OperationReceipt {
   id: string;
@@ -20,11 +20,11 @@ interface OperationReceipt {
   created_at: string;
 }
 
-const STATUS_META = {
-  success: { label: 'Sukses', Icon: CheckCircle2, badge: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' },
-  denied: { label: 'Ditolak', Icon: AlertTriangle, badge: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300' },
-  timeout: { label: 'Timeout', Icon: Clock, badge: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' },
-  unknown: { label: 'Belum Diketahui', Icon: HelpCircle, badge: 'border-slate-500/40 bg-slate-500/10 text-slate-700 dark:text-slate-300' },
+const STATUS_META: Record<OperationReceipt['status'], { label: string; icon: McpIconName; tone: BadgeTone }> = {
+  success: { label: 'Success', icon: 'check-circle', tone: 'success' },
+  denied: { label: 'Denied', icon: 'warning', tone: 'danger' },
+  timeout: { label: 'Timeout', icon: 'clock', tone: 'warning' },
+  unknown: { label: 'Unknown', icon: 'help', tone: 'neutral' },
 };
 
 export default function ActivityPage() {
@@ -60,15 +60,15 @@ export default function ActivityPage() {
     <div className="mx-auto max-w-6xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-semibold">Activity</h1>
-          <p className="text-xs opacity-70">Riwayat Operation Receipt tersanitasi untuk aksi operasional non-produksi.</p>
+          <h2 className="text-base font-semibold">Operation Receipts</h2>
+          <p className="text-xs text-[var(--ui-text-muted)]">Sanitized Operation Receipt log for non-production operational actions.</p>
         </div>
-        <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => void load()}>
-          <RefreshCw size={14} aria-hidden="true" /> Refresh
-        </button>
+        <Button leadingIcon={<AppIcon name="reload" size={14} />} onClick={() => void load()}>
+          Refresh
+        </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3">
+      <Card as="section" className="flex flex-wrap items-center gap-2 p-3">
         <input
           className="ui-field flex-1 min-w-[180px] text-xs"
           value={targetFilter}
@@ -84,45 +84,47 @@ export default function ActivityPage() {
           aria-label="Filter environment"
         />
         <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter status">
-          <option value="">Semua status</option>
-          <option value="success">Sukses</option>
-          <option value="denied">Ditolak</option>
+          <option value="">All statuses</option>
+          <option value="success">Success</option>
+          <option value="denied">Denied</option>
           <option value="timeout">Timeout</option>
-          <option value="unknown">Belum Diketahui</option>
+          <option value="unknown">Unknown</option>
         </Select>
-      </div>
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-[1fr,340px]">
-        <div className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 space-y-2">
+        <Card as="section" className="p-3 space-y-2">
           {loading ? (
-            <p role="status" className="text-xs opacity-70">Memuat riwayat…</p>
+            <Skeleton variant="grid" rows={4} cols={2} label="Loading history…" />
           ) : !receipts.length ? (
-            <p className="text-xs opacity-70 py-6 text-center">Belum ada Operation Receipt.</p>
+            <EmptyState
+              icon={<AppIcon name="activity" size={18} />}
+              title="No Operation Receipts yet"
+              description="Non-production actions executed from Investigate will appear here in sanitized form."
+            />
           ) : (
             <ul className="space-y-2">
               {receipts.map((r) => {
                 const meta = STATUS_META[r.status] || STATUS_META.unknown;
-                const Icon = meta.Icon;
                 return (
                   <li key={r.id}>
                     <button
                       type="button"
                       onClick={() => setSelected(r)}
                       className={`w-full text-left rounded-xl border p-3 text-xs transition ${
-                        selected?.id === r.id ? 'bg-[var(--ui-hover)] border-[var(--ui-border)]' : 'border-[var(--ui-border)] hover:bg-[var(--ui-hover)]'
+                        selected?.id === r.id ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]' : 'border-[var(--ui-border)] hover:bg-[var(--ui-hover)]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-semibold">
                           {r.action_type} · {r.namespace_name}/{r.workload_name}
                         </span>
-                        <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${meta.badge}`}>
-                          <Icon size={12} aria-hidden="true" />
-                          <span>{meta.label}</span>
-                        </span>
+                        <Badge tone={meta.tone} icon={<AppIcon name={meta.icon} size={12} />}>
+                          {meta.label}
+                        </Badge>
                       </div>
-                      <div className="opacity-70 mt-1">
-                        Env: {r.environment} · Pelaku: {r.actor} · {r.created_at}
+                      <div className="text-[var(--ui-text-muted)] mt-1">
+                        Env: {r.environment} · Actor: {r.actor} · {r.created_at}
                       </div>
                     </button>
                   </li>
@@ -130,31 +132,31 @@ export default function ActivityPage() {
               })}
             </ul>
           )}
-        </div>
+        </Card>
 
-        <aside className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 text-xs space-y-2">
-          <h2 className="text-sm font-semibold">Detail Receipt</h2>
+        <Card as="aside" className="p-4 text-xs space-y-2">
+          <h3 className="text-sm font-semibold">Receipt Details</h3>
           {!selected ? (
-            <p className="opacity-70">Pilih salah satu receipt untuk melihat detail tersanitasi.</p>
+            <p className="text-[var(--ui-text-muted)]">Select a receipt to view sanitized details.</p>
           ) : (
             <>
               <div><strong>Status:</strong> {STATUS_META[selected.status]?.label || selected.status}</div>
-              <div><strong>Pelaku:</strong> {selected.actor}</div>
+              <div><strong>Actor:</strong> {selected.actor}</div>
               <div><strong>Target:</strong> {selected.cluster_label || 'default'} / {selected.namespace_name} / {selected.workload_kind} {selected.workload_name}</div>
               <div><strong>Environment:</strong> {selected.environment}</div>
-              <div><strong>Waktu:</strong> {selected.created_at}</div>
-              <div className="pt-1"><strong>Ringkasan:</strong><p className="mt-0.5 opacity-85">{selected.summary}</p></div>
-              <div><strong>Pemeriksaan Sesudah Aksi:</strong><p className="mt-0.5 opacity-85">{selected.post_check}</p></div>
+              <div><strong>Timestamp:</strong> {selected.created_at}</div>
+              <div className="pt-1"><strong>Summary:</strong><p className="mt-0.5 text-[var(--ui-text-muted)]">{selected.summary}</p></div>
+              <div><strong>Post-action Check:</strong><p className="mt-0.5 text-[var(--ui-text-muted)]">{selected.post_check}</p></div>
               {selected.case_id && (
                 <div className="pt-2">
-                  <Link to={`/investigate?caseId=${encodeURIComponent(selected.case_id)}`} className="ui-button inline-block">
-                    Kembali ke Kasus
+                  <Link to={`/investigate?caseId=${encodeURIComponent(selected.case_id)}`} className="ui-button inline-flex">
+                    Back to Case
                   </Link>
                 </div>
               )}
             </>
           )}
-        </aside>
+        </Card>
       </div>
     </div>
   );

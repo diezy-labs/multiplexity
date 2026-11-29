@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useCallback, useState } from 'react';
-import { io, Socket } from 'socket.io-client';
 
 /**
- * VM status as returned by the API and Socket.IO events.
+ * VM status as returned by the API.
  */
 export interface VMStatus {
   vmId: string;
@@ -49,8 +48,6 @@ export function useVMStatusPolling({
   enabled = true,
 }: UseVMStatusPollingOptions): UseVMStatusPollingResult {
   const [statusMap, setStatusMap] = useState<Map<string, VMStatus>>(new Map());
-  const [isConnected, setIsConnected] = useState(false);
-  const socketRef = useRef<Socket | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   /**
@@ -106,42 +103,6 @@ export function useVMStatusPolling({
     };
   }, [enabled, vmIds, pollingInterval, pollAllStatuses]);
 
-  // Set up Socket.IO connection for real-time updates
-  useEffect(() => {
-    if (!enabled) return;
-
-    const socket = io({
-      path: '/api/socketio',
-      addTrailingSlash: false,
-      transports: ['websocket', 'polling'],
-    });
-
-    socketRef.current = socket;
-
-    socket.on('connect', () => {
-      setIsConnected(true);
-    });
-
-    socket.on('disconnect', () => {
-      setIsConnected(false);
-    });
-
-    // Listen for real-time VM status change events
-    socket.on('vm:statusChange', (status: VMStatus) => {
-      setStatusMap((prev) => {
-        const next = new Map(prev);
-        next.set(status.vmId, status);
-        return next;
-      });
-    });
-
-    return () => {
-      socket.off('vm:statusChange');
-      socket.disconnect();
-      socketRef.current = null;
-      setIsConnected(false);
-    };
-  }, [enabled]);
-
-  return { statusMap, isConnected };
+  // Status updates rely on HTTP polling; no server-side vm:statusChange broadcast exists.
+  return { statusMap, isConnected: enabled && vmIds.length > 0 };
 }

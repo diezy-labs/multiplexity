@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Dialog from './Dialog';
 import AIRunPanel from './AIRunPanel';
 import { useChatReveal } from '@/hooks/useChatReveal';
@@ -47,14 +48,14 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyiapkan preview.');
+      if (!res.ok) throw new Error(data.error || 'Failed to generate preview.');
       setPreview({
         provider: data.destination?.provider || 'default',
         model: data.destination?.model || '',
         payload: data.redactedPayload || '',
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Preview gagal.');
+      setError(err instanceof Error ? err.message : 'Preview failed.');
     } finally {
       setBusy(false);
     }
@@ -93,10 +94,10 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
     } catch (err) {
       setError(
         abort.signal.aborted
-          ? 'Dihentikan.'
+          ? 'Stopped.'
           : err instanceof Error
             ? err.message
-            : 'Analisis gagal.',
+            : 'Analysis failed.',
       );
     } finally {
       setBusy(false);
@@ -119,22 +120,22 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
       <div className="space-y-4">
         <label className="block text-sm">
           Log ({logText.length} chars)
-          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-gray-100 dark:bg-gray-900 p-3 text-xs">
+          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] p-3 text-xs">
             {logText.slice(0, 2000)}
             {logText.length > 2000 ? '\n…' : ''}
           </pre>
         </label>
         <textarea
-          aria-label="Prompt analisis"
+          aria-label="Analysis prompt"
           rows={2}
-          className="ui-field w-full"
+          className="ui-field ui-textarea w-full"
           value={prompt}
           disabled={busy}
           onChange={(event) => setPrompt(event.target.value)}
-          placeholder="Apa yang ingin diperiksa?"
+          placeholder="What would you like to inspect?"
         />
         <div className="flex flex-wrap gap-2">
-          {['Apa penyebab error ini?', 'Berikan solusi', 'Jelaskan log ini'].map((item) => (
+          {['What caused this error?', 'Suggest a fix', 'Explain these logs'].map((item) => (
             <button
               type="button"
               disabled={busy}
@@ -150,17 +151,17 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
         {preview ? (
           <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2 text-xs">
             <div className="font-semibold">
-              Preview Teredaksi → {preview.provider} {preview.model ? `(${preview.model})` : ''}
+              Redacted Preview → {preview.provider} {preview.model ? `(${preview.model})` : ''}
             </div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--ui-hover)] p-2 font-mono">
               {preview.payload}
             </pre>
             <div className="flex justify-end gap-2">
               <button type="button" className="ui-button" onClick={() => setPreview(null)}>
-                Batal
+                Cancel
               </button>
-              <button type="button" className="ui-button" onClick={() => void analyze()}>
-                Kirim ke Provider
+              <button type="button" className="ui-button ui-button-primary" onClick={() => void analyze()}>
+                Send to Provider
               </button>
             </div>
           </div>
@@ -173,24 +174,24 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
               reveal.reset();
             }}
           >
-            Hentikan respons
+            Stop response
           </button>
         ) : (
-          <button type="button" className="ui-button" onClick={() => void requestPreview()}>
-            {error ? 'Preview Ulang' : 'Preview & Analisis'}
+          <button type="button" className="ui-button ui-button-primary" onClick={() => void requestPreview()}>
+            {error ? 'Retry Preview' : 'Preview & Analyze'}
           </button>
         )}
 
         {error && (
-          <p role="alert" className="text-sm text-red-500">
+          <p role="alert" className="text-sm text-[var(--ui-danger-fg)]">
             {error}
           </p>
         )}
         <AIRunPanel text={busy ? reveal.text : analysis} busy={busy} stage={stage} steps={steps} />
         {artifact && (
-          <a className="ui-button" href={'/artifacts?name=' + encodeURIComponent(artifact)}>
-            Buka hasil ↗
-          </a>
+          <Link className="ui-button" to={'/artifacts?name=' + encodeURIComponent(artifact)}>
+            Open output ↗
+          </Link>
         )}
       </div>
     </Dialog>

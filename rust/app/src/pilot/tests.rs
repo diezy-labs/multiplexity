@@ -85,7 +85,7 @@ async fn ticket1_evidence_case_persistence_redaction_and_account_isolation() -> 
     )
     .await?;
     assert_eq!(st_add, StatusCode::OK);
-    assert_eq!(added["item"]["source_time"], "tidak tersedia");
+    assert_eq!(added["item"]["source_time"], "unavailable");
     assert_eq!(added["item"]["redaction_status"], "redacted");
     assert!(added["item"]["content"].as_str().unwrap_or("").contains("[REDACTED]"));
 
@@ -202,7 +202,7 @@ async fn ticket3_git_apply_rejects_traversal_and_applies_safely() -> Result<(), 
 
 #[tokio::test]
 async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), AppError> {
-    let (_state, router) = test_app()?;
+    let (state, router) = test_app()?;
     let alice = User { id: "alice".into(), username: "alice".into() };
     let bob = User { id: "bob".into(), username: "bob".into() };
     let (_, created) = call(
@@ -226,26 +226,81 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
     .await?;
     assert_eq!(st_prod, StatusCode::FORBIDDEN);
 
-    for outcome in ["success", "denied", "timeout", "unknown"] {
-        let (st, _) = call(
+    // Executing without a real clusterId is rejected (simulatedOutcome backdoor removed).
+    let (st_no_cluster, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{case_id}/restart/execute"),
+        Some(json!({
+            "namespace": "orders-stg",
+            "workload": "orders-api",
+            "environment": "staging",
+            "simulatedOutcome": "success"
+        })),
+    )
+    .await?;
+    assert_eq!(st_no_cluster, StatusCode::BAD_REQUEST);
+
+    // Start a tiny local mock OpenShift API server responding 200 on orders-api and 403 on denied-api.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::patch};
+        let mock = AxRouter::new().route(
+            "/apis/apps/v1/namespaces/{ns}/deployments/{name}",
+            patch(|axum::extract::Path((_ns, name)): axum::extract::Path<(String, String)>| async move {
+                if name == "denied-api" {
+                    (StatusCode::FORBIDDEN, axum::Json(json!({"message":"forbidden"})))
+                } else {
+                    (StatusCode::OK, axum::Json(json!({"metadata":{"name":name}})))
+                }
+            }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    let tok = state.db.encrypt("mock-ocp-token")?;
+    state.db.execute(
+        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls) VALUES(?,?,?,?,?,?,?,?,?)",
+        &[
+            json!("ocp-1"),
+            json!(alice.id),
+            json!("staging-ocp"),
+            json!(format!("http://{addr}")),
+            json!(format!("http://{addr}")),
+            json!(tok.ciphertext),
+            json!(tok.iv),
+            json!(tok.auth_tag),
+            json!(0),
+        ],
+    )?;
+
+    for (workload, expected_status) in [("orders-api", "success"), ("denied-api", "denied")] {
+        let (st, res) = call(
             &router,
             &alice,
             Method::POST,
             &format!("/api/cases/{case_id}/restart/execute"),
             Some(json!({
+                "clusterId": "ocp-1",
+                "clusterLabel": "staging-ocp",
                 "namespace": "orders-stg",
-                "workload": "orders-api",
-                "environment": "staging",
-                "simulatedOutcome": outcome
+                "workload": workload,
+                "environment": "staging"
             })),
         )
         .await?;
         assert_eq!(st, StatusCode::OK);
+        assert_eq!(res["receipt"]["status"], expected_status);
     }
+    server.abort();
 
     let (st_act, act) = call(&router, &alice, Method::GET, "/api/activity", None).await?;
     assert_eq!(st_act, StatusCode::OK);
-    assert_eq!(act["receipts"].as_array().map(|a| a.len()), Some(4));
+    assert_eq!(act["receipts"].as_array().map(|a| a.len()), Some(2));
 
     let (_, bob_act) = call(&router, &bob, Method::GET, "/api/activity", None).await?;
     assert_eq!(bob_act["receipts"].as_array().map(|a| a.len()), Some(0));

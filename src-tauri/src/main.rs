@@ -78,7 +78,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         "https://developers.openai.com/codex/auth",
                         "https://kiro.dev/docs/cli/authentication/",
                         "https://antigravity.google/docs/cli/install/",
-                        "http://172.18.136.92/",
                     ];
                     if allowed.contains(&url.as_str()) {
                         let _ = open::that_detached(url.as_str());

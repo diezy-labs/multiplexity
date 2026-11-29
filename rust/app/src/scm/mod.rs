@@ -72,7 +72,7 @@ impl PullQuery {
         let head = self.head.as_deref().unwrap_or("");
         let base = self.base.as_deref().unwrap_or("");
         if !sha(head) || !sha(base) {
-            return Err(AppError::bad_request("Head dan base SHA wajib diisi."));
+            return Err(AppError::bad_request("Head and base SHAs are required."));
         }
         Ok((head, base))
     }
@@ -91,7 +91,7 @@ fn require_revision(pull: &Pull, head: &str, base: &str) -> Result<(), AppError>
     if pull.head_sha != head || pull.base_sha != base {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "Revisi PR berubah. Muat ulang PR untuk melihat perubahan terbaru.",
+            "PR revision changed. Reload the PR to see the latest changes.",
         ));
     }
     Ok(())
@@ -137,7 +137,7 @@ impl ScmKind {
         )?;
         if rows.len() > 1 {
             return Err(AppError::bad_request(
-                "Aktifkan satu profil Bitbucket untuk Code Review.",
+                "Enable a single Bitbucket profile for Code Review.",
             ));
         }
         Ok(rows.pop())
@@ -317,7 +317,7 @@ impl Section {
             "comments" => Ok(Self::Comments),
             "runs" => Ok(Self::Runs),
             "statuses" => Ok(Self::Statuses),
-            _ => Err(AppError::not_found("Bagian Code Review tidak tersedia.")),
+            _ => Err(AppError::not_found("Code Review section unavailable.")),
         }
     }
 
@@ -398,12 +398,12 @@ async fn pull_section(
     let key = format!("pr:{}:{head}:{base}:{name}:{page}", reference.key());
     if name == "diff" {
         let Scm::Bitbucket(client) = &scm else {
-            return Err(AppError::not_found("Endpoint diff tidak tersedia."));
+            return Err(AppError::not_found("Diff endpoint unavailable."));
         };
         let path = query
             .file
             .as_deref()
-            .ok_or_else(|| AppError::bad_request("Path diff wajib diisi."))?;
+            .ok_or_else(|| AppError::bad_request("Diff path is required."))?;
         let key = format!("{key}:{}", crate::core::content_hash(path));
         let result = client
             .selected_file(&reference, path, page, head, base)
@@ -515,8 +515,8 @@ async fn open_pull(
     }
     let opener = state
         .external_open
-        .ok_or_else(|| AppError::bad_request("Gunakan tautan platform review."))?;
-    opener(&url).map_err(|_| AppError::internal("Browser sistem tidak dapat dibuka."))?;
+        .ok_or_else(|| AppError::bad_request("Use the review platform link."))?;
+    opener(&url).map_err(|_| AppError::internal("Unable to open the system browser."))?;
     Ok(Json(json!({"opened": true})))
 }
 
@@ -542,7 +542,7 @@ async fn verify_workspace(
     if input.profile_id.as_deref().is_some_and(|id| id != scm.id()) {
         return Err(AppError::new(
             StatusCode::CONFLICT,
-            "Profil SCM berubah. Muat ulang pull request.",
+            "SCM profile changed. Reload the pull request.",
         ));
     }
     let (pull, remote) = match &scm {
@@ -559,7 +559,7 @@ async fn verify_workspace(
         Scm::Bitbucket(client) => {
             let (pull, source) = client.pull_with_source(reference).await?;
             let source = source.ok_or_else(|| {
-                AppError::not_found("Repository asal PR Bitbucket tidak tersedia.")
+                AppError::not_found("Bitbucket PR source repository unavailable.")
             })?;
             (pull, client.clone_url(&source))
         }

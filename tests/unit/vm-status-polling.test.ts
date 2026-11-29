@@ -2,23 +2,8 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, waitFor } from '@testing-library/react';
 import { useVMStatusPolling } from '@/hooks/useVMStatusPolling';
-
-// Mock socket.io-client
-const mockOn = vi.fn();
-const mockOff = vi.fn();
-const mockDisconnect = vi.fn();
-const mockIo = vi.fn(() => ({
-  on: mockOn,
-  off: mockOff,
-  disconnect: mockDisconnect,
-  connected: false,
-}));
-
-vi.mock('socket.io-client', () => ({
-  io: (...args: unknown[]) => mockIo(...args),
-}));
 
 // Mock fetch
 const mockFetch = vi.fn();
@@ -27,16 +12,6 @@ global.fetch = mockFetch;
 describe('useVMStatusPolling', () => {
   beforeEach(() => {
     mockFetch.mockReset();
-    mockOn.mockReset();
-    mockOff.mockReset();
-    mockDisconnect.mockReset();
-    mockIo.mockClear();
-    mockIo.mockReturnValue({
-      on: mockOn,
-      off: mockOff,
-      disconnect: mockDisconnect,
-      connected: false,
-    });
   });
 
   afterEach(() => {
@@ -200,159 +175,15 @@ describe('useVMStatusPolling', () => {
     expect(result.current.statusMap.size).toBe(0);
   });
 
-  it('should connect to Socket.IO and listen for vm:statusChange events', () => {
-    renderHook(() =>
+  it('should report isConnected based on enabled and vmIds', () => {
+    const enabledHook = renderHook(() =>
       useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
     );
+    expect(enabledHook.result.current.isConnected).toBe(true);
 
-    expect(mockOn).toHaveBeenCalledWith('connect', expect.any(Function));
-    expect(mockOn).toHaveBeenCalledWith('disconnect', expect.any(Function));
-    expect(mockOn).toHaveBeenCalledWith('vm:statusChange', expect.any(Function));
-  });
-
-  it('should connect Socket.IO with correct path', () => {
-    renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    expect(mockIo).toHaveBeenCalledWith(
-      expect.objectContaining({
-        path: '/api/socketio',
-        addTrailingSlash: false,
-      })
-    );
-  });
-
-  it('should update statusMap when vm:statusChange event is received', () => {
-    mockFetch.mockResolvedValue({ ok: false });
-
-    const { result } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    // Find the vm:statusChange handler
-    const statusChangeHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'vm:statusChange'
-    )?.[1];
-
-    expect(statusChangeHandler).toBeDefined();
-
-    act(() => {
-      statusChangeHandler({
-        vmId: 'vm-1',
-        status: 'unreachable',
-        lastChecked: new Date().toISOString(),
-        failCount: 3,
-      });
-    });
-
-    expect(result.current.statusMap.get('vm-1')?.status).toBe('unreachable');
-    expect(result.current.statusMap.get('vm-1')?.failCount).toBe(3);
-  });
-
-  it('should update statusMap for status changes to online (green indicator)', () => {
-    mockFetch.mockResolvedValue({ ok: false });
-
-    const { result } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    const statusChangeHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'vm:statusChange'
-    )?.[1];
-
-    act(() => {
-      statusChangeHandler({
-        vmId: 'vm-1',
-        status: 'online',
-        lastChecked: new Date().toISOString(),
-        failCount: 0,
-      });
-    });
-
-    expect(result.current.statusMap.get('vm-1')?.status).toBe('online');
-  });
-
-  it('should update statusMap for status changes to offline (red indicator)', () => {
-    mockFetch.mockResolvedValue({ ok: false });
-
-    const { result } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    const statusChangeHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'vm:statusChange'
-    )?.[1];
-
-    act(() => {
-      statusChangeHandler({
-        vmId: 'vm-1',
-        status: 'offline',
-        lastChecked: new Date().toISOString(),
-        failCount: 1,
-      });
-    });
-
-    expect(result.current.statusMap.get('vm-1')?.status).toBe('offline');
-  });
-
-  it('should set isConnected to true when socket connects', () => {
-    const { result } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    const connectHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'connect'
-    )?.[1];
-
-    act(() => {
-      connectHandler();
-    });
-
-    expect(result.current.isConnected).toBe(true);
-  });
-
-  it('should set isConnected to false when socket disconnects', () => {
-    const { result } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    const connectHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'connect'
-    )?.[1];
-    const disconnectHandler = mockOn.mock.calls.find(
-      (call) => call[0] === 'disconnect'
-    )?.[1];
-
-    act(() => {
-      connectHandler();
-    });
-    expect(result.current.isConnected).toBe(true);
-
-    act(() => {
-      disconnectHandler();
-    });
-    expect(result.current.isConnected).toBe(false);
-  });
-
-  it('should clean up socket on unmount', () => {
-    const { unmount } = renderHook(() =>
-      useVMStatusPolling({ vmIds: ['vm-1'], enabled: true, pollingInterval: 600000 })
-    );
-
-    unmount();
-
-    expect(mockOff).toHaveBeenCalledWith('vm:statusChange');
-    expect(mockDisconnect).toHaveBeenCalled();
-  });
-
-  it('should not connect socket when disabled', () => {
-    mockIo.mockClear();
-
-    renderHook(() =>
+    const disabledHook = renderHook(() =>
       useVMStatusPolling({ vmIds: ['vm-1'], enabled: false })
     );
-
-    expect(mockIo).not.toHaveBeenCalled();
+    expect(disabledHook.result.current.isConnected).toBe(false);
   });
 });

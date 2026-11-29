@@ -14,12 +14,17 @@ import type { TableTab } from '@/components/db/TableTabs';
 import type { ConnectionItem } from '@/components/db/ConnectionList';
 import type { ColumnInfo } from '@/components/db/database-tree-utils';
 import type { QueryHistoryEntry } from '@/components/db/QueryHistory';
+import { AppIcon, Badge, Button, Card, PanelTabs } from '@/components/ui';
 import type { ConnectionFormData } from '@/components/db/ConnectionForm';
 
 const SQLEditor = lazy(() => import('@/components/db/SQLEditor'));
 
 /** State for the active panel in the main area */
 type MainPanel = 'results' | 'history';
+
+function errMsg(err: unknown, fallback: string): string {
+  return err instanceof Error ? err.message : fallback;
+}
 
 export default function DatabaseManagementPage() {
   // Connection state
@@ -42,6 +47,7 @@ export default function DatabaseManagementPage() {
 
   // Query state
   const [sqlValue, setSqlValue] = useState('');
+  const [readOnly, setReadOnly] = useState(true);
   const [queryTabCounter, setQueryTabCounter] = useState(0);
 
   // History state
@@ -157,7 +163,7 @@ export default function DatabaseManagementPage() {
         throw new Error(data.error || 'Failed to load connections');
       }
       const data = await res.json();
-      const loadedConnections: ConnectionItem[] = data.map((c: any) => ({
+      const loadedConnections: ConnectionItem[] = (data as ConnectionItem[]).map((c) => ({
         id: c.id,
         label: c.label,
         dbType: c.dbType,
@@ -169,8 +175,8 @@ export default function DatabaseManagementPage() {
       setConnections(loadedConnections);
       // Fetch actual statuses for all connections after loading the list
       fetchAllStatuses(loadedConnections);
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to load connections');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to load connections'));
     } finally {
       setIsLoadingConnections(false);
     }
@@ -207,8 +213,8 @@ export default function DatabaseManagementPage() {
       } catch {
         // Silently fail — tree will just be empty
       }
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to connect');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to connect'));
       setActiveConnectionId(null);
     }
   }, []);
@@ -234,8 +240,8 @@ export default function DatabaseManagementPage() {
         delete next[id];
         return next;
       });
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to disconnect');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to disconnect'));
     }
   }, [activeConnectionId]);
 
@@ -265,8 +271,8 @@ export default function DatabaseManagementPage() {
         delete next[id];
         return next;
       });
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to delete connection');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to delete connection'));
     }
   }, [activeConnectionId]);
 
@@ -278,11 +284,12 @@ export default function DatabaseManagementPage() {
       const url = isEdit ? `/api/databases/${editConnectionId}` : '/api/databases';
       const method = isEdit ? 'PUT' : 'POST';
 
-      const body: Record<string, any> = {
+      const body: Record<string, unknown> = {
         dbType: data.dbType,
         host: data.host,
         port: data.port,
         username: data.username,
+        sslMode: data.sslMode ?? '',
       };
       // Only include password if provided (edit mode allows blank to keep current)
       if (data.password) {
@@ -305,8 +312,8 @@ export default function DatabaseManagementPage() {
       window.dispatchEvent(new Event("library-apps-changed"));
       // Refresh the connections list to show the new/updated connection
       await fetchConnections();
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to save connection');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to save connection'));
     }
   }, [editConnectionId, fetchConnections]);
 
@@ -349,8 +356,8 @@ export default function DatabaseManagementPage() {
         return;
       }
       setTables((prev) => ({ ...prev, [key]: data.tables || [] }));
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to load tables');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to load tables'));
     } finally {
       setTreeLoading((prev) => ({ ...prev, [key]: false }));
     }
@@ -371,8 +378,8 @@ export default function DatabaseManagementPage() {
       }
       const data = await res.json();
       setTableStructure((prev) => ({ ...prev, [key]: data.columns || [] }));
-    } catch (err: any) {
-      setApiError(err.message || 'Failed to load columns');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Failed to load columns'));
     } finally {
       setTreeLoading((prev) => ({ ...prev, [key]: false }));
     }
@@ -462,10 +469,10 @@ export default function DatabaseManagementPage() {
       setTableTabs((prev) =>
         prev.map((t) => (t.id === tabId ? { ...t, result, isLoading: false } : t))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTableTabs((prev) =>
         prev.map((t) =>
-          t.id === tabId ? { ...t, error: err.message || 'Query execution failed', isLoading: false } : t
+          t.id === tabId ? { ...t, error: errMsg(err, 'Query execution failed'), isLoading: false } : t
         )
       );
     } finally {
@@ -506,8 +513,8 @@ export default function DatabaseManagementPage() {
         ddlText = row['Create Table'] || row['Create View'] || JSON.stringify(row, null, 2);
       }
       setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: ddlText });
-    } catch (err: any) {
-      setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: `-- Error: ${err.message}` });
+    } catch (err: unknown) {
+      setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: `-- Error: ${errMsg(err, 'Failed to load DDL')}` });
     } finally {
       setDdlLoading(false);
     }
@@ -544,10 +551,10 @@ export default function DatabaseManagementPage() {
       setTableTabs((prev) =>
         prev.map((t) => (t.id === tabId ? { ...t, result, error: null, isLoading: false } : t))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       setTableTabs((prev) =>
         prev.map((t) =>
-          t.id === tabId ? { ...t, error: err.message || 'Query execution failed', isLoading: false } : t
+          t.id === tabId ? { ...t, error: errMsg(err, 'Query execution failed'), isLoading: false } : t
         )
       );
     }
@@ -601,47 +608,10 @@ export default function DatabaseManagementPage() {
       a.click();
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setApiError(err.message || 'Export failed');
+    } catch (err: unknown) {
+      setApiError(errMsg(err, 'Export failed'));
     }
   }, []);
-
-  const handleRunQuery = useCallback(async (selectedText?: string) => {
-    // If selectedText is empty string, it means nothing was selected — show warning
-    if (selectedText !== undefined && selectedText.trim() === '') {
-      // Create an error tab for the warning
-      const counter = queryTabCounter + 1;
-      setQueryTabCounter(counter);
-      const tabId = `query.${counter}`;
-      const newTab: TableTab = {
-        id: tabId,
-        connId: activeConnectionId || '',
-        dbName: 'Query',
-        tableName: `Result #${counter}`,
-        result: null,
-        error: 'Blok/select query yang ingin dijalankan terlebih dahulu',
-        isLoading: false,
-      };
-      setTableTabs((prev) => [...prev, newTab]);
-      setActiveTabId(tabId);
-      setActivePanel('results');
-      return;
-    }
-
-    const queryToRun = selectedText ? selectedText.trim() : sqlValue.trim();
-    if (!queryToRun || !activeConnectionId) return;
-
-    // Check if query is a dangerous mutation (INSERT, UPDATE, DELETE)
-    const upperQuery = queryToRun.toUpperCase().trimStart();
-    const isDangerous = upperQuery.startsWith('INSERT') || upperQuery.startsWith('UPDATE') || upperQuery.startsWith('DELETE') || upperQuery.startsWith('DROP') || upperQuery.startsWith('ALTER') || upperQuery.startsWith('TRUNCATE');
-
-    if (isDangerous) {
-      setConfirmQuery({ sql: queryToRun, selectedText });
-      return;
-    }
-
-    await executeQuery(queryToRun);
-  }, [sqlValue, activeConnectionId, queryTabCounter]);
 
   // Actually execute the query (called directly or after confirmation)
   const executeQuery = useCallback(async (queryToRun: string) => {
@@ -671,7 +641,7 @@ export default function DatabaseManagementPage() {
       const res = await fetch(`/api/databases/${activeConnectionId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: queryToRun }),
+        body: JSON.stringify({ sql: queryToRun, readOnly }),
       });
 
       if (!res.ok) {
@@ -683,17 +653,55 @@ export default function DatabaseManagementPage() {
       setTableTabs((prev) =>
         prev.map((t) => (t.id === tabId ? { ...t, result, isLoading: false } : t))
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message || 'Query execution failed' : 'Query execution failed';
       setTableTabs((prev) =>
         prev.map((t) =>
-          t.id === tabId ? { ...t, error: err.message || 'Query execution failed', isLoading: false } : t
+          t.id === tabId ? { ...t, error: message, isLoading: false } : t
         )
       );
     } finally {
       // Auto-refresh history after each execution
       fetchHistory();
     }
-  }, [activeConnectionId, fetchHistory, queryTabCounter]);
+  }, [activeConnectionId, fetchHistory, queryTabCounter, readOnly]);
+
+  const handleRunQuery = useCallback(async (selectedText?: string) => {
+    // If selectedText is empty string, it means nothing was selected — show warning
+    if (selectedText !== undefined && selectedText.trim() === '') {
+      // Create an error tab for the warning
+      const counter = queryTabCounter + 1;
+      setQueryTabCounter(counter);
+      const tabId = `query.${counter}`;
+      const newTab: TableTab = {
+        id: tabId,
+        connId: activeConnectionId || '',
+        dbName: 'Query',
+        tableName: `Result #${counter}`,
+        result: null,
+        error: 'Select a query to run first',
+        isLoading: false,
+      };
+      setTableTabs((prev) => [...prev, newTab]);
+      setActiveTabId(tabId);
+      setActivePanel('results');
+      return;
+    }
+
+    const queryToRun = selectedText ? selectedText.trim() : sqlValue.trim();
+    if (!queryToRun || !activeConnectionId) return;
+
+    // Check if query is a dangerous mutation (INSERT, UPDATE, DELETE)
+    const upperQuery = queryToRun.toUpperCase().trimStart();
+    const isDangerous = upperQuery.startsWith('INSERT') || upperQuery.startsWith('UPDATE') || upperQuery.startsWith('DELETE') || upperQuery.startsWith('DROP') || upperQuery.startsWith('ALTER') || upperQuery.startsWith('TRUNCATE');
+
+    if (isDangerous) {
+      setConfirmQuery({ sql: queryToRun, selectedText });
+      return;
+    }
+
+    await executeQuery(queryToRun);
+  }, [sqlValue, activeConnectionId, queryTabCounter, executeQuery]);
 
   const handleCancelExecute = useCallback(() => {
     setConfirmQuery(null);
@@ -715,33 +723,30 @@ export default function DatabaseManagementPage() {
     <div className="flex flex-col h-full min-h-0 min-w-[1024px] overflow-hidden">
       {/* Page header */}
       <PageActions>
-
-        <button
+        <Button
+          variant="primary"
+          size="sm"
+          leadingIcon={<AppIcon name="add-small" size={14} />}
           onClick={() => {
             setEditConnectionId(null);
             setShowConnectionForm(true);
           }}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
         >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
           Add Connection
-        </button>
+        </Button>
       </PageActions>
 
       {/* API Error display */}
       {apiError && (
-        <div className="mb-4 flex-shrink-0 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md flex items-center justify-between">
-          <p className="text-sm text-red-700 dark:text-red-400">{apiError}</p>
+        <div role="alert" className="mb-4 flex-shrink-0 p-3 bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] rounded-xl flex items-center justify-between">
+          <p className="text-xs text-[var(--ui-danger-fg)]">{apiError}</p>
           <button
+            type="button"
             onClick={() => setApiError(null)}
-            className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-200 ml-2"
+            className="text-[var(--ui-danger-fg)] ml-2 icon-action"
             aria-label="Dismiss error"
           >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <AppIcon name="x" size={14} />
           </button>
         </div>
       )}
@@ -753,14 +758,12 @@ export default function DatabaseManagementPage() {
           <button
             type="button"
             onClick={() => setSidebarCollapsed(false)}
-            className="flex-shrink-0 flex flex-col items-center justify-start pt-3 w-8 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+            className="flex-shrink-0 flex flex-col items-center justify-start pt-3 w-8 bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl hover:bg-[var(--ui-hover)] transition-colors"
             aria-label="Open sidebar"
             title="Open sidebar"
           >
-            <svg className="w-4 h-4 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-            </svg>
-            <span className="mt-2 text-[10px] text-gray-500 dark:text-gray-400 writing-mode-vertical" style={{ writingMode: 'vertical-rl' }}>
+            <AppIcon name="caret-right" size={16} className="text-[var(--ui-text-muted)]" />
+            <span className="mt-2 text-[10px] text-[var(--ui-text-muted)] writing-mode-vertical" style={{ writingMode: 'vertical-rl' }}>
               Explorer
             </span>
           </button>
@@ -771,31 +774,29 @@ export default function DatabaseManagementPage() {
           <aside className="w-[300px] flex-shrink-0 flex flex-col gap-4 min-h-0 overflow-hidden">
             {/* Collapse button */}
             <div className="flex items-center justify-between flex-shrink-0">
-              <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+              <span className="text-xs font-medium text-[var(--ui-text-muted)] uppercase tracking-wide">
                 Explorer
               </span>
               <button
                 type="button"
                 onClick={() => setSidebarCollapsed(true)}
-                className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-500 dark:text-gray-400 transition-colors"
+                className="icon-action text-[var(--ui-text-muted)]"
                 aria-label="Close sidebar"
                 title="Close sidebar"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                </svg>
+                <AppIcon name="caret-left" size={16} />
               </button>
             </div>
 
             {/* Connection List */}
-            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 flex-shrink-0 max-h-[200px] overflow-y-auto">
-              <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+            <Card className="p-3 flex-shrink-0 max-h-[200px] overflow-y-auto">
+              <h2 className="text-sm font-semibold mb-2">
                 Connections
               </h2>
               {isLoadingConnections ? (
                 <div className="flex items-center justify-center py-6">
                   <LoadingSpinner />
-                  <span className="ml-2 text-sm text-gray-500 dark:text-gray-400">
+                  <span className="ml-2 text-sm text-[var(--ui-text-muted)]">
                     Loading connections...
                   </span>
                 </div>
@@ -808,12 +809,12 @@ export default function DatabaseManagementPage() {
                   onDelete={handleDelete}
                 />
               )}
-            </div>
+            </Card>
 
             {/* Database Tree View - grouped by connection */}
-            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg flex-1 min-h-0 flex flex-col overflow-hidden">
+            <Card className="flex-1 min-h-0 flex flex-col overflow-hidden">
               <div className="p-3 pb-2 flex-shrink-0">
-                <h2 className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                <h2 className="text-sm font-semibold mb-2">
                   Database Explorer
                 </h2>
                 {/* Search input */}
@@ -823,7 +824,7 @@ export default function DatabaseManagementPage() {
                     value={treeSearchQuery}
                     onChange={(e) => setTreeSearchQuery(e.target.value)}
                     placeholder="Search databases, tables..."
-                    className="w-full px-2.5 py-1.5 text-xs bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                    className="ui-field ui-field-sm w-full"
                   />
                 )}
               </div>
@@ -845,17 +846,31 @@ export default function DatabaseManagementPage() {
                     onSelectConnection={(connId) => setActiveConnectionId(connId)}
                   />
                 ) : (
-                  <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">
+                  <p className="text-sm text-[var(--ui-text-muted)] text-center py-4">
                     Connect to a database to browse its schema.
                   </p>
                 )}
               </div>
-            </div>
+            </Card>
           </aside>
         )}
 
         {/* Main content area */}
         <div className="flex-1 flex flex-col gap-2 min-w-0 min-h-0">
+          <div className="flex items-center justify-between text-xs px-1">
+            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                className="ui-checkbox ui-checkbox-sm"
+                checked={readOnly}
+                onChange={(e) => setReadOnly(e.target.checked)}
+              />
+              <span className="font-medium">Read-Only Query Guard</span>
+              <span className="text-[var(--ui-text-muted)]">
+                {readOnly ? '(Writes & DDL blocked at DB session)' : '(Writes enabled)'}
+              </span>
+            </label>
+          </div>
           {/* SQL Editor */}
           <div className="flex-shrink-0">
             <SQLEditor
@@ -875,27 +890,16 @@ export default function DatabaseManagementPage() {
           {/* Results / History panel tabs */}
           <div className="flex-1 flex flex-col min-h-0">
             {/* Tab bar */}
-            <div className="panel-tabs mb-2 flex-shrink-0" role="tablist" aria-label="Database output">
-              <button
-                type="button"
-                onClick={() => setActivePanel('results')}
-                role="tab" aria-selected={activePanel === 'results'} className="panel-tab"
-              >
-                Results
-                {tableTabs.length > 0 && (
-                  <span className="ml-1.5 px-1.5 py-0.5 text-[10px] bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded-full">
-                    {tableTabs.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActivePanel('history')}
-                role="tab" aria-selected={activePanel === 'history'} className="panel-tab"
-              >
-                History
-              </button>
-            </div>
+            <PanelTabs
+              ariaLabel="Database output"
+              className="mb-2 flex-shrink-0"
+              value={activePanel}
+              onChange={setActivePanel}
+              tabs={[
+                { id: 'results', label: 'Results', badge: tableTabs.length > 0 ? <Badge className="ml-1">{tableTabs.length}</Badge> : undefined },
+                { id: 'history', label: 'History' },
+              ]}
+            />
 
             {/* Panel content */}
             <div className="flex-1 overflow-auto min-h-0">
@@ -927,23 +931,22 @@ export default function DatabaseManagementPage() {
       {showConnectionForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={handleConnectionFormCancel}
             aria-hidden="true"
           />
-          <div className="relative w-full max-w-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl p-6 max-h-[90vh] overflow-y-auto">
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-md ui-dialog rounded-2xl p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
+              <h2 className="text-lg font-semibold">
                 {editConnectionId ? 'Edit Connection' : 'Add Connection'}
               </h2>
               <button
+                type="button"
                 onClick={handleConnectionFormCancel}
-                className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                className="icon-action text-[var(--ui-text-muted)]"
                 aria-label="Close"
               >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
+                <AppIcon name="x" size={18} />
               </button>
             </div>
             <ConnectionForm
@@ -958,38 +961,38 @@ export default function DatabaseManagementPage() {
       {tableActionPicker && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setTableActionPicker(null)}
             aria-hidden="true"
           />
-          <div className="relative w-full max-w-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl p-5">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-1">
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-xs ui-dialog rounded-2xl p-5">
+            <h3 className="text-sm font-semibold mb-1">
               {tableActionPicker.tableName}
             </h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
+            <p className="text-xs text-[var(--ui-text-muted)] mb-4">
               {tableActionPicker.dbName}
             </p>
             <div className="space-y-2">
               <button
                 type="button"
                 onClick={handleViewTableData}
-                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20 border border-gray-200 dark:border-gray-700 transition-colors"
+                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left rounded-xl hover:bg-[var(--ui-hover)] border border-[var(--ui-border)] transition-colors"
               >
-                <span className="text-lg">📊</span>
+                <AppIcon name="spreadsheet" size={18} className="text-[var(--ui-accent)]" />
                 <div>
-                  <div className="font-medium text-gray-900 dark:text-gray-100">View Data</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">SELECT * FROM table LIMIT 300</div>
+                  <div className="font-medium">View Data</div>
+                  <div className="text-xs text-[var(--ui-text-muted)]">SELECT * FROM table LIMIT 300</div>
                 </div>
               </button>
               <button
                 type="button"
                 onClick={handleViewTableDDL}
-                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left rounded-md hover:bg-green-50 dark:hover:bg-green-900/20 border border-gray-200 dark:border-gray-700 transition-colors"
+                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-left rounded-xl hover:bg-[var(--ui-hover)] border border-[var(--ui-border)] transition-colors"
               >
-                <span className="text-lg">🏗️</span>
+                <AppIcon name="code-block" size={18} className="text-[var(--ui-success-fg)]" />
                 <div>
-                  <div className="font-medium text-gray-900 dark:text-gray-100">View DDL</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">SHOW CREATE TABLE</div>
+                  <div className="font-medium">View DDL</div>
+                  <div className="text-xs text-[var(--ui-text-muted)]">SHOW CREATE TABLE</div>
                 </div>
               </button>
             </div>
@@ -1001,37 +1004,35 @@ export default function DatabaseManagementPage() {
       {ddlContent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
-            className="fixed inset-0 bg-black/60"
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setDdlContent(null)}
             aria-hidden="true"
           />
-          <div className="relative w-full max-w-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl flex flex-col max-h-[80vh]">
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-2xl ui-dialog rounded-2xl flex flex-col max-h-[80vh]">
             {/* Header */}
-            <div className="flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
+            <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)] flex-shrink-0">
               <div>
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                <h3 className="text-sm font-semibold">
                   DDL — {ddlContent.tableName}
                 </h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400">CREATE TABLE statement</p>
+                <p className="text-xs text-[var(--ui-text-muted)]">CREATE TABLE statement</p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="primary"
                   onClick={handleCopyDDL}
                   disabled={ddlLoading || !ddlContent.ddl}
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 rounded transition-colors"
                 >
                   Copy DDL
-                </button>
+                </Button>
                 <button
                   type="button"
                   onClick={() => setDdlContent(null)}
-                  className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-500 dark:text-gray-400"
+                  className="icon-action text-[var(--ui-text-muted)]"
                   aria-label="Close"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  <AppIcon name="x" size={18} />
                 </button>
               </div>
             </div>
@@ -1039,14 +1040,11 @@ export default function DatabaseManagementPage() {
             <div className="flex-1 overflow-auto p-5">
               {ddlLoading ? (
                 <div className="flex items-center justify-center py-8">
-                  <svg className="animate-spin h-5 w-5 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                  <span className="ml-2 text-sm text-gray-500 dark:text-gray-400">Loading DDL...</span>
+                  <LoadingSpinner />
+                  <span className="ml-2 text-sm text-[var(--ui-text-muted)]">Loading DDL...</span>
                 </div>
               ) : (
-                <pre className="text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap bg-gray-50 dark:bg-gray-900 p-4 rounded-md border border-gray-200 dark:border-gray-700 overflow-auto">
+                <pre className="text-xs font-mono whitespace-pre-wrap bg-[var(--ui-surface-muted)] p-4 rounded-xl border border-[var(--ui-border)] overflow-auto">
                   {ddlContent.ddl}
                 </pre>
               )}
@@ -1174,22 +1172,22 @@ function ConnectionTreeView({
               <button
                 type="button"
                 onClick={() => handleToggleConnection(conn.id)}
-                className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded transition-colors text-left ${
+                className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-lg transition-colors text-left ${
                   isActive
-                    ? 'bg-blue-50 dark:bg-blue-900/30 border border-blue-200 dark:border-blue-700'
-                    : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                    ? 'bg-[var(--ui-accent-soft)] border border-[color-mix(in_srgb,var(--ui-accent)_35%,transparent)]'
+                    : 'hover:bg-[var(--ui-hover)]'
                 }`}
               >
-                <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
+                <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                   {isConnExpanded ? '▼' : '▶'}
                 </span>
-                <span className="flex-shrink-0">🔌</span>
-                <span className="text-gray-900 dark:text-gray-100 truncate font-medium text-xs">
+                <AppIcon name="database" size={14} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                <span className="truncate font-medium text-xs">
                   {connLabel}
                 </span>
-                <span className="text-[10px] px-1 py-0.5 bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 rounded flex-shrink-0 ml-auto">
+                <Badge className="ml-auto flex-shrink-0">
                   {conn.dbType.toUpperCase()}
-                </span>
+                </Badge>
                 {isConnLoading && (
                   <span className="flex-shrink-0">
                     <LoadingSpinner />
@@ -1201,7 +1199,7 @@ function ConnectionTreeView({
               {isConnExpanded && (
                 <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
                   {dbs.length === 0 && !isConnLoading && (
-                    <li className="px-2 py-1 text-xs text-gray-400 dark:text-gray-500 italic">
+                    <li className="px-2 py-1 text-xs text-[var(--ui-text-muted)] italic">
                       No databases found
                     </li>
                   )}
@@ -1211,7 +1209,6 @@ function ConnectionTreeView({
                     const isDbLoading = treeLoading[dbKey] ?? false;
                     const isDbAccessDenied = accessDenied.includes(dbKey);
                     const allDbTables = tables[dbKey] ?? [];
-                    // Filter tables by search query
                     const dbTables = query
                       ? allDbTables.filter((t) => t.toLowerCase().includes(query) || dbName.toLowerCase().includes(query))
                       : allDbTables;
@@ -1223,24 +1220,22 @@ function ConnectionTreeView({
                           type="button"
                           onClick={() => handleToggleDatabase(conn.id, dbName)}
                           disabled={isDbAccessDenied}
-                          className="w-full flex items-center gap-1.5 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
+                          className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                         >
                           {!isDbAccessDenied && (
-                            <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
+                            <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                               {isDbExpanded ? '▼' : '▶'}
                             </span>
                           )}
                           {isDbAccessDenied && (
-                            <span className="text-[10px] w-3 flex-shrink-0">🔒</span>
+                            <AppIcon name="lock" size={12} className="flex-shrink-0 text-[var(--ui-danger-fg)]" />
                           )}
-                          <span className="flex-shrink-0">
-                            {isDbExpanded ? '📂' : '📁'}
-                          </span>
-                          <span className={`truncate ${isDbAccessDenied ? 'text-gray-400 dark:text-gray-500' : 'text-gray-900 dark:text-gray-100'}`}>
+                          <AppIcon name="folder" size={13} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                          <span className={`truncate ${isDbAccessDenied ? 'text-[var(--ui-text-muted)]' : ''}`}>
                             {dbName}
                           </span>
                           {isDbAccessDenied && (
-                            <span className="ml-auto text-xs text-red-500 dark:text-red-400 flex-shrink-0">
+                            <span className="ml-auto text-xs text-[var(--ui-danger-fg)] flex-shrink-0">
                               Access denied
                             </span>
                           )}
@@ -1253,7 +1248,7 @@ function ConnectionTreeView({
                         {isDbExpanded && !isDbAccessDenied && (
                           <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
                             {dbTables.length === 0 && !isDbLoading && (
-                              <li className="px-2 py-1 text-xs text-gray-400 dark:text-gray-500 italic">
+                              <li className="px-2 py-1 text-xs text-[var(--ui-text-muted)] italic">
                                 No tables found
                               </li>
                             )}
@@ -1277,15 +1272,13 @@ function ConnectionTreeView({
                                       e.preventDefault();
                                       onPreviewTable(conn.id, dbName, tableName);
                                     }}
-                                    className="w-full flex items-center gap-1.5 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-left"
+                                    className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                                   >
-                                    <span className="text-[10px] text-gray-400 dark:text-gray-500 w-3 flex-shrink-0">
+                                    <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                                       {isTableExpanded ? '▼' : '▶'}
                                     </span>
-                                    <span className="flex-shrink-0">
-                                      {isTableExpanded ? '📋' : '📄'}
-                                    </span>
-                                    <span className="text-gray-900 dark:text-gray-100 truncate">
+                                    <AppIcon name="spreadsheet" size={13} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                                    <span className="truncate">
                                       {tableName}
                                     </span>
                                     {isTableLoading && (
@@ -1297,7 +1290,7 @@ function ConnectionTreeView({
                                   {isTableExpanded && (
                                     <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
                                       {columns.length === 0 && !isTableLoading && (
-                                        <li className="px-2 py-0.5 text-xs text-gray-400 dark:text-gray-500 italic">
+                                        <li className="px-2 py-0.5 text-xs text-[var(--ui-text-muted)] italic">
                                           No columns found
                                         </li>
                                       )}
@@ -1307,22 +1300,20 @@ function ConnectionTreeView({
                                           className="flex items-center gap-1.5 px-2 py-0.5 text-xs"
                                           role="treeitem"
                                         >
-                                          <span className="flex-shrink-0">
-                                            {col.primaryKey ? '🔑' : '🔹'}
-                                          </span>
-                                          <span className="font-medium text-gray-800 dark:text-gray-200">
+                                          <AppIcon name={col.primaryKey ? 'key' : 'minus-small'} size={12} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
+                                          <span className="font-medium">
                                             {col.name}
                                           </span>
-                                          <span className="text-gray-500 dark:text-gray-400">
+                                          <span className="text-[var(--ui-text-muted)]">
                                             {col.type}
                                           </span>
                                           {col.nullable && (
-                                            <span className="text-gray-400 dark:text-gray-500 text-[10px]">
+                                            <span className="text-[var(--ui-text-muted)] text-[10px]">
                                               NULL
                                             </span>
                                           )}
                                           {!col.nullable && (
-                                            <span className="text-orange-500 dark:text-orange-400 text-[10px]">
+                                            <span className="text-[var(--ui-warning-fg)] text-[10px]">
                                               NOT NULL
                                             </span>
                                           )}
@@ -1352,7 +1343,7 @@ function ConnectionTreeView({
 function LoadingSpinner() {
   return (
     <svg
-      className="animate-spin h-4 w-4 text-gray-400 dark:text-gray-500"
+      className="animate-spin h-4 w-4 text-[var(--ui-text-muted)]"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       viewBox="0 0 24 24"

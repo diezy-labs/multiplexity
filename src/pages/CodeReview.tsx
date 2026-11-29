@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ChevronDown, CircleCheck, CircleMinus, CircleX, Clock3, ExternalLink, FileCode2, FolderGit2, GitBranch, GitPullRequest, ListFilter, RefreshCw, ShieldCheck, Users } from 'lucide-react';
 import Select from '@/components/Select';
 import Dialog from '@/components/Dialog';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import CodeReviewQueue, { ReviewLoadState, useReviewQueue } from '@/components/CodeReviewQueue';
 import CodeReviewDiff, { diffLineId, ReviewFileList } from '@/components/CodeReviewDiff';
 import CodeReviewAsk from '@/components/CodeReviewAsk';
+import { AppIcon, PanelTabs, type McpIconName } from '@/components/ui';
 import {
   SCM_LABELS, integrationsUrl, parsePullKey, pullEndpoint, pullKey, pullQuery, reviewJson, showDate,
   type Check, type FileChange, type LineRange, type Page, type ProfileData, type Pull, type PullData,
@@ -16,18 +16,18 @@ import { useReviewPages, useReviewResource } from '@/lib/code-review/resources';
 import '@/styles/code-review.css';
 
 type ReviewTab = 'summary' | 'changes';
-const TABS = { summary: 'Ringkasan', changes: 'Perubahan' } as const;
-const PULL_STATUS = { open: 'Terbuka', closed: 'Ditutup', merged: 'Digabung', draft: 'Draf' };
-const CHECK_STATUS = {
-  success: { label: 'Sukses', Icon: CircleCheck, tone: 'review-positive' },
-  failure: { label: 'Gagal', Icon: CircleX, tone: 'review-negative' },
-  pending: { label: 'Menunggu', Icon: Clock3, tone: 'review-pending' },
-  neutral: { label: 'Netral', Icon: CircleMinus, tone: 'review-muted' },
-  unavailable: { label: 'Tidak tersedia', Icon: CircleMinus, tone: 'review-muted' },
+const TABS = { summary: 'Summary', changes: 'Changes' } as const;
+const PULL_STATUS = { open: 'Open', closed: 'Closed', merged: 'Merged', draft: 'Draft' };
+const CHECK_STATUS: Record<Check['status'], { label: string; icon: McpIconName; tone: string }> = {
+  success: { label: 'Success', icon: 'check-circle', tone: 'review-positive' },
+  failure: { label: 'Failed', icon: 'stop-circle', tone: 'review-negative' },
+  pending: { label: 'Pending', icon: 'clock', tone: 'review-pending' },
+  neutral: { label: 'Neutral', icon: 'minus', tone: 'review-muted' },
+  unavailable: { label: 'Unavailable', icon: 'minus', tone: 'review-muted' },
 };
 const REVIEW_STATE: Record<string, string> = {
-  APPROVED: 'Disetujui', CHANGES_REQUESTED: 'Perubahan diminta', COMMENTED: 'Komentar',
-  DISMISSED: 'Dibatalkan', PENDING: 'Menunggu',
+  APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested', COMMENTED: 'Commented',
+  DISMISSED: 'Dismissed', PENDING: 'Pending',
 };
 
 export default function CodeReview() {
@@ -68,40 +68,40 @@ export default function CodeReview() {
   return <div className="review-workspace">
     <div className="review-toolbar">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="review-pill"><ShieldCheck size={14} aria-hidden="true" /> Akses baca</span>
-        {fixture ? <span className="review-pill review-demo">Fixture sintetis</span> :
-          <span className="review-muted truncate text-sm">{profile.data?.profile?.label || (profile.loading ? 'Memuat profil…' : SCM_LABELS[provider])}</span>}
+        <span className="review-pill"><AppIcon name="trust" size={14} /> Read-only</span>
+        {fixture ? <span className="review-pill review-demo">Synthetic fixture</span> :
+          <span className="review-muted truncate text-sm">{profile.data?.profile?.label || (profile.loading ? 'Loading profile…' : SCM_LABELS[provider])}</span>}
         {!fixture && profile.data?.profile?.version && <span className="review-pill">v{profile.data.profile.version}</span>}
       </div>
       <div className="flex flex-wrap gap-2">
         <button ref={queueButton} type="button" className="ui-button review-open-queue" aria-haspopup="dialog" onClick={() => setQueueOpen(true)}>
-          <ListFilter size={15} aria-hidden="true" /> Antrean PR
+          <AppIcon name="filter" size={15} /> PR Queue
         </button>
-        <Select aria-label="Penyedia Code Review" className="ui-button" value={fixture ? 'fixture' : provider}
+        <Select aria-label="Code Review Provider" className="ui-button" value={fixture ? 'fixture' : provider}
           onChange={event => event.target.value === 'fixture' ? openDemo() : setParams({ source: event.target.value })}>
           <option value="ghes">GitHub Enterprise</option>
           <option value="bitbucket">Bitbucket Data Center</option>
-          <option value="fixture">Fixture sintetis</option>
+          <option value="fixture">Synthetic fixture</option>
         </Select>
-        {!fixture && <button type="button" className="ui-button" onClick={() => openDemo()}>Coba demo</button>}
+        {!fixture && <button type="button" className="ui-button" onClick={() => openDemo()}>Try demo</button>}
         <Link className="ui-button" to={integrationsUrl(provider)}>Settings</Link>
       </div>
     </div>
     {!fixture && (profile.error || profile.data?.configurationError) && <div role="alert" className="review-note mb-3">
       {profile.error || profile.data?.configurationError}{' '}
-      {profile.error && <button className="ui-button" type="button" onClick={profile.refresh}>Coba lagi</button>}
+      {profile.error && <button className="ui-button" type="button" onClick={profile.refresh}>Retry</button>}
     </div>}
     <div className="review-layout">
-      <aside className="review-card review-queue" aria-label="Antrean PR">
+      <aside className="review-card review-queue" aria-label="PR Queue">
         <div className="mb-4 flex items-center justify-between gap-2">
-          <h2 className="inline-flex items-center gap-2 font-semibold"><ListFilter size={17} aria-hidden="true" /> Antrean PR</h2>
-          <button type="button" className="icon-action" aria-label="Muat ulang antrean" disabled={queue.loading || (!fixture && !enabled)} onClick={queue.reload}>
-            <RefreshCw size={16} aria-hidden="true" />
+          <h2 className="inline-flex items-center gap-2 font-semibold"><AppIcon name="filter" size={17} /> PR Queue</h2>
+          <button type="button" className="icon-action" aria-label="Reload queue" disabled={queue.loading || (!fixture && !enabled)} onClick={queue.reload}>
+            <AppIcon name="reload" size={16} />
           </button>
         </div>
         {renderQueue()}
       </aside>
-      {queueOpen && <Dialog title="Antrean PR" onClose={closeQueue}>{renderQueue()}</Dialog>}
+      {queueOpen && <Dialog title="PR Queue" onClose={closeQueue}>{renderQueue()}</Dialog>}
       {reference && (fixture || enabled) ? <PullReview key={(fixture ? 'fixture' : provider + ':' + profile.data?.profile?.id) + ':' + pullKey(reference)}
         reference={reference} fixture={fixture} provider={provider} desktopOpen={profile.data?.desktopOpen ?? false} tab={tab}
         setTab={next => setParams(current => {
@@ -110,13 +110,13 @@ export default function CodeReview() {
           return updated;
         })} />
       : <section className="review-card review-empty">
-        <GitPullRequest size={26} aria-hidden="true" />
-        <h2 className="text-lg font-semibold">{params.has('pr') && !reference ? 'Deep link PR tidak valid' :
-          profile.loading && !fixture ? 'Memuat profil…' : fixture || enabled ? 'Pilih pull request' : 'Siapkan ' + SCM_LABELS[provider]}</h2>
+        <AppIcon name="branch" size={26} />
+        <h2 className="text-lg font-semibold">{params.has('pr') && !reference ? 'Invalid PR deep link' :
+          profile.loading && !fixture ? 'Loading profile…' : fixture || enabled ? 'Select a pull request' : 'Set up ' + SCM_LABELS[provider]}</h2>
         <p className="max-w-md text-sm review-muted">{fixture || enabled
-          ? 'Pilih PR di antrean untuk melihat perubahan dan hasil review.'
-          : 'Tambahkan profil koneksi baca di Settings, atau buka demo dengan data sintetis.'}</p>
-        {!profile.loading && !fixture && !enabled && <Link className="ui-button" to={integrationsUrl(provider)}>Konfigurasi koneksi</Link>}
+          ? 'Select a PR in the queue to inspect changes and review results.'
+          : 'Add a read connection profile in Settings, or open the demo with synthetic data.'}</p>
+        {!profile.loading && !fixture && !enabled && <Link className="ui-button" to={integrationsUrl(provider)}>Configure connection</Link>}
       </section>}
     </div>
   </div>;
@@ -171,14 +171,6 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
     return () => cancelAnimationFrame(id);
   }, [context, file?.path, jump, tab]);
 
-  function handleTabKey(event: KeyboardEvent<HTMLButtonElement>) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home' ? 'summary' : event.key === 'End' ? 'changes' : tab === 'summary' ? 'changes' : 'summary';
-    setTab(next);
-    tabs.current?.querySelector<HTMLButtonElement>('[data-tab="' + next + '"]')?.focus();
-  }
-
   function openAsk() {
     if (!pull || !file || !range || readonly) return;
     setContext({ ...range, reference, fixture, provider, path: file.path, page: file.page,
@@ -205,17 +197,17 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
     try {
       await reviewJson(endpoint + '/open', undefined, { profileId: pull.profileId, remoteUrl: pull.remoteUrl, provider });
     } catch (reason) {
-      setOpenError(reason instanceof Error ? reason.message : SCM_LABELS[provider] + ' gagal dibuka.');
+      setOpenError(reason instanceof Error ? reason.message : `Failed to open ${SCM_LABELS[provider]}.`);
     } finally {
       setOpening(false);
     }
   }
 
   if (!pull) return <section className="review-card review-empty">
-    {detail.loading && <p role="status">Memuat pull request…</p>}
+    {detail.loading && <p role="status">Loading pull request…</p>}
     {detail.error && <>
       <p role="alert">{detail.error}</p>
-      <button type="button" className="ui-button" onClick={refreshReview}>Coba lagi</button>
+      <button type="button" className="ui-button" onClick={refreshReview}>Retry</button>
     </>}
   </section>;
 
@@ -224,44 +216,50 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium">
-            <FolderGit2 size={16} className="shrink-0" aria-hidden="true" />
+            <AppIcon name="folder" size={16} className="shrink-0" />
             <span className="break-all">{reference.owner}/{reference.repo} #{reference.number}</span>
           </span>
           <span className={'review-pill ' + (pull.status === 'open' ? 'review-positive' : '')}>
-            <GitPullRequest size={14} aria-hidden="true" /> {PULL_STATUS[pull.status]}
+            <AppIcon name="branch" size={14} /> {PULL_STATUS[pull.status]}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="icon-action" aria-label="Muat ulang PR" disabled={detail.loading} onClick={refreshReview}>
-            <RefreshCw size={16} aria-hidden="true" />
+          <button type="button" className="icon-action" aria-label="Reload PR" disabled={detail.loading} onClick={refreshReview}>
+            <AppIcon name="reload" size={16} />
           </button>
           {pull.remoteUrl && (desktopOpen
-            ? <button type="button" className="ui-button" disabled={opening} onClick={() => void openRemote()}>Buka di {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <ExternalLink size={14} aria-hidden="true" /></button>
-            : <a className="ui-button" href={pull.remoteUrl} target="_blank" rel="noopener noreferrer">Buka di {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <ExternalLink size={14} aria-hidden="true" /></a>)}
+            ? <button type="button" className="ui-button" disabled={opening} onClick={() => void openRemote()}>Open in {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <AppIcon name="arrow-up-right" size={14} /></button>
+            : <a className="ui-button" href={pull.remoteUrl} target="_blank" rel="noopener noreferrer">Open in {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <AppIcon name="arrow-up-right" size={14} /></a>)}
         </div>
       </div>
       <h2 className="review-title">{pull.title || 'Pull request #' + pull.number}</h2>
       <div className="flex flex-wrap items-center gap-2 text-sm review-muted">
-        <span>{pull.author || 'Author tidak tersedia'}</span>
+        <span>{pull.author || 'Unknown author'}</span>
         <span aria-hidden="true">·</span>
         <span>{showDate(pull.updatedAt)}</span>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-xs">
-          <GitBranch size={14} aria-hidden="true" />
+          <AppIcon name="branch" size={14} />
           <span className="review-pill break-all" title={pull.headSha}>{pull.headBranch}</span>
-          <ArrowRight size={13} aria-hidden="true" /><span className="sr-only">ke</span>
+          <AppIcon name="arrow-right" size={13} /><span className="sr-only">into</span>
           <span className="review-pill break-all" title={pull.baseSha}>{pull.baseBranch}</span>
         </div>
       </div>
       {openError && <p className="review-note" role="alert">{openError}</p>}
-      {detail.data?.stale && <p className="review-note" role="status">Offline · revisi terakhir diambil {showDate(pull.fetchedAt)}.</p>}
-      <div ref={tabs} className="panel-tabs" role="tablist" aria-label="Bagian pull request">
-        {(Object.keys(TABS) as ReviewTab[]).map(value => <button key={value} id={panelId + '-' + value}
-          type="button" role="tab" className="panel-tab text-sm" data-tab={value} tabIndex={tab === value ? 0 : -1}
-          aria-selected={tab === value} aria-controls={panelId + '-' + value + '-panel'}
-          onKeyDown={handleTabKey} onClick={() => setTab(value)}>
-          {TABS[value]} {value === 'changes' && pull.changedFiles !== null && <span className="ml-2 review-muted text-xs">{pull.changedFiles}</span>}
-        </button>)}
-      </div>
+      {detail.data?.stale && <p className="review-note" role="status">Offline · last fetched revision {showDate(pull.fetchedAt)}.</p>}
+      <PanelTabs
+        containerRef={tabs}
+        idPrefix={panelId}
+        ariaLabel="Pull request sections"
+        value={tab}
+        onChange={setTab}
+        tabs={(Object.keys(TABS) as ReviewTab[]).map(value => ({
+          id: value,
+          label: TABS[value],
+          badge: value === 'changes' && pull.changedFiles !== null
+            ? <span className="ml-1 review-muted text-xs">{pull.changedFiles}</span>
+            : undefined,
+        }))}
+      />
     </section>
     <div className="review-content">
       <div className="review-rail space-y-3">
@@ -277,18 +275,18 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
       <div className="review-main min-w-0">
         <div hidden={tab !== 'summary'} role="tabpanel" id={panelId + '-summary-panel'} aria-labelledby={panelId + '-summary'} className="space-y-4">
           <section className="review-card p-4 md:p-5">
-            <h3 className="mb-3 font-semibold">Deskripsi PR</h3>
+            <h3 className="mb-3 font-semibold">PR Description</h3>
             {pull.description ? <MarkdownOutput content={pull.description} downloadable={false} /> :
-              <p className="review-muted text-sm">Deskripsi kosong.</p>}
-            {pull.descriptionTruncated && <p className="review-note mt-3">Deskripsi dipotong pada batas tampilan.</p>}
+              <p className="review-muted text-sm">Empty description.</p>}
+            {pull.descriptionTruncated && <p className="review-note mt-3">Description truncated at display limit.</p>}
           </section>
           <section className="review-card p-4 md:p-5">
-            <h3 className="mb-3 font-semibold">Aktivitas</h3>
+            <h3 className="mb-3 font-semibold">Activity</h3>
             <ul className="review-timeline">
-              {pull.createdAt && <li>PR dibuka · {showDate(pull.createdAt)}</li>}
-              {pull.updatedAt && pull.updatedAt !== pull.createdAt && <li>Diperbarui · {showDate(pull.updatedAt)}</li>}
-              {pull.mergedAt ? <li>Digabung · {showDate(pull.mergedAt)}</li> :
-                pull.closedAt && <li>Ditutup · {showDate(pull.closedAt)}</li>}
+              {pull.createdAt && <li>PR opened · {showDate(pull.createdAt)}</li>}
+              {pull.updatedAt && pull.updatedAt !== pull.createdAt && <li>Updated · {showDate(pull.updatedAt)}</li>}
+              {pull.mergedAt ? <li>Merged · {showDate(pull.mergedAt)}</li> :
+                pull.closedAt && <li>Closed · {showDate(pull.closedAt)}</li>}
               {comments.pages.flatMap(page => page.activities ?? []).map(item => <li key={item.id}>{item.label} · {item.login || 'Bitbucket'} · {showDate(item.createdAt)}</li>)}
             </ul>
             {provider === 'bitbucket' && <div className="mt-3 space-y-2"><ReviewLoadState {...comments} /></div>}
@@ -302,23 +300,23 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
         <div hidden={tab !== 'changes'} role="tabpanel" id={panelId + '-changes-panel'} aria-labelledby={panelId + '-changes'} className="space-y-4">
           {visited && <>
             <section className="review-card p-4">
-              <h3 className="mb-3 flex items-center gap-2 font-semibold"><FileCode2 size={17} aria-hidden="true" /> File berubah</h3>
-              {!allFiles.length && !files.loading && !files.error && <p className="text-sm review-muted">Tidak ada file yang tersedia.</p>}
+              <h3 className="mb-3 flex items-center gap-2 font-semibold"><AppIcon name="code" size={17} /> Changed files</h3>
+              {!allFiles.length && !files.loading && !files.error && <p className="text-sm review-muted">No files available.</p>}
               <ReviewFileList files={allFiles} selected={selected?.path} onSelect={item => setSelection({ path: item.path, revision, range: null })} />
               <div className="mt-2 space-y-2"><ReviewLoadState {...files} /></div>
             </section>
-            {diff.loading && <p className="review-note" role="status">Memuat diff Bitbucket…</p>}
-            {diff.error && <div className="review-note" role="alert">{diff.error} <button type="button" className="ui-button" onClick={diff.refresh}>Coba lagi</button></div>}
-            {diff.data?.stale && <p className="review-note" role="status">Diff tersimpan sedang ditampilkan karena Bitbucket tidak dapat dijangkau.</p>}
+            {diff.loading && <p className="review-note" role="status">Loading Bitbucket diff…</p>}
+            {diff.error && <div className="review-note" role="alert">{diff.error} <button type="button" className="ui-button" onClick={diff.refresh}>Retry</button></div>}
+            {diff.data?.stale && <p className="review-note" role="status">Showing cached diff because Bitbucket is unreachable.</p>}
             {file && <CodeReviewDiff key={revision + ':' + file.path} file={file} head={pull.headSha} range={range}
               jump={jump && context?.path === file.path && !staleContext ? context : null}
               comments={[...new Map(comments.pages.flatMap(page => page.items).map(comment => [comment.id, comment])).values()]}
               canAsk={!readonly} askButton={askButton}
               onRange={value => setSelection({ path: file.path, revision, range: value })} onAsk={openAsk} />}
-            <section className="review-card space-y-2 p-4" aria-label="Status komentar review">
-              <h3 className="font-semibold">Komentar review</h3>
+            <section className="review-card space-y-2 p-4" aria-label="Review comment status">
+              <h3 className="font-semibold">Review comments</h3>
               {!comments.loading && !comments.error && <p className="review-muted text-sm">
-                {comments.pages.reduce((count, page) => count + page.items.length, 0)} komentar dimuat. Jangkar ditampilkan pada file dan revisi yang cocok.
+                {comments.pages.reduce((count, page) => count + page.items.length, 0)} comments loaded. Anchors appear on matching files and revisions.
               </p>}
               {provider === 'bitbucket' && comments.pages.flatMap(page => page.items).filter(item => !item.path).map(item => <div key={item.id} className="review-well p-3">
                 <p className="mb-1 text-sm font-semibold">{item.login} · {showDate(item.createdAt)}</p>
@@ -341,23 +339,23 @@ function ReviewMetadata({ provider, pull, reviews, runs, statuses }: {
   const visibleReviews = reviews.pages.flatMap(page => page.items);
   return <details className="review-card review-metadata" open={window.matchMedia('(min-width: 1360px)').matches}>
     <summary className="review-metadata-toggle">
-      <span className="font-semibold">Checks dan reviewer</span>
-      <ChevronDown size={16} aria-hidden="true" />
+      <span className="font-semibold">Checks &amp; reviewers</span>
+      <AppIcon name="caret-down" size={16} />
     </summary>
     <div className="space-y-4 border-t border-[var(--ui-border)] p-3">
       <p className="review-muted break-all font-mono text-xs" title={pull.headSha}>Head {pull.headSha.slice(0, 12)}</p>
       {provider === 'ghes' && <Checks title="Check runs" data={runs} />}
       <Checks title={provider === 'bitbucket' ? 'Build statuses' : 'Commit statuses'} data={statuses} />
       <section className="space-y-2 border-t border-[var(--ui-border)] pt-3">
-        <h3 className="flex items-center gap-2 text-sm font-semibold"><Users size={15} aria-hidden="true" /> Reviewer</h3>
+        <h3 className="flex items-center gap-2 text-sm font-semibold"><AppIcon name="users" size={15} /> Reviewers</h3>
         {[...pull.requestedReviewers, ...pull.requestedTeams].map((name, index) =>
-          <p key={index} className="break-all text-sm">{name} <span className="review-muted">· Diminta</span></p>)}
+          <p key={index} className="break-all text-sm">{name} <span className="review-muted">· Requested</span></p>)}
         {visibleReviews.map(item => <p key={item.id} className="break-all text-sm">
           {item.login} <span className="review-muted">· {REVIEW_STATE[item.state] || item.state}
-            {item.revision && item.revision !== pull.headSha && ' · revisi lama ' + item.revision.slice(0, 8)}</span>
+            {item.revision && item.revision !== pull.headSha && ' · older revision ' + item.revision.slice(0, 8)}</span>
         </p>)}
         {!pull.requestedReviewers.length && !pull.requestedTeams.length && !visibleReviews.length && !reviews.loading && !reviews.error &&
-          <p className="review-muted text-sm">Belum ada reviewer.</p>}
+          <p className="review-muted text-sm">No reviewers yet.</p>}
         <ReviewLoadState {...reviews} />
       </section>
     </div>
@@ -374,12 +372,12 @@ function Checks({ title, data }: { title: string; data: ReturnType<typeof useRev
   }
   return <section className="space-y-2" aria-label={title}>
     <h3 className="text-sm font-semibold">{title}</h3>
-    {!checks.size && !data.loading && !data.error && <p className="review-muted text-sm">Tidak ada hasil.</p>}
+    {!checks.size && !data.loading && !data.error && <p className="review-muted text-sm">No results.</p>}
     <ul className="space-y-1.5">
       {[...checks.entries()].map(([key, item]) => {
-        const { label, Icon, tone } = CHECK_STATUS[item.status];
+        const { label, icon, tone } = CHECK_STATUS[item.status];
         return <li key={key} className="flex items-start gap-2 text-sm">
-          <Icon size={15} className={'mt-0.5 shrink-0 ' + tone} aria-hidden="true" />
+          <AppIcon name={icon} size={15} className={'mt-0.5 shrink-0 ' + tone} />
           <div className="min-w-0 break-words">
             <span className="font-medium">{item.name}</span>
             <p className="review-muted text-xs">{label}{item.detail && ' · ' + item.detail}</p>
@@ -407,22 +405,22 @@ function WorkspaceCheckout({ provider, pull, endpoint }: { provider: ScmProvider
         { path: path.trim(), headSha: pull.headSha, baseSha: pull.baseSha, provider, profileId: pull.profileId });
       setVerified(result.repoPath);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Checkout tidak dapat diverifikasi.');
+      setError(reason instanceof Error ? reason.message : 'Unable to verify checkout.');
     } finally {
       setBusy(false);
     }
   }
   return <details className="review-card p-4">
-    <summary className="cursor-pointer font-semibold">Perbaikan lokal di Workspace</summary>
+    <summary className="cursor-pointer font-semibold">Local Fix in Workspace</summary>
     <form className="mt-3 space-y-2" onSubmit={verify}>
-      <label className="block text-sm">Root checkout Git
+      <label className="block text-sm">Git checkout root
         <input className="ui-field mt-1 w-full" value={path} disabled={busy}
           onChange={event => { setPath(event.target.value); setVerified(''); }} />
       </label>
-      <button className="ui-button" disabled={!path.trim() || busy} type="submit">{busy ? 'Memverifikasi…' : 'Verifikasi repo dan revisi'}</button>
+      <button className="ui-button" disabled={!path.trim() || busy} type="submit">{busy ? 'Verifying…' : 'Verify repo and revision'}</button>
       {error && <p role="alert" className="review-note">{error}</p>}
       {verified && <Link className="ui-button" to={'/workspace?' + new URLSearchParams({ tab: 'changes', repo: verified, rev: pull.headSha })}>
-        Buka Workspace
+        Open Workspace
       </Link>}
     </form>
   </details>;

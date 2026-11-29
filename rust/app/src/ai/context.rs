@@ -24,15 +24,15 @@ pub const SKILLS: [(&str, &str); 7] = [
     ),
     (
         "diagnose",
-        "Analisis akar masalah, bukti log, dan langkah verifikasi. Bedakan fakta dan hipotesis.",
+        "Analyze root cause, log evidence, and verification steps. Separate facts from hypotheses.",
     ),
     (
         "summarize",
-        "Ringkas kejadian penting dan urutan waktunya. Sebut sumber dan timestamp.",
+        "Summarize key events and their timeline. Cite sources and timestamps.",
     ),
     (
         "explain",
-        "Jelaskan log atau error secara ringkas dengan konteks teknis.",
+        "Briefly explain the logs or errors with technical context.",
     ),
 ];
 
@@ -135,7 +135,7 @@ pub async fn sources(
     let mut output = Vec::new();
     for source in sources {
         if !valid_source(source) {
-            return Err(AppError::bad_request("Sumber log tidak valid."));
+            return Err(AppError::bad_request("Invalid log source."));
         }
         let vm = state
             .db
@@ -143,7 +143,7 @@ pub async fn sources(
                 "SELECT id,label FROM vms WHERE id=? AND user_id=?",
                 &[source["vmId"].clone(), json!(user)],
             )?
-            .ok_or_else(|| AppError::not_found("VM sumber log tidak ditemukan."))?;
+            .ok_or_else(|| AppError::not_found("Log source SSH host not found."))?;
         let target = text(source, "target");
         let argument = crate::machines::quote(target);
         let command = if diagnostic == "resources" {
@@ -182,7 +182,11 @@ pub async fn sources(
             }
         ));
         evidence["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
-        evidence["content"] = json!(redact(&content.chars().take(24000).collect::<String>()));
+        evidence["content"] = json!(crate::pilot::policies::redact_for_user(
+            state,
+            user,
+            &content.chars().take(24000).collect::<String>()
+        ));
         output.push(evidence);
     }
     Ok(output)

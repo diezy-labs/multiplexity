@@ -28,19 +28,19 @@ fn queue_items(page: u32) -> Vec<QueueItem> {
         1 => vec![
             item(
                 17,
-                "Gunakan tanggal UTC pada catatan rilis",
+                "Use UTC dates in release notes",
                 "nara-demo",
                 "mine",
             ),
             item(
                 18,
-                "Sertakan nomor rilis pada halaman riwayat",
+                "Include release numbers on history page",
                 "ayu-demo",
                 "requested",
             ),
             item(
                 17,
-                "Gunakan tanggal UTC pada catatan rilis",
+                "Use UTC dates in release notes",
                 "nara-demo",
                 "team",
             ),
@@ -48,11 +48,11 @@ fn queue_items(page: u32) -> Vec<QueueItem> {
         2 => vec![
             item(
                 16,
-                "Perjelas petunjuk penerbitan catatan rilis",
+                "Clarify release note publishing instructions",
                 "nara-demo",
                 "mine",
             ),
-            item(15, "Tambah contoh ringkasan perubahan", "bima-demo", "team"),
+            item(15, "Add sample change summary", "bima-demo", "team"),
         ],
         _ => vec![],
     }
@@ -68,11 +68,11 @@ pub(super) fn pull(reference: PullRef) -> Result<Pull, AppError> {
         .into_iter()
         .chain(queue_items(2))
         .find(|item| item.reference.key() == reference.key())
-        .ok_or_else(|| AppError::not_found("Pull request fixture tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Fixture pull request not found."))?;
     let description = if reference.number == 17 {
-        "Format tanggal catatan rilis berubah sesuai zona waktu perangkat. PR ini menetapkan **UTC** agar label tanggal konsisten.\n\n- Pusatkan format tanggal pada src/format-date.ts.\n- Tambah contoh regresi untuk tanggal dekat tengah malam.\n- Perbarui nama file dokumentasi format rilis."
+        "Release-note date formatting changed with the device timezone. This PR pins **UTC** so date labels stay consistent.\n\n- Centralize date formatting in src/format-date.ts.\n- Add regression cases for dates near midnight.\n- Update the release format documentation filename."
     } else {
-        "Pull request sintetis untuk mencoba antrean dan deep link Code Review."
+        "Synthetic pull request to exercise the Code Review queue and deep links."
     };
     let raw = json!({"number": reference.number, "title": candidate.title, "body": description,
         "state": "open", "draft": candidate.draft, "user": {"login":candidate.author},
@@ -109,19 +109,19 @@ pub(super) fn section(section: Section, page: u32) -> Value {
                 )
             }
             Section::Reviews => {
-                json!([{"id":1,"login":"bima-demo","state":"COMMENTED","body":"Format UTC konsisten di lingkungan build.","submittedAt":TIME,"revision":HEAD}])
+                json!([{"id":1,"login":"bima-demo","state":"COMMENTED","body":"UTC format is consistent across build environments.","submittedAt":TIME,"revision":HEAD}])
             }
             Section::Comments => json!([
-                {"id":1,"login":"bima-demo","body":"Apakah tanggal dekat tengah malam sudah tercakup?","path":"src/format-date.ts","side":"right","line":6,"revision":HEAD,"originalRevision":HEAD,"createdAt":TIME},
-                {"id":2,"login":"nara-demo","body":"Komentar ini berasal dari revisi sebelumnya.","path":"src/format-date.ts","side":"right","line":6,"revision":"f0e3a5b878f641b1797c9f791f5c0818de7ebeaf","originalRevision":"f0e3a5b878f641b1797c9f791f5c0818de7ebeaf","createdAt":TIME}
+                {"id":1,"login":"bima-demo","body":"Are dates near midnight covered already?","path":"src/format-date.ts","side":"right","line":6,"revision":HEAD,"originalRevision":HEAD,"createdAt":TIME},
+                {"id":2,"login":"nara-demo","body":"This comment is from an earlier revision.","path":"src/format-date.ts","side":"right","line":6,"revision":"f0e3a5b878f641b1797c9f791f5c0818de7ebeaf","originalRevision":"f0e3a5b878f641b1797c9f791f5c0818de7ebeaf","createdAt":TIME}
             ]),
             Section::Runs => json!([
-                {"id":1,"name":"Unit tests","status":"success","detail":"36 tes lulus","revision":HEAD,"source":"run"},
-                {"id":2,"name":"Visual preview","status":"failure","detail":"Snapshot memerlukan pembaruan","revision":HEAD,"source":"run"},
-                {"id":3,"name":"Desktop build","status":"pending","detail":"Menunggu runner","revision":HEAD,"source":"run"}
+                {"id":1,"name":"Unit tests","status":"success","detail":"36 tests passed","revision":HEAD,"source":"run"},
+                {"id":2,"name":"Visual preview","status":"failure","detail":"Snapshots require update","revision":HEAD,"source":"run"},
+                {"id":3,"name":"Desktop build","status":"pending","detail":"Waiting for runner","revision":HEAD,"source":"run"}
             ]),
             Section::Statuses => {
-                json!([{"id":4,"name":"docs/preview","status":"success","detail":"Preview tersedia","revision":HEAD,"source":"status"}])
+                json!([{"id":4,"name":"docs/preview","status":"success","detail":"Preview available","revision":HEAD,"source":"status"}])
             }
         };
     } else if page == 2 && matches!(section, Section::Files) {

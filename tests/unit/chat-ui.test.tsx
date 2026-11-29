@@ -23,17 +23,17 @@ it('copies fenced code without Markdown and offers response copy',async()=>{
 });
 it('pastes a clipboard image, previews it and toggles Artifact closed',async()=>{
  render(<ChatWorkspace />);
- const input=screen.getByLabelText('Pesan chat');
+ const input=screen.getByLabelText('Chat message');
  await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false));
  const file=new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'clipboard.png',{type:'image/png'});
  fireEvent.paste(input,{clipboardData:{items:[{kind:'file',getAsFile:()=>file}],getData:()=>''}});
  expect(await screen.findByAltText('clipboard.png')).toBeTruthy();
- expect((screen.getByLabelText('Kirim pesan') as HTMLButtonElement).disabled).toBe(false);
+ expect((screen.getByLabelText('Send message') as HTMLButtonElement).disabled).toBe(false);
  expect(screen.queryByPlaceholderText('Default CLI')).toBeNull();
- fireEvent.click(screen.getByLabelText('Tambah ke chat'));fireEvent.click(screen.getByLabelText('Lampirkan Artifact'));
- await screen.findByLabelText('Pilihan chat');
- fireEvent.click(screen.getByLabelText('Tutup pilihan'));
- await waitFor(()=>expect(screen.queryByLabelText('Pilihan chat')).toBeNull());
+ fireEvent.click(screen.getByLabelText('Add to chat'));fireEvent.click(screen.getByLabelText('Attach Artifact'));
+ await screen.findByLabelText('Chat options');
+ fireEvent.click(screen.getByLabelText('Close menu'));
+ await waitFor(()=>expect(screen.queryByLabelText('Chat options')).toBeNull());
 });
 it('retries the failed request snapshot rather than a subsequently edited draft',async()=>{
  const base=fetch;const bodies:Record<string,unknown>[]=[];
@@ -41,10 +41,10 @@ it('retries the failed request snapshot rather than a subsequently edited draft'
   if(url==='/api/ai/chat'&&options?.method==='POST'){bodies.push(JSON.parse(options.body as string));return bodies.length===1?new Response(JSON.stringify({error:'Synthetic timeout'}),{status:502}):new Response(JSON.stringify({message:'Recovered'}),{headers:{'Content-Type':'application/json'}});}
   return base(url,options);
  }));
- render(<ChatWorkspace/>);const input=screen.getByLabelText('Pesan chat');
+ render(<ChatWorkspace/>);const input=screen.getByLabelText('Chat message');
  await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false));
- fireEvent.change(input,{target:{value:'Original request'}});fireEvent.click(screen.getByLabelText('Kirim pesan'));
- const retry=await screen.findByText('Coba lagi');fireEvent.change(input,{target:{value:'Edited after failure'}});fireEvent.click(retry);
+ fireEvent.change(input,{target:{value:'Original request'}});fireEvent.click(screen.getByLabelText('Send message'));
+ const retry=await screen.findByText('Retry');fireEvent.change(input,{target:{value:'Edited after failure'}});fireEvent.click(retry);
  await waitFor(()=>expect(bodies).toHaveLength(2));expect(bodies[1]).toEqual(bodies[0]);
 });
 it('opens a persisted evidence snapshot instead of requesting current server logs',async()=>{
@@ -63,11 +63,11 @@ it('finishes local reveal without discarding an answer that already completed on
   if(url==='/api/ai/chat' && completed)return new Response(JSON.stringify({messages:[{role:'user',content:'Synthetic question'},{role:'assistant',content:answer}]}));
   return original(url,options);
  }));
- render(<ChatWorkspace />);const input=screen.getByLabelText('Pesan chat');
+ render(<ChatWorkspace />);const input=screen.getByLabelText('Chat message');
  await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false));
- fireEvent.change(input,{target:{value:'Synthetic question'}});fireEvent.click(screen.getByLabelText('Kirim pesan'));
- await screen.findByLabelText('Respons AI berjalan');fireEvent.click(screen.getByLabelText('Hentikan respons'));
- await waitFor(()=>expect(screen.queryByLabelText('Hentikan respons')).toBeNull());
- expect((await screen.findByLabelText('Respons AI')).textContent).toContain('Synthetic completed sentence.');
+ fireEvent.change(input,{target:{value:'Synthetic question'}});fireEvent.click(screen.getByLabelText('Send message'));
+ await screen.findByLabelText('AI response streaming');fireEvent.click(screen.getByLabelText('Stop response'));
+ await waitFor(()=>expect(screen.queryByLabelText('Stop response')).toBeNull());
+ expect((await screen.findByLabelText('AI response')).textContent).toContain('Synthetic completed sentence.');
  expect(calls).not.toContain('/api/ai/chat/cancel');
 });

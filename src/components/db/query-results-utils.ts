@@ -5,7 +5,7 @@
 
 export interface QueryResult {
   columns: string[];
-  rows: Record<string, any>[];
+  rows: Record<string, unknown>[];
   rowCount: number;
   totalRows?: number;
   truncated: boolean;
@@ -95,7 +95,7 @@ export function shouldShowExportButton(
  * Formats a cell value for display in the results table.
  * Handles null, undefined, objects, and long strings.
  */
-export function formatCellValue(value: any): string {
+export function formatCellValue(value: unknown): string {
   if (value === null) return 'NULL';
   if (value === undefined) return '';
   if (typeof value === 'object') {

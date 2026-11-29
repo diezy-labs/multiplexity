@@ -85,10 +85,10 @@ pub async fn complete(
                 ));
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(text(image, "content"))
-                    .map_err(|_| AppError::bad_request("Gambar tidak valid."))?;
+                    .map_err(|_| AppError::bad_request("Invalid image attachment."))?;
                 tokio::fs::write(&file, bytes)
                     .await
-                    .map_err(|_| AppError::internal("Gagal menulis lampiran gambar."))?;
+                    .map_err(|_| AppError::internal("Failed to write image attachment."))?;
                 temporary.0.push(file.clone());
                 args.extend(["--image".to_owned(), file.to_string_lossy().into_owned()]);
             }
@@ -103,13 +103,13 @@ pub async fn complete(
             let directory = cwd.join(".kiro/agents");
             tokio::fs::create_dir_all(&directory)
                 .await
-                .map_err(|_| AppError::internal("Workspace CLI tidak tersedia."))?;
+                .map_err(|_| AppError::internal("CLI workspace is unavailable."))?;
             let name = format!("multiplexity-{}", uuid::Uuid::new_v4());
             let file = directory.join(format!("{name}.json"));
             let policy = json!({"name":name,"description":"Multiplexity shared workspace","tools":if allow {vec!["@builtin"]} else {vec![]},"resources":[],"mcpServers":{},"includeMcpJson":false,"includePowers":false,"hooks":{},"permissions":{"rules":[]},"prompt":"Read AGENTS.md, rules.md, steering.md and applicable skills. Save deliverables under artifacts/. Never claim an action without execution evidence."});
             tokio::fs::write(&file, policy.to_string())
                 .await
-                .map_err(|_| AppError::internal("Kebijakan CLI tidak dapat ditulis."))?;
+                .map_err(|_| AppError::internal("Failed to write CLI policy."))?;
             temporary.0.push(file);
             args = [
                 "chat",
@@ -147,13 +147,13 @@ pub async fn complete(
             .await?;
             if !help.contains("--settings") {
                 return Err(AppError::bad_request(
-                    "Versi Antigravity belum mendukung --settings. Perbarui CLI.",
+                    "Antigravity version does not support --settings. Update the CLI.",
                 ));
             }
             let directory = cwd.join(".runtime");
             tokio::fs::create_dir_all(&directory)
                 .await
-                .map_err(|_| AppError::internal("Workspace CLI tidak tersedia."))?;
+                .map_err(|_| AppError::internal("CLI workspace is unavailable."))?;
             let file = directory.join(format!("agy-policy-{}.json", uuid::Uuid::new_v4()));
             let mut policy = json!({"toolPermission":if allow {"always-proceed"} else {"strict"}});
             if !connection.key.is_empty() {
@@ -161,7 +161,7 @@ pub async fn complete(
             }
             tokio::fs::write(&file, policy.to_string())
                 .await
-                .map_err(|_| AppError::internal("Kebijakan CLI tidak dapat ditulis."))?;
+                .map_err(|_| AppError::internal("Failed to write CLI policy."))?;
             temporary.0.push(file.clone());
             args = [
                 "--input-format",
@@ -182,7 +182,7 @@ pub async fn complete(
                 args.extend(["--effort".to_owned(), effort.to_owned()]);
             }
         }
-        _ => return Err(AppError::bad_request("Provider CLI tidak valid.")),
+        _ => return Err(AppError::bad_request("Invalid CLI provider.")),
     }
     if !model.is_empty() {
         args.extend(["--model".to_owned(), model.to_owned()]);
@@ -235,7 +235,7 @@ pub async fn complete(
                 .collect();
             if messages.is_empty() {
                 return Err(AppError::bad_request(
-                    "Codex tidak memberikan respons teks. Periksa login dan versi CLI.",
+                    "Codex did not return a text response. Check CLI login and version.",
                 ));
             }
             Ok(messages.join("\n\n"))
@@ -252,17 +252,17 @@ pub async fn complete(
                 .unwrap_or_default();
             if answer.is_empty() {
                 return Err(AppError::bad_request(
-                    "Antigravity tidak memberikan hasil. Periksa login dan kebijakan CLI.",
+                    "Antigravity returned no output. Check CLI login and policy.",
                 ));
             }
             Ok(answer)
         }
         _ => {
             let expression = regex::Regex::new("\u{1b}\\[[0-9;]*m")
-                .map_err(|_| AppError::internal("Pembersih output gagal."))?;
+                .map_err(|_| AppError::internal("Output sanitizer failed."))?;
             let answer = expression.replace_all(&output, "").trim().to_owned();
             if answer.is_empty() {
-                return Err(AppError::bad_request("CLI tidak memberikan respons teks."));
+                return Err(AppError::bad_request("CLI did not return a text response."));
             }
             Ok(answer)
         }

@@ -129,11 +129,11 @@ async fn toggle(
     let before = snapshot(&state, &user.id)?;
     let item = &before["apps"][&id];
     if item.is_null() {
-        return Err(AppError::not_found("Aplikasi Library tidak ditemukan."));
+        return Err(AppError::not_found("Library app not found."));
     }
     if input.enabled && item["ready"] != true {
         return Err(AppError::bad_request(
-            "Tambahkan atau aktifkan koneksi terlebih dahulu.",
+            "Add or enable a connection first.",
         ));
     }
     state.db.execute(

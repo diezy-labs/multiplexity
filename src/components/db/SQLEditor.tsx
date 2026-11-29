@@ -1,9 +1,10 @@
 'use client';
 
+import { Button } from '@/components/ui';
 import { useRef, useEffect, useCallback } from 'react';
 import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
-import { sql, MySQL, MariaSQL } from '@codemirror/lang-sql';
+import { sql, MySQL } from '@codemirror/lang-sql';
 import type { SQLNamespace } from '@codemirror/lang-sql';
 import { basicSetup } from 'codemirror';
 import { isRunQueryShortcut, getRunShortcutLabel, isDarkMode } from './sql-editor-utils';
@@ -246,7 +247,7 @@ export default function SQLEditor({
 
   return (
     <div
-      className="flex flex-col border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden"
+      className="flex flex-col border border-[var(--ui-border)] rounded-xl overflow-hidden bg-[var(--ui-surface)]"
       onKeyDown={handleKeyDown}
       data-testid="sql-editor"
     >
@@ -260,21 +261,22 @@ export default function SQLEditor({
       />
 
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-3 py-2 bg-gray-100 dark:bg-gray-800 border-t border-gray-300 dark:border-gray-600">
-        <span className="text-xs text-gray-500 dark:text-gray-400">
-          {shortcutLabel} to run • Block/select query yang ingin dijalankan
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-t border-[var(--ui-border)]">
+        <span className="text-xs text-[var(--ui-text-muted)]">
+          {shortcutLabel} to run • Highlight/select query to execute
         </span>
-        <button
+        <Button
           type="button"
+          variant="primary"
+          size="sm"
           onMouseDown={(e) => e.preventDefault()} // Prevent stealing focus from editor so selection stays
           onClick={handleRun}
           disabled={disabled}
-          className="px-4 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50 rounded-md transition-colors"
           data-testid="sql-editor-run-btn"
           aria-label="Run Query"
         >
           Run Query
-        </button>
+        </Button>
       </div>
     </div>
   );

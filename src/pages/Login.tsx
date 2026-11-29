@@ -1,5 +1,6 @@
 'use client';
 import BrandMark from '@/components/BrandMark';
+import { Button, Card } from '@/components/ui';
 
 import { useState, useEffect, FormEvent } from 'react';
 import { signIn } from '@/client/auth';
@@ -19,7 +20,7 @@ export default function LoginPage() {
       .then(async response => {
         if (response.ok) setSetupRequired((await response.json()).setupRequired);
       })
-      .catch(() => setError('Tidak dapat memeriksa konfigurasi awal. Buka ulang halaman.'))
+      .catch(() => setError('Unable to check initial configuration. Reload the page.'))
       .finally(() => setCheckingSetup(false));
   }, []);
 
@@ -36,7 +37,7 @@ export default function LoginPage() {
           body: JSON.stringify({ username, password }),
         });
         if (!response.ok) {
-          setError((await response.json()).error || 'Gagal membuat akun');
+          setError((await response.json()).error || 'Failed to create account');
           if (response.status === 409) setSetupRequired(false);
           return;
         }
@@ -49,38 +50,38 @@ export default function LoginPage() {
       });
 
       if (result?.error) {
-        setError('Username atau password salah');
+        setError('Invalid username or password');
       } else {
         const callback=new URLSearchParams(window.location.search).get('callbackUrl')||'/';
         const target=new URL(callback,window.location.origin);
         navigate(target.origin===window.location.origin?target.pathname+target.search:'/');
       }
     } catch {
-      setError('Username atau password salah');
+      setError('Invalid username or password');
     } finally {
       setIsLoading(false);
     }
   }
 
   return (
-    <div className="min-h-dvh flex items-center justify-center bg-gray-100 dark:bg-gray-900 px-4">
-      <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-lg shadow-lg p-8">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 text-center mb-6">
+    <div className="min-h-dvh flex items-center justify-center bg-[var(--ui-canvas)] text-[var(--ui-text)] px-4">
+      <Card as="div" className="w-full max-w-md p-8 shadow-lg">
+        <h1 className="text-2xl font-bold text-center tracking-tight mb-6">
           <span className="inline-flex items-center gap-3"><BrandMark size={40} />Multiplexity</span>
         </h1>
 
         {setupRequired && (
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-5">
-            Buat akun lokal untuk perangkat ini. Gunakan username 3–64 karakter
-            (huruf, angka, titik, garis bawah, atau tanda minus) dan password minimal 12 karakter.
+          <p className="text-sm text-[var(--ui-text-muted)] mb-5">
+            Create a local account for this device. Use a 3–64 character username
+            (letters, numbers, dots, underscores, or hyphens) and a password of at least 12 characters.
           </p>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="username"
-              className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              className="block text-sm font-medium mb-1.5"
             >
               Username
             </label>
@@ -91,8 +92,8 @@ export default function LoginPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="Masukkan username"
+              className="ui-field w-full"
+              placeholder="Enter username"
               disabled={isLoading}
             />
           </div>
@@ -100,7 +101,7 @@ export default function LoginPage() {
           <div>
             <label
               htmlFor="password"
-              className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              className="block text-sm font-medium mb-1.5"
             >
               Password
             </label>
@@ -113,8 +114,8 @@ export default function LoginPage() {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-md text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              placeholder="Masukkan password"
+              className="ui-field w-full"
+              placeholder="Enter password"
               disabled={isLoading}
             />
           </div>
@@ -122,21 +123,22 @@ export default function LoginPage() {
           {error && (
             <div
               role="alert"
-              className="text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-md px-3 py-2"
+              className="text-xs rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] px-3 py-2"
             >
               {error}
             </div>
           )}
 
-          <button
+          <Button
             type="submit"
+            variant="primary"
             disabled={isLoading || checkingSetup}
-            className="w-full py-2 px-4 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 disabled:cursor-not-allowed text-white font-medium rounded-md transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-white dark:focus:ring-offset-gray-800"
+            className="w-full justify-center"
           >
-            {checkingSetup ? 'Memeriksa konfigurasi...' : isLoading ? 'Memproses...' : setupRequired ? 'Buat Akun & Masuk' : 'Login'}
-          </button>
+            {checkingSetup ? 'Checking configuration…' : isLoading ? 'Signing in…' : setupRequired ? 'Create Account & Sign In' : 'Sign In'}
+          </Button>
         </form>
-      </div>
+      </Card>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Plug, Power, Server, Trash2, XCircle } from 'lucide-react';
 import Select from '@/components/Select';
+import { AppIcon, Checkbox } from '@/components/ui';
 
 type ConnectorKind = 'bamboo' | 'sonarqube' | 'jira' | 'bitbucket' | 'ghes' | 'checkmarx' | 'confluent';
 
@@ -40,9 +40,11 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpLabel, setMcpLabel] = useState('');
-  const [mcpTransport, setMcpTransport] = useState<'http' | 'stdio'>('http');
+  const [mcpTransport, setMcpTransport] = useState<'http'>('http');
   const [mcpTarget, setMcpTarget] = useState('');
   const [mcpToken, setMcpToken] = useState('');
+  const [mcpCaPem, setMcpCaPem] = useState('');
+  const [mcpInsecureTls, setMcpInsecureTls] = useState(false);
 
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,18 +74,18 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: editing?.id, kind, label, baseUrl, token, insecureTls: scm ? false : insecureTls,
-          caPem: scm && (removeCa || caPem.trim()) ? (removeCa ? '' : caPem) : undefined,
+          id: editing?.id, kind, label, baseUrl, token, insecureTls,
+          caPem: removeCa || caPem.trim() ? (removeCa ? '' : caPem) : undefined,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan konektor.');
+      if (!res.ok) throw new Error(data.error || 'Failed to save connector.');
       resetConnector();
-      setMessage('Konektor tersimpan terenkripsi.');
+      setMessage('Connector saved encrypted.');
       await load();
       window.dispatchEvent(new Event("library-apps-changed"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Gagal menyimpan konektor.');
+      setMessage(err instanceof Error ? err.message : 'Failed to save connector.');
     } finally {
       setBusy(false);
     }
@@ -114,12 +116,12 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
     try {
       const res = await fetch(`/api/connectors/${encodeURIComponent(id)}/test`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Uji koneksi gagal.');
+      if (!res.ok) throw new Error(data.error || 'Connection test failed.');
       setMessage(`${data.message}${data.version ? ` (v${data.version})` : ''}`);
       await load();
       window.dispatchEvent(new Event("library-apps-changed"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Uji koneksi gagal.');
+      setMessage(err instanceof Error ? err.message : 'Connection test failed.');
     } finally {
       setBusy(false);
     }
@@ -134,11 +136,11 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !conn.enabled }),
       });
-      if (!response.ok) throw new Error((await response.json()).error || 'Status konektor gagal diperbarui.');
+      if (!response.ok) throw new Error((await response.json()).error || 'Failed to update connector status.');
       await load();
       window.dispatchEvent(new Event("library-apps-changed"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Status konektor gagal diperbarui.');
+      setMessage(err instanceof Error ? err.message : 'Failed to update connector status.');
     } finally {
       setBusy(false);
     }
@@ -163,18 +165,27 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
       const res = await fetch('/api/mcp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: mcpLabel, transport: mcpTransport, target: mcpTarget, token: mcpToken }),
+        body: JSON.stringify({
+          label: mcpLabel,
+          transport: mcpTransport,
+          target: mcpTarget,
+          token: mcpToken,
+          caPem: mcpCaPem.trim() || undefined,
+          insecureTls: mcpInsecureTls,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan MCP.');
+      if (!res.ok) throw new Error(data.error || 'Failed to save MCP server.');
       setMcpLabel('');
       setMcpTarget('');
       setMcpToken('');
-      setMessage('Server MCP read-only tersimpan.');
+      setMcpCaPem('');
+      setMcpInsecureTls(false);
+      setMessage('Read-only MCP server saved.');
       await load();
       window.dispatchEvent(new Event("library-apps-changed"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Gagal menyimpan MCP.');
+      setMessage(err instanceof Error ? err.message : 'Failed to save MCP server.');
     } finally {
       setBusy(false);
     }
@@ -186,12 +197,12 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
     try {
       const res = await fetch(`/api/mcp/${encodeURIComponent(id)}/probe`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Probe MCP gagal.');
+      if (!res.ok) throw new Error(data.error || 'MCP probe failed.');
       setMessage(`MCP ${data.status} (${(data.tools || []).length} tools)`);
       await load();
       window.dispatchEvent(new Event("library-apps-changed"));
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Probe MCP gagal.');
+      setMessage(err instanceof Error ? err.message : 'MCP probe failed.');
     } finally {
       setBusy(false);
     }
@@ -211,11 +222,11 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
   return (
     <div className="space-y-5 text-xs">
       {!onlyMcp && <form id="enterprise-connector-form" onSubmit={(e) => void saveConnector(e)} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2.5">
-        <div className="font-semibold">{editing ? 'Edit profil ' + (kind === 'ghes' ? 'GitHub Enterprise' : 'Bitbucket Data Center') : 'Konektor Enterprise (Token Terenkripsi Lokal)'}</div>
+        <div className="font-semibold">{editing ? 'Edit ' + (kind === 'ghes' ? 'GitHub Enterprise' : 'Bitbucket Data Center') + ' profile' : 'Enterprise Connectors (Encrypted Local Tokens)'}</div>
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
-            Jenis
-            <Select value={kind} disabled={!!editing} onChange={(e) => setKind(e.target.value as ConnectorKind)} aria-label="Jenis konektor">
+            Type
+            <Select value={kind} disabled={!!editing} onChange={(e) => setKind(e.target.value as ConnectorKind)} aria-label="Connector type">
               {(!kinds || kinds.includes("bamboo")) && <option value="bamboo">Bamboo Data Center</option>}
               {(!kinds || kinds.includes("sonarqube")) && <option value="sonarqube">SonarQube Server</option>}
               {(!kinds || kinds.includes("jira")) && <option value="jira">Jira Data Center</option>}
@@ -235,53 +246,51 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
           <input className="ui-field w-full mt-1 font-mono" required value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={kind === 'bitbucket' ? 'https://git.internal/bitbucket' : 'https://host.internal'} />
         </label>
         <label className="block">
-          {kind === 'bitbucket' ? 'Personal HTTP access token (PAT)' : 'Token Akses'}
-          <input className="ui-field w-full mt-1 font-mono" type="password" autoComplete="new-password" required={!editing || editing.baseUrl !== baseUrl.trim()} value={token} onChange={(e) => setToken(e.target.value)} placeholder={editing ? 'Kosongkan untuk mempertahankan token' : undefined} />
+          {kind === 'bitbucket' ? 'Personal HTTP access token (PAT)' : 'Access Token'}
+          <input className="ui-field w-full mt-1 font-mono" type="password" autoComplete="new-password" required={!editing || editing.baseUrl !== baseUrl.trim()} value={token} onChange={(e) => setToken(e.target.value)} placeholder={editing ? 'Leave blank to keep token' : undefined} />
         </label>
-        {scm ? <>
-          <p className="opacity-80">{kind === 'bitbucket' ? 'Gunakan base URL HTTPS Bitbucket (termasuk path instalasi) dan PAT personal dengan izin Repository read. Aktifkan satu profil Bitbucket untuk Code Review.' : 'Gunakan origin HTTPS dan token dengan izin baca Pull requests, Checks, dan Commit statuses untuk repo yang direview.'}</p>
-          <label className="block">CA perusahaan (PEM, opsional)
-            <textarea className="ui-field w-full mt-1 font-mono" rows={3} maxLength={32768} value={caPem} disabled={removeCa}
-              placeholder={editing?.hasCa ? 'Kosongkan untuk mempertahankan CA' : '-----BEGIN CERTIFICATE-----'}
-              onChange={(event) => setCaPem(event.target.value)} />
-          </label>
-          {editing?.hasCa && <label className="flex items-center gap-2"><input type="checkbox" checked={removeCa} onChange={event => setRemoveCa(event.target.checked)} />Hapus CA tambahan</label>}
-        </> : <label className="inline-flex items-center gap-2">
-          <input type="checkbox" checked={insecureTls} onChange={(e) => setInsecureTls(e.target.checked)} />
-          <span>Izinkan sertifikat TLS lab/internal</span>
-        </label>}
+        {scm && (
+          <p className="text-[var(--ui-text-muted)]">{kind === 'bitbucket' ? 'Use the Bitbucket HTTPS base URL (including install path) and a personal PAT with Repository read permission. Enable one Bitbucket profile for Code Review.' : 'Use an HTTPS origin and token with read permission for Pull requests, Checks, and Commit statuses on reviewed repositories.'}</p>
+        )}
+        <label className="block">Enterprise CA (PEM, optional)
+          <textarea className="ui-field ui-textarea w-full mt-1 font-mono" rows={3} maxLength={32768} value={caPem} disabled={removeCa}
+            placeholder={editing?.hasCa ? 'Leave blank to keep CA' : '-----BEGIN CERTIFICATE-----'}
+            onChange={(event) => setCaPem(event.target.value)} />
+        </label>
+        {editing?.hasCa && <Checkbox size="sm" checked={removeCa} onCheckedChange={setRemoveCa} label="Remove custom CA" />}
+        {!scm && <Checkbox size="sm" checked={insecureTls} onCheckedChange={setInsecureTls} label="Allow lab/internal TLS certificates" />}
         <div className="flex gap-2">
-          <button type="submit" className="ui-button" disabled={busy}>{editing ? 'Simpan Perubahan' : 'Simpan Konektor'}</button>
-          {editing && <button type="button" className="ui-button" onClick={resetConnector}>Batal</button>}
+          <button type="submit" className="ui-button" disabled={busy}>{editing ? 'Save Changes' : 'Save Connector'}</button>
+          {editing && <button type="button" className="ui-button" onClick={resetConnector}>Cancel</button>}
         </div>
       </form>}
 
-      {message && <p role="status" className="opacity-85">{message}</p>}
+      {message && <p role="status" className="text-[var(--ui-text-muted)]">{message}</p>}
 
       <div className="space-y-2">
         {connectors.filter(c => !kinds || kinds.includes(c.kind)).map((c) => (
           <div key={c.id} className="rounded-xl border border-[var(--ui-border)] p-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="font-semibold flex items-center gap-1.5">
-                <Plug size={13} aria-hidden="true" />
+                <AppIcon name="connectors" size={13} />
                 <span>{c.label}</span>
-                <span className="opacity-65">({c.kind})</span>
-                {c.lastStatus === 'ok' && <CheckCircle2 size={13} className="text-emerald-500" aria-hidden="true" />}
-                {(c.lastStatus === 'error' || c.lastStatus === 'denied') && <XCircle size={13} className="text-red-500" aria-hidden="true" />}
+                <span className="text-[var(--ui-text-muted)]">({c.kind})</span>
+                {c.lastStatus === 'ok' && <AppIcon name="check-circle" size={13} className="text-[var(--ui-success-fg)]" />}
+                {(c.lastStatus === 'error' || c.lastStatus === 'denied') && <AppIcon name="stop-circle" size={13} className="text-[var(--ui-danger-fg)]" />}
               </div>
-              <div className="font-mono opacity-70 mt-0.5">{c.baseUrl}</div>
-              <div className="opacity-70 mt-0.5">
-                {c.enabled ? 'Aktif' : 'Nonaktif'} · {c.lastStatus}{c.lastVersion ? ` · v${c.lastVersion}` : ''}
+              <div className="font-mono text-[var(--ui-text-muted)] mt-0.5">{c.baseUrl}</div>
+              <div className="text-[var(--ui-text-muted)] mt-0.5">
+                {c.enabled ? 'Enabled' : 'Disabled'} · {c.lastStatus}{c.lastVersion ? ` · v${c.lastVersion}` : ''}
               </div>
             </div>
             <div className="flex items-center gap-1.5">
-              {(c.kind === 'ghes' || c.kind === 'bitbucket') && <button type="button" className="ui-button" disabled={busy} onClick={() => editScm(c)}>Edit</button>}
-              <button type="button" className="ui-button" disabled={busy || !c.enabled} onClick={() => void testConn(c.id)}>Uji</button>
-              <button type="button" className="icon-action" disabled={busy} aria-label={c.enabled ? 'Nonaktifkan konektor' : 'Aktifkan konektor'} onClick={() => void toggle(c)}>
-                <Power size={14} aria-hidden="true" />
+              <button type="button" className="ui-button" disabled={busy} onClick={() => editScm(c)}>Edit</button>
+              <button type="button" className="ui-button" disabled={busy || !c.enabled} onClick={() => void testConn(c.id)}>Test</button>
+              <button type="button" className="icon-action" disabled={busy} aria-label={c.enabled ? 'Disable connector' : 'Enable connector'} onClick={() => void toggle(c)}>
+                <AppIcon name="activity" size={14} />
               </button>
-              <button type="button" className="icon-action" disabled={busy} aria-label="Hapus konektor" onClick={() => void remove(c.id)}>
-                <Trash2 size={14} aria-hidden="true" />
+              <button type="button" className="icon-action" disabled={busy} aria-label="Delete connector" onClick={() => void remove(c.id)}>
+                <AppIcon name="trash" size={14} />
               </button>
             </div>
           </div>
@@ -289,7 +298,7 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
       </div>
 
       {(!kinds || onlyMcp) && <form onSubmit={(e) => void saveMcp(e)} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2.5">
-        <div className="font-semibold">MCP Read-Only Server (Ekstensi Internal)</div>
+        <div className="font-semibold">Read-Only MCP Server (Internal Extensions)</div>
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
             Label
@@ -297,21 +306,25 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
           </label>
           <label className="block">
             Transport
-            <Select value={mcpTransport} onChange={(e) => setMcpTransport(e.target.value as 'http' | 'stdio')} aria-label="Transport MCP">
+            <Select value={mcpTransport} onChange={(e) => setMcpTransport(e.target.value as 'http')} aria-label="MCP Transport">
               <option value="http">Streamable HTTP</option>
-              <option value="stdio">Local stdio</option>
             </Select>
           </label>
         </div>
         <label className="block">
-          Endpoint URL / Command
+          Endpoint URL
           <input className="ui-field w-full mt-1 font-mono" required value={mcpTarget} onChange={(e) => setMcpTarget(e.target.value)} placeholder="https://mcp.internal/rpc" />
         </label>
         <label className="block">
-          Bearer Token (Opsional)
+          Bearer Token (Optional)
           <input className="ui-field w-full mt-1 font-mono" type="password" value={mcpToken} onChange={(e) => setMcpToken(e.target.value)} />
         </label>
-        <button type="submit" className="ui-button" disabled={busy}>Tambah MCP</button>
+        <label className="block">
+          Enterprise CA (PEM, Optional)
+          <textarea className="ui-field ui-textarea w-full mt-1 font-mono" rows={2} maxLength={32768} value={mcpCaPem} onChange={(e) => setMcpCaPem(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" />
+        </label>
+        <Checkbox size="sm" checked={mcpInsecureTls} onCheckedChange={setMcpInsecureTls} label="Allow lab/internal TLS certificates (MCP HTTP)" />
+        <button type="submit" className="ui-button" disabled={busy}>Add MCP</button>
       </form>}
 
       {mcpServers.length > 0 && (
@@ -320,17 +333,17 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
             <div key={m.id} className="rounded-xl border border-[var(--ui-border)] p-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="font-semibold flex items-center gap-1.5">
-                  <Server size={13} aria-hidden="true" />
+                  <AppIcon name="capacity" size={13} />
                   <span>{m.label}</span>
-                  <span className="opacity-65">({m.transport} · read-only)</span>
+                  <span className="text-[var(--ui-text-muted)]">({m.transport} · read-only)</span>
                 </div>
-                <div className="font-mono opacity-70">{m.target}</div>
-                <div className="opacity-70">Status: {m.lastStatus} · Tools: {m.tools.length}</div>
+                <div className="font-mono text-[var(--ui-text-muted)]">{m.target}</div>
+                <div className="text-[var(--ui-text-muted)]">Status: {m.lastStatus} · Tools: {m.tools.length}</div>
               </div>
               <div className="flex items-center gap-1.5">
                 <button type="button" className="ui-button" disabled={busy} onClick={() => void probeMcp(m.id)}>Probe</button>
-                <button type="button" className="icon-action" aria-label="Hapus MCP" onClick={() => void removeMcp(m.id)}>
-                  <Trash2 size={14} aria-hidden="true" />
+                <button type="button" className="icon-action" aria-label="Delete MCP" onClick={() => void removeMcp(m.id)}>
+                  <AppIcon name="trash" size={14} />
                 </button>
               </div>
             </div>

@@ -216,7 +216,7 @@ async fn auth_action(
         (_, "/api/auth/hello" | "/api/auth/reset-password") => {
             return Err(AppError::new(
                 StatusCode::GONE,
-                "Windows Hello dinonaktifkan. Gunakan password akun.",
+                "Windows Hello is disabled. Use your account password.",
             ));
         }
         _ => {}
@@ -238,11 +238,11 @@ async fn auth_action(
             || !valid_password(password)
         {
             return Err(AppError::bad_request(
-                "Username 3–64 karakter; password minimal 12 karakter dan maksimal 72 byte.",
+                "Username must be 3–64 characters; password must be 12–72 bytes.",
             ));
         }
         if state.db.one("SELECT id FROM users LIMIT 1", &[])?.is_some() {
-            return Err(AppError::new(StatusCode::CONFLICT, "Akun sudah dibuat"));
+            return Err(AppError::new(StatusCode::CONFLICT, "Account already exists"));
         }
         let password = password.to_owned();
         let encoded = tokio::task::spawn_blocking(move || bcrypt::hash(password, 12))
@@ -251,7 +251,7 @@ async fn auth_action(
             .map_err(|_| AppError::internal("Password operation failed"))?;
         let changed=state.db.execute("INSERT INTO users(username,password_hash) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM users)",&[json!(username),json!(encoded)])?;
         if changed != 1 {
-            return Err(AppError::new(StatusCode::CONFLICT, "Akun sudah dibuat"));
+            return Err(AppError::new(StatusCode::CONFLICT, "Account already exists"));
         }
         return Ok((StatusCode::CREATED, Json(json!({"success":true}))).into_response());
     }

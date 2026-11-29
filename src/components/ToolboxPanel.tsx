@@ -1,22 +1,35 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Copy } from 'lucide-react';
 import ChangePreview from '@/components/ChangePreview';
-import { decodeJwtOffline, filterLinesWithRegex, formatJsonText } from '@/lib/toolbox/utils';
+import Select from '@/components/Select';
+import { AppIcon, Badge, Button, Card, PanelTabs } from '@/components/ui';
+import {
+  convertEpochOffline,
+  decodeJwtOffline,
+  filterLinesWithRegex,
+  formatJsonText,
+  transformEncodingOffline,
+  type EncodeMode,
+} from '@/lib/toolbox/utils';
 
 export default function ToolboxPanel() {
-  const [tool, setTool] = useState<'json' | 'jwt' | 'regex' | 'diff'>('json');
+  const [tool, setTool] = useState<'json' | 'jwt' | 'regex' | 'diff' | 'epoch' | 'encode'>('json');
   const [jsonIn, setJsonIn] = useState('');
   const [jwtIn, setJwtIn] = useState('');
   const [regexPat, setRegexPat] = useState('');
   const [regexText, setRegexText] = useState('');
   const [diffBefore, setDiffBefore] = useState('');
   const [diffAfter, setDiffAfter] = useState('');
+  const [epochIn, setEpochIn] = useState('');
+  const [encodeIn, setEncodeIn] = useState('');
+  const [encodeMode, setEncodeMode] = useState<EncodeMode>('base64-encode');
   const [copied, setCopied] = useState(false);
 
   const jsonResult = useMemo(() => formatJsonText(jsonIn), [jsonIn]);
   const jwtResult = useMemo(() => (jwtIn.trim() ? decodeJwtOffline(jwtIn) : {}), [jwtIn]);
   const regexResult = useMemo(() => filterLinesWithRegex(regexText, regexPat), [regexText, regexPat]);
+  const epochResult = useMemo(() => convertEpochOffline(epochIn), [epochIn]);
+  const encodeResult = useMemo(() => transformEncodingOffline(encodeIn, encodeMode), [encodeIn, encodeMode]);
 
   function copyOutput(text: string) {
     if (!text) return;
@@ -27,51 +40,46 @@ export default function ToolboxPanel() {
   }
 
   return (
-    <div className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 space-y-3 overflow-auto">
+    <Card as="section" className="p-4 space-y-3 overflow-auto">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Offline Toolbox" className="panel-tabs">
-          {([
-            ['json', 'JSON'],
-            ['jwt', 'JWT'],
-            ['regex', 'Regex'],
-            ['diff', 'Diff'],
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tool === id}
-              className="panel-tab text-xs"
-              onClick={() => setTool(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className="text-[11px] opacity-65">Offline · Zero network</span>
+        <PanelTabs
+          ariaLabel="Offline Toolbox"
+          size="sm"
+          value={tool}
+          onChange={setTool}
+          tabs={[
+            { id: 'json', label: 'JSON' },
+            { id: 'jwt', label: 'JWT' },
+            { id: 'regex', label: 'Regex' },
+            { id: 'diff', label: 'Diff' },
+            { id: 'epoch', label: 'Epoch' },
+            { id: 'encode', label: 'Encode' },
+          ]}
+        />
+        <Badge dot tone="success">Offline · Zero network</Badge>
       </div>
 
       {tool === 'json' && (
         <div className="grid gap-3 md:grid-cols-2 text-xs">
           <textarea
-            className="ui-field h-72 font-mono"
+            className="ui-field ui-textarea h-72 font-mono"
             value={jsonIn}
             onChange={(e) => setJsonIn(e.target.value)}
-            placeholder="Tempel JSON atau nested JSON string…"
-            aria-label="Input JSON"
+            placeholder="Paste JSON or a nested JSON string…"
+            aria-label="JSON input"
           />
           <div className="space-y-2 min-w-0">
             <div className="flex items-center justify-between">
-              <span className={jsonResult.error ? 'text-red-500' : 'opacity-70'}>
-                {jsonResult.error || 'Hasil format'}
+              <span className={jsonResult.error ? 'text-[var(--ui-danger-fg)]' : 'opacity-70'}>
+                {jsonResult.error || 'Formatted output'}
               </span>
-              <button
-                type="button"
-                className="ui-button inline-flex items-center gap-1"
+              <Button
+                size="sm"
+                leadingIcon={<AppIcon name={copied ? 'check' : 'copy'} size={12} />}
                 onClick={() => copyOutput(jsonResult.output)}
               >
-                <Copy size={12} aria-hidden="true" /> {copied ? 'Tersalin' : 'Salin'}
-              </button>
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
             </div>
             <pre className="h-64 overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-hover)] p-3 font-mono whitespace-pre-wrap">
               {jsonResult.output}
@@ -83,13 +91,13 @@ export default function ToolboxPanel() {
       {tool === 'jwt' && (
         <div className="space-y-3 text-xs">
           <textarea
-            className="ui-field w-full h-24 font-mono"
+            className="ui-field ui-textarea w-full h-24 font-mono"
             value={jwtIn}
             onChange={(e) => setJwtIn(e.target.value)}
-            placeholder="Tempel JWT (header.payload.signature)…"
-            aria-label="Input JWT"
+            placeholder="Paste JWT (header.payload.signature)…"
+            aria-label="JWT input"
           />
-          {jwtResult.error && <p className="text-red-500">{jwtResult.error}</p>}
+          {jwtResult.error && <p className="text-[var(--ui-danger-fg)]">{jwtResult.error}</p>}
           {(jwtResult.header || jwtResult.payload) && (
             <div className="grid gap-3 md:grid-cols-2">
               <pre className="rounded-xl border border-[var(--ui-border)] bg-[var(--ui-hover)] p-3 font-mono overflow-auto max-h-60">
@@ -109,17 +117,17 @@ export default function ToolboxPanel() {
             className="ui-field w-full font-mono"
             value={regexPat}
             onChange={(e) => setRegexPat(e.target.value)}
-            placeholder="Pola regex (contoh: ERROR|timeout|Bearer\s+\S+)"
-            aria-label="Pola regex"
+            placeholder="Regex pattern (e.g. ERROR|timeout|Bearer\s+\S+)"
+            aria-label="Regex pattern"
           />
-          {regexResult.error && <p className="text-red-500">{regexResult.error}</p>}
+          {regexResult.error && <p className="text-[var(--ui-danger-fg)]">{regexResult.error}</p>}
           <div className="grid gap-3 md:grid-cols-2">
             <textarea
-              className="ui-field h-60 font-mono"
+              className="ui-field ui-textarea h-60 font-mono"
               value={regexText}
               onChange={(e) => setRegexText(e.target.value)}
-              placeholder="Tempel baris log…"
-              aria-label="Log untuk filter regex"
+              placeholder="Paste log lines…"
+              aria-label="Logs for regex filtering"
             />
             <pre className="h-60 overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-hover)] p-3 font-mono whitespace-pre-wrap">
               {regexResult.matches.join('\n')}
@@ -132,23 +140,80 @@ export default function ToolboxPanel() {
         <div className="space-y-3 text-xs">
           <div className="grid gap-3 md:grid-cols-2">
             <textarea
-              className="ui-field h-36 font-mono"
+              className="ui-field ui-textarea h-36 font-mono"
               value={diffBefore}
               onChange={(e) => setDiffBefore(e.target.value)}
-              placeholder="Teks sebelum…"
-              aria-label="Teks sebelum"
+              placeholder="Original text…"
+              aria-label="Original text"
             />
             <textarea
-              className="ui-field h-36 font-mono"
+              className="ui-field ui-textarea h-36 font-mono"
               value={diffAfter}
               onChange={(e) => setDiffAfter(e.target.value)}
-              placeholder="Teks sesudah…"
-              aria-label="Teks sesudah"
+              placeholder="Modified text…"
+              aria-label="Modified text"
             />
           </div>
           <ChangePreview before={diffBefore} after={diffAfter} />
         </div>
       )}
-    </div>
+
+      {tool === 'epoch' && (
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="ui-field flex-1 min-w-[220px] font-mono"
+              value={epochIn}
+              onChange={(e) => setEpochIn(e.target.value)}
+              placeholder="Epoch seconds/ms (e.g. 1764374400) or ISO date…"
+              aria-label="Epoch or ISO timestamp"
+            />
+            <Button size="sm" onClick={() => setEpochIn(String(Math.floor(Date.now() / 1000)))}>
+              Now
+            </Button>
+          </div>
+          {epochResult.error && <p className="text-[var(--ui-danger-fg)]">{epochResult.error}</p>}
+          {epochResult.iso && (
+            <div className="grid gap-2 sm:grid-cols-2 rounded-xl border border-[var(--ui-border)] bg-[var(--ui-hover)] p-3 font-mono">
+              <div><span className="opacity-70">ISO 8601:</span> {epochResult.iso}</div>
+              <div><span className="opacity-70">UTC:</span> {epochResult.utc}</div>
+              <div><span className="opacity-70">Local:</span> {epochResult.local}</div>
+              <div><span className="opacity-70">Seconds / ms:</span> {epochResult.seconds} / {epochResult.millis}</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tool === 'encode' && (
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Select value={encodeMode} onChange={(e) => setEncodeMode(e.target.value as EncodeMode)} aria-label="Encoding transform mode">
+              <option value="base64-encode">Base64 Encode</option>
+              <option value="base64-decode">Base64 Decode</option>
+              <option value="url-encode">URL Encode</option>
+              <option value="url-decode">URL Decode</option>
+              <option value="html-escape">HTML Escape</option>
+              <option value="html-unescape">HTML Unescape</option>
+            </Select>
+            <Button size="sm" leadingIcon={<AppIcon name={copied ? 'check' : 'copy'} size={12} />} onClick={() => copyOutput(encodeResult.output)}>
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+          {encodeResult.error && <p className="text-[var(--ui-danger-fg)]">{encodeResult.error}</p>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <textarea
+              className="ui-field ui-textarea h-44 font-mono"
+              value={encodeIn}
+              onChange={(e) => setEncodeIn(e.target.value)}
+              placeholder="Paste text to encode/decode…"
+              aria-label="Encode decode input"
+            />
+            <pre className="h-44 overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-hover)] p-3 font-mono whitespace-pre-wrap">
+              {encodeResult.output}
+            </pre>
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

@@ -31,7 +31,7 @@ impl PullRef {
             || self.number == 0
             || self.number > i64::MAX as u64
         {
-            return Err(AppError::bad_request("Identitas pull request tidak valid."));
+            return Err(AppError::bad_request("Invalid pull request identifier."));
         }
         Ok(self)
     }
@@ -40,7 +40,7 @@ impl PullRef {
         let url = strict_url(input)?;
         if url.origin() != base.origin() {
             return Err(AppError::bad_request(
-                "Host PR berada di luar profil GitHub Enterprise.",
+                "PR host is outside the configured GitHub Enterprise profile.",
             ));
         }
         let segments: Vec<_> = url
@@ -87,7 +87,7 @@ impl PullRef {
 }
 
 pub(super) fn strict_url(input: &str) -> Result<Url, AppError> {
-    let invalid = || AppError::bad_request("URL SCM harus HTTPS tanpa kredensial.");
+    let invalid = || AppError::bad_request("SCM URL must use HTTPS without credentials.");
     let input = input.trim();
     let authority = input
         .strip_prefix("https://")
@@ -175,7 +175,7 @@ impl Pull {
         if !sha(head) || !sha(base_sha) || raw["number"].as_u64() != Some(reference.number) {
             return Err(AppError::new(
                 axum::http::StatusCode::BAD_GATEWAY,
-                "Revisi PR dari GitHub tidak valid.",
+                "Invalid PR revision from GitHub.",
             ));
         }
         let list = |field: &str, key: &str| {

@@ -51,18 +51,27 @@ impl Store {
             .execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
             .map_err(db_error)?;
         connection
-            .execute_batch(include_str!("../../../src/lib/db/schema.sql"))
+            .execute_batch(include_str!("schema.sql"))
             .map_err(db_error)?;
         for (table, column, definition) in [
             ("users", "auth_version", "INTEGER NOT NULL DEFAULT 0"),
             ("ai_connections", "endpoint", "TEXT NOT NULL DEFAULT ''"),
             ("ai_connections", "profile_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("vms", "user_id", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "auth_type", "TEXT NOT NULL DEFAULT 'password'"),
+            ("vms", "private_key_encrypted", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "private_key_iv", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "private_key_auth_tag", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "passphrase_encrypted", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "passphrase_iv", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "passphrase_auth_tag", "TEXT NOT NULL DEFAULT ''"),
             (
                 "database_connections",
                 "user_id",
                 "TEXT NOT NULL DEFAULT ''",
             ),
+            ("database_connections", "ssl_mode", "TEXT NOT NULL DEFAULT ''"),
+            ("openshift_clusters", "ca_pem", "TEXT NOT NULL DEFAULT ''"),
         ] {
             let mut query = connection
                 .prepare(&format!("PRAGMA table_info('{table}')"))
@@ -227,6 +236,13 @@ impl Store {
             connection.execute("ALTER TABLE pilot_connectors ADD COLUMN ghes_ca_pem TEXT NOT NULL DEFAULT ''", [])
                 .map_err(db_error)?;
         }
+        let has_mcp_ca = connection
+            .prepare("SELECT ca_pem FROM mcp_servers LIMIT 0")
+            .is_ok();
+        if !has_mcp_ca {
+            connection.execute("ALTER TABLE mcp_servers ADD COLUMN ca_pem TEXT NOT NULL DEFAULT ''", [])
+                .map_err(db_error)?;
+        }
         connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS library_skill_state(
                 user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -245,8 +261,19 @@ impl Store {
                 auth_tag TEXT NOT NULL,
                 updated_at INTEGER NOT NULL,
                 PRIMARY KEY(user_id, profile_key, section_key)
-            );"
+            );
+            CREATE TABLE IF NOT EXISTS ssh_host_keys(
+                vm_id TEXT PRIMARY KEY REFERENCES vms(id) ON DELETE CASCADE,
+                fingerprint TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS query_history_conn_idx ON query_history(connection_id, executed_at DESC);"
         ).map_err(db_error)?;
+        connection
+            .execute(
+                "DELETE FROM rust_sessions WHERE expires <= ?",
+                [chrono::Utc::now().timestamp()],
+            )
+            .map_err(db_error)?;
         Ok(Self {
             connection: Mutex::new(connection),
             key,

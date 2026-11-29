@@ -61,12 +61,16 @@ pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
     output
 }
 
+fn is_blocked_prod_env(env: &str) -> bool {
+    let lower = env.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || matches!(lower.as_str(), "prod" | "production" | "prd" | "live")
+        || (lower.contains("prod") && !lower.contains("nonprod"))
+}
+
 pub fn is_env_allowed(state: &AppState, user_id: &str, env: &str) -> bool {
     let lower = env.trim().to_ascii_lowercase();
-    if lower.is_empty()
-        || matches!(lower.as_str(), "prod" | "production" | "prd" | "live")
-        || lower.contains("prod") && !lower.contains("nonprod")
-    {
+    if is_blocked_prod_env(&lower) {
         return false;
     }
     if let Ok(policy) = load_policy(state, user_id)
@@ -100,14 +104,14 @@ pub async fn save_policies(
             arr.iter()
                 .filter_map(Value::as_str)
                 .map(|s| s.trim().to_ascii_lowercase())
-                .filter(|s| !s.is_empty() && !s.contains("prod") || s == "nonprod")
+                .filter(|s| !is_blocked_prod_env(s))
                 .take(30)
                 .collect()
         })
         .unwrap_or_else(|| DEFAULT_ENVS.iter().map(|s| (*s).to_owned()).collect());
     if envs.is_empty() {
         return Err(AppError::bad_request(
-            "Minimal satu environment non-produksi harus diizinkan.",
+            "At least one non-production environment must be allowed.",
         ));
     }
 
@@ -126,11 +130,11 @@ pub async fn save_policies(
     for pat in &patterns {
         if pat.len() > 200 || pat.contains("(.*)+") || pat.contains("(.+)+") {
             return Err(AppError::bad_request(format!(
-                "Pola regex redaksi berisiko atau terlalu panjang: {pat}"
+                "Redaction regex pattern is unsafe or too long: {pat}"
             )));
         }
         Regex::new(pat).map_err(|_| {
-            AppError::bad_request(format!("Regex redaksi tidak valid: {pat}"))
+            AppError::bad_request(format!("Invalid redaction regex: {pat}"))
         })?;
     }
 

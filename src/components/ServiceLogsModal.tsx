@@ -1,8 +1,9 @@
 'use client';
-import Select from '@/components/Select';
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { lazy } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy } from 'react';
+import Select from '@/components/Select';
+import { AppIcon, Badge, Button, IconButton } from '@/components/ui';
+
 const AIAnalyzeModal = lazy(() => import('./AIAnalyzeModal'));
 
 interface ServiceLogsModalProps {
@@ -41,7 +42,7 @@ export default function ServiceLogsModal({
       const data = await res.json();
       setLogs(data.logs || '');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengambil log.');
+      setError(err instanceof Error ? err.message : 'Failed to fetch logs.');
     } finally {
       if (!isSilent) setLoading(false);
     }
@@ -51,7 +52,6 @@ export default function ServiceLogsModal({
     fetchLogs();
   }, [fetchLogs]);
 
-  // Auto-refresh interval
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = setInterval(() => {
@@ -60,7 +60,6 @@ export default function ServiceLogsModal({
     return () => clearInterval(timer);
   }, [autoRefresh, fetchLogs]);
 
-  // Scroll to bottom on initial load
   useEffect(() => {
     if (!loading && logContainerRef.current) {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
@@ -80,148 +79,133 @@ export default function ServiceLogsModal({
     const allLines = logs.split('\n');
     if (!searchQuery.trim()) return allLines;
     const q = searchQuery.toLowerCase();
-    return allLines.filter((l) => l.toLowerCase().includes(q));
+    return allLines.filter((line) => line.toLowerCase().includes(q));
   }, [logs, searchQuery]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6" data-testid="service-logs-modal">
       <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} aria-hidden="true" />
 
-      <div className="relative w-full max-w-5xl h-[88vh] bg-gray-900 border border-gray-700 rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-gray-200">
+      <div className="relative w-full max-w-5xl h-[88vh] bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-[var(--ui-text)]">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-800 bg-gray-950">
-          <div className="flex items-center gap-2.5">
-            <span className="p-1.5 rounded-lg bg-blue-900/60 text-blue-400">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)] shrink-0">
+              <AppIcon name="file" size={16} />
             </span>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-mono font-bold text-base text-gray-100">{unitName}</h3>
-                <span className="text-xs px-2 py-0.5 rounded bg-gray-800 text-gray-400 font-medium">
-                  {vmLabel}
-                </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-mono font-semibold text-base text-[var(--ui-text)] truncate">{unitName}</h3>
+                <Badge tone="neutral">{vmLabel}</Badge>
               </div>
-              <p className="text-xs text-gray-500">journalctl -u {unitName} -n {lines}</p>
+              <p className="text-xs text-[var(--ui-text-muted)] font-mono">journalctl -u {unitName} -n {lines}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* Auto refresh toggle */}
-            <label className="flex items-center gap-1.5 text-xs text-gray-400 cursor-pointer hover:text-gray-300">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-[var(--ui-text-muted)] cursor-pointer hover:text-[var(--ui-text)]">
               <input
                 type="checkbox"
                 checked={autoRefresh}
                 onChange={(e) => setAutoRefresh(e.target.checked)}
-                className="rounded border-gray-700 text-blue-600 focus:ring-0 focus:ring-offset-0 bg-gray-800"
+                className="ui-checkbox ui-checkbox-sm"
               />
               <span>Live (3s)</span>
             </label>
 
-            {/* Line count select */}
             <Select
-              aria-label="Jumlah baris log"
+              aria-label="Log line count"
               value={lines}
               onChange={(e) => setLines(Number(e.target.value))}
-              className="bg-gray-800 border border-gray-700 rounded text-xs px-2 py-1 text-gray-300 focus:outline-none"
+              className="w-28 !h-8 text-xs"
             >
-              <option value={50}>50 baris</option>
-              <option value={100}>100 baris</option>
-              <option value={200}>200 baris</option>
-              <option value={500}>500 baris</option>
+              <option value={50}>50 lines</option>
+              <option value={100}>100 lines</option>
+              <option value={200}>200 lines</option>
+              <option value={500}>500 lines</option>
             </Select>
 
-            {/* Refresh button */}
-            <button
+            <IconButton
+              icon="reload"
+              size="sm"
               onClick={() => fetchLogs(false)}
               disabled={loading}
-              className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-              title="Refresh log"
-            >
-              <svg className={`w-4 h-4 ${loading ? 'animate-spin text-blue-400' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
-            </button>
+              ariaLabel="Refresh logs"
+            />
 
-            {/* Copy button */}
-            <button
+            <Button
+              size="sm"
+              leadingIcon={<AppIcon name={copied ? 'check' : 'copy'} size={14} />}
               onClick={handleCopy}
-              className="px-2.5 py-1 text-xs font-medium rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-              title="Salin seluruh log"
+              title="Copy all logs"
             >
-              {copied ? '✓ Tersalin' : 'Salin'}
-            </button>
+              {copied ? 'Copied' : 'Copy'}
+            </Button>
 
-            {/* AI Analyze button */}
-            <button
+            <Button
+              size="sm"
+              variant="secondary"
+              leadingIcon={<AppIcon name="lightbulb" size={14} />}
               onClick={() => {
                 setSelectedLogText(logs.slice(-2000));
                 setShowAIModal(true);
               }}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-purple-900/60 hover:bg-purple-800 text-purple-200 border border-purple-700 transition-colors"
-              title="Analisis error dengan AI"
+              title="Analyze errors with AI"
             >
-              <span>✨</span>
-              <span>AI Analyze</span>
-            </button>
+              AI Analyze
+            </Button>
 
-            {/* Close button */}
-            <button
+            <IconButton
+              icon="x"
+              size="sm"
               onClick={onClose}
-              className="p-1.5 rounded text-gray-400 hover:text-gray-200 hover:bg-gray-800 transition-colors"
-              aria-label="Tutup"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
+              ariaLabel="Close"
+            />
           </div>
         </div>
 
         {/* Search bar inside logs */}
-        <div className="px-4 py-2 border-b border-gray-800 bg-gray-950/60 flex items-center gap-2">
-          <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
+        <div className="px-4 py-2 border-b border-[var(--ui-border)] bg-[var(--ui-surface)] flex items-center gap-2">
+          <AppIcon name="search" size={15} className="text-[var(--ui-text-muted)] shrink-0" />
           <input
             type="text"
-            placeholder="Cari kata kunci dalam log (contoh: error, panic, failed, status)..."
+            placeholder="Filter logs by keyword (e.g. error, panic, failed, status)..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-transparent text-xs text-gray-200 placeholder-gray-500 focus:outline-none"
+            className="w-full bg-transparent text-xs text-[var(--ui-text)] placeholder-[var(--ui-text-muted)] focus:outline-none"
           />
           {searchQuery && (
-            <button onClick={() => setSearchQuery('')} className="text-xs text-gray-400 hover:text-gray-200">
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-xs text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]"
+            >
               Clear
             </button>
           )}
         </div>
 
-        {/* Logs Viewer */}
+        {/* Logs Viewer (kept dark terminal canvas for log legibility) */}
         <div
           ref={logContainerRef}
-          className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed select-text bg-black/80"
+          className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed select-text bg-[#0c0c0d] text-[#d4d4d8]"
         >
           {loading && !logs && (
-            <div className="flex flex-col items-center justify-center py-20 text-gray-500">
-              <svg className="w-6 h-6 animate-spin text-blue-500 mb-2" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-              </svg>
-              <span>Mengambil log dari {unitName}...</span>
+            <div className="flex flex-col items-center justify-center py-20 text-[#a1a1aa] gap-2">
+              <AppIcon name="reload" size={20} className="animate-spin text-[var(--ui-accent)]" />
+              <span>Loading logs for {unitName}...</span>
             </div>
           )}
 
           {!loading && error && (
-            <div className="p-4 text-red-400 bg-red-950/40 border border-red-900 rounded">
-              Gagal memuat log: {error}
+            <div className="p-4 text-[var(--ui-danger-fg)] bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] rounded-lg">
+              Failed to load logs: {error}
             </div>
           )}
 
           {!loading && !error && filteredLogLines.length === 0 && (
-            <div className="text-gray-500 text-center py-10 italic">
-              Tidak ada log yang ditemukan.
+            <div className="text-[#a1a1aa] text-center py-10 italic">
+              No log lines found.
             </div>
           )}
 
@@ -232,8 +216,8 @@ export default function ServiceLogsModal({
             return (
               <div
                 key={idx}
-                className={`py-0.5 px-1 rounded hover:bg-gray-800/60 transition-colors whitespace-pre-wrap break-all ${
-                  isError ? 'text-red-400 bg-red-950/20' : isWarn ? 'text-yellow-400' : 'text-gray-300'
+                className={`py-0.5 px-1.5 rounded hover:bg-white/5 transition-colors whitespace-pre-wrap break-all ${
+                  isError ? 'text-red-400 bg-red-950/25' : isWarn ? 'text-amber-300' : 'text-[#d4d4d8]'
                 }`}
               >
                 {line}
@@ -243,18 +227,14 @@ export default function ServiceLogsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-2.5 border-t border-gray-800 bg-gray-950 text-xs text-gray-500 flex items-center justify-between">
-          <span>Menampilkan {filteredLogLines.length} baris log</span>
-          <button
-            onClick={onClose}
-            className="px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition-colors"
-          >
-            Tutup
-          </button>
+        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] text-xs text-[var(--ui-text-muted)] flex items-center justify-between">
+          <span>Showing {filteredLogLines.length} log lines</span>
+          <Button size="sm" onClick={onClose}>
+            Close
+          </Button>
         </div>
       </div>
 
-      {/* AI Analyze Modal */}
       {showAIModal && (
         <AIAnalyzeModal
           isOpen={showAIModal}

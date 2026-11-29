@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Clipboard } from 'lucide-react';
+import { AppIcon, Badge, Button } from '@/components/ui';
 import {
   getDisplayState,
   formatExecutionTime,
@@ -36,14 +36,14 @@ interface EditingCell {
   rowIdx: number;
   colIdx: number;
   value: string;
-  originalValue: any;
+  originalValue: unknown;
 }
 
 interface PendingEdit {
   rowIdx: number;
   col: string;
   newValue: string;
-  originalValue: any;
+  originalValue: unknown;
 }
 
 export default function QueryResults({
@@ -232,7 +232,7 @@ export default function QueryResults({
     setPendingEditForPk(null);
   }, []);
 
-  const generateInsertQuery = useCallback((row: Record<string, any>) => {
+  const generateInsertQuery = useCallback((row: Record<string, unknown>) => {
     if (!result) return '';
     const table = tableName || '`table_name`';
     const cols = result.columns.map((c) => `\`${c}\``).join(', ');
@@ -245,7 +245,7 @@ export default function QueryResults({
     return `INSERT INTO ${table} (${cols}) VALUES (${vals});`;
   }, [result, tableName]);
 
-  const generateUpdateQuery = useCallback((row: Record<string, any>) => {
+  const generateUpdateQuery = useCallback((row: Record<string, unknown>) => {
     if (!result) return '';
     const table = tableName || '`table_name`';
     const setClauses = result.columns.map((col) => {
@@ -264,7 +264,7 @@ export default function QueryResults({
     return `UPDATE ${table} SET ${setClauses} WHERE ${whereClause};`;
   }, [result, tableName, pkColumn]);
 
-  const generateDeleteQuery = useCallback((row: Record<string, any>) => {
+  const generateDeleteQuery = useCallback((row: Record<string, unknown>) => {
     if (!result) return '';
     const table = tableName || '`table_name`';
     const pkCol = pkColumn || result.columns[0];
@@ -312,45 +312,45 @@ export default function QueryResults({
   return (
     <div
       data-testid="query-results"
-      className="flex flex-col border border-gray-300 dark:border-gray-600 rounded-lg overflow-hidden h-full relative"
+      className="flex flex-col border border-[var(--ui-border)] rounded-xl overflow-hidden h-full relative bg-[var(--ui-surface)]"
     >
       {/* Header bar */}
-      <div className="flex items-center justify-between px-3 py-2 bg-gray-100 dark:bg-gray-800 border-b border-gray-300 dark:border-gray-600">
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
+          <span className="text-sm font-medium">
             Results
           </span>
           {pkColumn && (
-            <span className="text-[10px] px-1.5 py-0.5 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 rounded">
+            <Badge tone="success">
               PK: {pkColumn}
-            </span>
+            </Badge>
           )}
         </div>
         <div className="flex items-center gap-3">
           {result && !isLoading && (
-            <span data-testid="execution-time" className="text-xs text-gray-500 dark:text-gray-400">
+            <span data-testid="execution-time" className="text-xs text-[var(--ui-text-muted)]">
               {formatExecutionTime(result.executionTimeMs)}
             </span>
           )}
           {showExport && (
-            <button
+            <Button
               type="button"
+              size="sm"
               onClick={onExport}
               data-testid="export-csv-btn"
-              className="px-3 py-1 text-xs font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600 border border-gray-300 dark:border-gray-500 rounded transition-colors"
               aria-label="Export CSV"
             >
               Export CSV
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
       {/* Truncation notification */}
       {result && result.truncated && !isLoading && (
-        <div data-testid="truncation-notice" className="px-3 py-2 bg-yellow-50 dark:bg-yellow-900/20 border-b border-yellow-200 dark:border-yellow-700">
-          <p className="text-xs text-yellow-700 dark:text-yellow-300">
-            ⚠️ {getTruncationMessage(result.rowCount, result.totalRows)}
+        <div data-testid="truncation-notice" className="px-3 py-2 bg-[var(--ui-warning-soft)] border-b border-[color-mix(in_srgb,var(--ui-warning)_35%,transparent)]">
+          <p className="text-xs text-[var(--ui-warning-fg)]">
+            {getTruncationMessage(result.rowCount, result.totalRows)}
           </p>
         </div>
       )}
@@ -359,7 +359,7 @@ export default function QueryResults({
       <div className="flex-1 min-h-[100px] overflow-auto">
         {displayState === 'loading' && (
           <div data-testid="loading-indicator" className="flex items-center justify-center h-[150px]">
-            <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+            <div className="flex items-center gap-2 text-[var(--ui-text-muted)]">
               <svg className="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
@@ -371,20 +371,20 @@ export default function QueryResults({
 
         {displayState === 'error' && (
           <div data-testid="error-message" className="p-4">
-            <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 rounded">
-              <p className="text-sm text-red-700 dark:text-red-300 font-mono whitespace-pre-wrap">{error}</p>
+            <div className="p-3 bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] rounded-xl">
+              <p className="text-sm text-[var(--ui-danger-fg)] font-mono whitespace-pre-wrap">{error}</p>
             </div>
           </div>
         )}
 
         {displayState === 'initial' && (
-          <div data-testid="initial-state" className="flex items-center justify-center h-[150px] text-gray-500 dark:text-gray-400">
+          <div data-testid="initial-state" className="flex items-center justify-center h-[150px] text-[var(--ui-text-muted)]">
             <p className="text-sm">Run a query to see results here.</p>
           </div>
         )}
 
         {displayState === 'empty' && (
-          <div data-testid="empty-results" className="flex items-center justify-center h-[150px] text-gray-500 dark:text-gray-400">
+          <div data-testid="empty-results" className="flex items-center justify-center h-[150px] text-[var(--ui-text-muted)]">
             <p className="text-sm">No results returned.</p>
           </div>
         )}
@@ -392,10 +392,8 @@ export default function QueryResults({
         {displayState === 'mutation' && result && (
           <div data-testid="mutation-result" className="flex items-center justify-center h-[150px]">
             <div className="text-center">
-              <svg className="mx-auto h-8 w-8 text-green-500 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-              <p className="text-sm text-gray-700 dark:text-gray-300">{getAffectedRowsMessage(result.affectedRows ?? 0)}</p>
+              <AppIcon name="check-circle" size={28} className="mx-auto text-[var(--ui-success-fg)] mb-2" />
+              <p className="text-sm">{getAffectedRowsMessage(result.affectedRows ?? 0)}</p>
             </div>
           </div>
         )}
@@ -403,24 +401,24 @@ export default function QueryResults({
         {/* SELECT results table */}
         {displayState === 'select' && result && (
           <table data-testid="results-table" className="w-full text-sm text-left">
-            <thead className="sticky top-0 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-600 z-10">
+            <thead className="sticky top-0 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)] z-10">
               <tr>
                 {result.columns.map((col, idx) => (
                   <th
                     key={idx}
-                    className={`px-3 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 ${
-                      pkColumn === col ? 'text-green-600 dark:text-green-400' : 'text-gray-600 dark:text-gray-300'
+                    className={`px-3 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer hover:text-[var(--ui-accent)] ${
+                      pkColumn === col ? 'text-[var(--ui-success-fg)]' : 'text-[var(--ui-text-muted)]'
                     }`}
                     onClick={() => setPkColumn(col)}
                     title={pkColumn === col ? `Primary key: ${col}` : `Click to set as primary key`}
                   >
-                    {pkColumn === col && <span className="mr-1">🔑</span>}
+                    {pkColumn === col && <AppIcon name="key" size={12} className="inline mr-1" />}
                     {col}
                   </th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
+            <tbody className="divide-y divide-[var(--ui-border)]">
               {result.rows.map((row, rowIdx) => (
                 <tr
                   key={rowIdx}
@@ -428,8 +426,8 @@ export default function QueryResults({
                   onContextMenu={(e) => handleRowContextMenu(e, rowIdx)}
                   className={`transition-colors ${
                     selectedRowIdx === rowIdx
-                      ? 'bg-orange-100 dark:bg-orange-900/30 border-l-2 border-l-orange-400'
-                      : 'hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                      ? 'bg-[var(--ui-accent-soft)] border-l-2 border-l-[var(--ui-accent)]'
+                      : 'hover:bg-[var(--ui-hover)]'
                   }`}
                 >
                   {result.columns.map((col, colIdx) => (
@@ -440,8 +438,8 @@ export default function QueryResults({
                         editingCell?.rowIdx === rowIdx && editingCell?.colIdx === colIdx
                           ? 'p-0'
                           : row[col] === null
-                            ? 'text-gray-400 dark:text-gray-500 italic'
-                            : 'text-gray-900 dark:text-gray-100'
+                            ? 'text-[var(--ui-text-muted)] italic'
+                            : ''
                       }`}
                     >
                       {editingCell?.rowIdx === rowIdx && editingCell?.colIdx === colIdx ? (
@@ -452,7 +450,7 @@ export default function QueryResults({
                           onChange={(e) => setEditingCell({ ...editingCell, value: e.target.value })}
                           onKeyDown={handleEditKeyDown}
                           onBlur={commitEdit}
-                          className="w-full px-2 py-1 text-xs bg-yellow-50 dark:bg-yellow-900/30 border-2 border-orange-400 dark:border-orange-500 rounded outline-none text-gray-900 dark:text-gray-100"
+                          className="w-full px-2 py-1 text-xs bg-[var(--ui-warning-soft)] border-2 border-[var(--ui-warning)] rounded outline-none"
                         />
                       ) : (
                         formatCellValue(row[col])
@@ -468,11 +466,11 @@ export default function QueryResults({
 
       {/* Footer */}
       {displayState === 'select' && result && (
-        <div className="px-3 py-1.5 bg-gray-50 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-600 flex items-center justify-between">
-          <span data-testid="row-count" className="text-xs text-gray-500 dark:text-gray-400">
+        <div className="px-3 py-1.5 bg-[var(--ui-surface-muted)] border-t border-[var(--ui-border)] flex items-center justify-between">
+          <span data-testid="row-count" className="text-xs text-[var(--ui-text-muted)]">
             {result.rowCount} {result.rowCount === 1 ? 'row' : 'rows'}
           </span>
-          <span className="text-[10px] text-gray-400 dark:text-gray-500">
+          <span className="text-[10px] text-[var(--ui-text-muted)]">
             Double-click cell to edit • Right-click row for options
           </span>
         </div>
@@ -482,25 +480,25 @@ export default function QueryResults({
       {contextMenu.visible && (
         <div
           ref={contextMenuRef}
-          className="fixed z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded-lg shadow-lg py-1 min-w-[180px]"
+          className="fixed z-50 bg-[var(--ui-surface-elevated)] border border-[var(--ui-border)] rounded-xl shadow-lg py-1 min-w-[180px]"
           style={{ top: contextMenu.y, left: contextMenu.x }}
           data-testid="row-context-menu"
         >
-          <button type="button" onClick={handleCopyInsert} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 dark:text-gray-200 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors text-left">
-            <span className="text-green-600 dark:text-green-400">INSERT</span>
-            <span className="text-gray-500 dark:text-gray-400">Copy INSERT query</span>
+          <button type="button" onClick={handleCopyInsert} className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-[var(--ui-hover)] transition-colors text-left">
+            <span className="text-[var(--ui-success-fg)] font-semibold">INSERT</span>
+            <span className="text-[var(--ui-text-muted)]">Copy INSERT query</span>
           </button>
-          <button type="button" onClick={handleCopyUpdate} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 dark:text-gray-200 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors text-left">
-            <span className="text-blue-600 dark:text-blue-400">UPDATE</span>
-            <span className="text-gray-500 dark:text-gray-400">Copy UPDATE query</span>
+          <button type="button" onClick={handleCopyUpdate} className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-[var(--ui-hover)] transition-colors text-left">
+            <span className="text-[var(--ui-accent)] font-semibold">UPDATE</span>
+            <span className="text-[var(--ui-text-muted)]">Copy UPDATE query</span>
           </button>
-          <button type="button" onClick={handleCopyDelete} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 dark:text-gray-200 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors text-left">
-            <span className="text-red-600 dark:text-red-400">DELETE</span>
-            <span className="text-gray-500 dark:text-gray-400">Copy DELETE query</span>
+          <button type="button" onClick={handleCopyDelete} className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-[var(--ui-hover)] transition-colors text-left">
+            <span className="text-[var(--ui-danger-fg)] font-semibold">DELETE</span>
+            <span className="text-[var(--ui-text-muted)]">Copy DELETE query</span>
           </button>
-          <div className="border-t border-gray-100 dark:border-gray-700 my-1" />
-          <button type="button" onClick={handleDuplicateRow} className="w-full flex items-center gap-2 px-3 py-2 text-xs text-gray-700 dark:text-gray-200 hover:bg-orange-50 dark:hover:bg-orange-900/20 transition-colors text-left">
-            <Clipboard aria-hidden="true" size={13} />
+          <div className="border-t border-[var(--ui-border)] my-1" />
+          <button type="button" onClick={handleDuplicateRow} className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-[var(--ui-hover)] transition-colors text-left">
+            <AppIcon name="clipboard" size={13} />
             <span>Duplicate row (INSERT)</span>
           </button>
         </div>
@@ -509,30 +507,28 @@ export default function QueryResults({
       {/* Confirm Update Modal */}
       {pendingEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/60" onClick={handleCancelUpdate} aria-hidden="true" />
-          <div className="relative w-full max-w-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl p-5">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" onClick={handleCancelUpdate} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-md ui-dialog rounded-2xl p-5">
             <div className="flex items-center gap-3 mb-3">
-              <div className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-full bg-orange-100 dark:bg-orange-900/30">
-                <svg className="w-4 h-4 text-orange-600 dark:text-orange-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
+              <div className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-full bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)]">
+                <AppIcon name="warning" size={16} />
               </div>
-              <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">Confirm Update</h3>
+              <h3 className="text-base font-semibold">Confirm Update</h3>
             </div>
-            <div className="mb-3 text-sm text-gray-600 dark:text-gray-300">
-              <p>Are you sure you want to update column <strong className="text-orange-600 dark:text-orange-400">{pendingEdit.col}</strong>?</p>
-              <div className="mt-2 p-2 bg-gray-50 dark:bg-gray-900 rounded text-xs font-mono">
-                <div><span className="text-gray-500">From:</span> <span className="text-red-600 dark:text-red-400">{pendingEdit.originalValue === null ? 'NULL' : String(pendingEdit.originalValue)}</span></div>
-                <div><span className="text-gray-500">To:</span> <span className="text-green-600 dark:text-green-400">{pendingEdit.newValue || 'NULL'}</span></div>
+            <div className="mb-3 text-sm text-[var(--ui-text-muted)]">
+              <p>Are you sure you want to update column <strong className="text-[var(--ui-warning-fg)]">{pendingEdit.col}</strong>?</p>
+              <div className="mt-2 p-2 bg-[var(--ui-surface-muted)] rounded-lg text-xs font-mono">
+                <div><span className="text-[var(--ui-text-muted)]">From:</span> <span className="text-[var(--ui-danger-fg)]">{pendingEdit.originalValue === null ? 'NULL' : String(pendingEdit.originalValue)}</span></div>
+                <div><span className="text-[var(--ui-text-muted)]">To:</span> <span className="text-[var(--ui-success-fg)]">{pendingEdit.newValue || 'NULL'}</span></div>
               </div>
             </div>
             <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={handleCancelUpdate} className="px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded transition-colors">
+              <Button type="button" size="sm" onClick={handleCancelUpdate}>
                 Cancel
-              </button>
-              <button type="button" onClick={handleConfirmUpdate} className="px-3 py-1.5 text-xs font-medium text-white bg-orange-600 hover:bg-orange-700 rounded transition-colors">
+              </Button>
+              <Button type="button" size="sm" variant="primary" onClick={handleConfirmUpdate}>
                 Update
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -541,10 +537,10 @@ export default function QueryResults({
       {/* Primary Key Picker Modal */}
       {showPkPicker && result && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/60" onClick={handleCancelPkPicker} aria-hidden="true" />
-          <div className="relative w-full max-w-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl p-5">
-            <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100 mb-2">Select Primary Key</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" onClick={handleCancelPkPicker} aria-hidden="true" />
+          <div role="dialog" aria-modal="true" className="relative w-full max-w-sm ui-dialog rounded-2xl p-5">
+            <h3 className="text-base font-semibold mb-2">Select Primary Key</h3>
+            <p className="text-xs text-[var(--ui-text-muted)] mb-3">
               Choose a column to use as the WHERE condition for UPDATE queries. This is usually the primary key (ID) column.
             </p>
             <div className="max-h-[200px] overflow-y-auto space-y-1">
@@ -553,17 +549,17 @@ export default function QueryResults({
                   key={col}
                   type="button"
                   onClick={() => handleSelectPk(col)}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors text-gray-700 dark:text-gray-200"
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left rounded-lg hover:bg-[var(--ui-hover)] transition-colors"
                 >
-                  <span>🔑</span>
+                  <AppIcon name="key" size={12} />
                   <span className="font-medium">{col}</span>
                 </button>
               ))}
             </div>
             <div className="mt-3 flex justify-end">
-              <button type="button" onClick={handleCancelPkPicker} className="px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded transition-colors">
+              <Button type="button" size="sm" onClick={handleCancelPkPicker}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         </div>

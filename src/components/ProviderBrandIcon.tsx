@@ -8,7 +8,7 @@ import antigravitySvg from '@lobehub/icons-static-svg/icons/antigravity-color.sv
 import openrouterSvg from '@lobehub/icons-static-svg/icons/openrouter-color.svg';
 import groqSvg from '@lobehub/icons-static-svg/icons/groq.svg';
 import grokSvg from '@lobehub/icons-static-svg/icons/grok.svg';
-import { Cpu } from 'lucide-react';
+import { AppIcon } from '@/components/ui';
 import type { ProviderId } from '@/lib/ai/catalog';
 
 const PROVIDER_ICONS: Partial<Record<ProviderId, string>> = {
@@ -35,7 +35,7 @@ export default function ProviderBrandIcon({
 }) {
   const src = PROVIDER_ICONS[provider];
   if (!src) {
-    return <Cpu aria-hidden="true" size={size} className={`shrink-0 ${className}`} />;
+    return <AppIcon name="capacity" size={size} className={`shrink-0 ${className}`} />;
   }
   return (
     <img

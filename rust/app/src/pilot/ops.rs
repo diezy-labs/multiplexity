@@ -19,14 +19,14 @@ fn validate_restart_target(
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("Deployment").trim().to_owned();
     let env = body.get("environment").and_then(Value::as_str).unwrap_or("").trim().to_owned();
     if namespace.is_empty() || workload.is_empty() {
-        return Err(AppError::bad_request("Namespace dan workload wajib diisi."));
+        return Err(AppError::bad_request("Namespace and workload are required."));
     }
     if !matches!(kind.as_str(), "Deployment" | "DeploymentConfig") {
-        return Err(AppError::bad_request("Kind harus Deployment atau DeploymentConfig."));
+        return Err(AppError::bad_request("Kind must be Deployment or DeploymentConfig."));
     }
     if !super::policies::is_env_allowed(state, user_id, &env) {
         return Err(AppError::forbidden(
-            "Target produksi atau environment di luar kebijakan Settings → Policies ditolak.",
+            "Production targets or environments outside Settings → Policies are blocked.",
         ));
     }
     Ok((cluster_label, namespace, workload, kind, env))
@@ -44,7 +44,7 @@ pub async fn restart_preview(
             "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Evidence Case tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
     let (cluster_label, namespace, workload, kind, env) =
         validate_restart_target(&state, &user.id, &body)?;
     Ok(Json(json!({
@@ -55,7 +55,7 @@ pub async fn restart_preview(
             "workload": workload,
             "kind": kind,
             "environment": env,
-            "impact": format!("Akan memicu rollout-restart pada {kind} {workload} di namespace {namespace} ({env}). Pod akan dibuat ulang secara bertahap."),
+            "impact": format!("Will trigger rollout-restart on {kind} {workload} in namespace {namespace} ({env}). Pods will be recreated incrementally."),
         }
     })))
 }
@@ -72,8 +72,13 @@ pub async fn restart_execute(
             "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Evidence Case tidak ditemukan."))?;
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
     let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    if cluster_id.is_empty() {
+        return Err(AppError::bad_request(
+            "OpenShift clusterId is required for rollout restart.",
+        ));
+    }
     let (cluster_label, namespace, workload, kind, env) =
         match validate_restart_target(&state, &user.id, &body) {
             Ok(target) => target,
@@ -91,74 +96,28 @@ pub async fn restart_execute(
                     body.get("environment").and_then(Value::as_str).unwrap_or(""),
                     "denied",
                     &err.message,
-                    "Ditolak sebelum eksekusi remote.",
+                    "Rejected before remote execution.",
                 )?;
                 return Ok(Json(json!({ "receiptId": receipt_id, "status": "denied", "error": err.message })));
             }
         };
 
-    let simulated = body.get("simulatedOutcome").and_then(Value::as_str).unwrap_or("");
-    let (status, summary, post_check) = if !simulated.is_empty() {
-        match simulated {
-            "success" => (
-                "success",
-                format!("Rollout restart {kind}/{workload} diterima cluster."),
-                "Replicas siap dan rollout terpantau aktif.".to_owned(),
-            ),
-            "denied" => (
-                "denied",
-                "Izin cluster menolak aksi rollout-restart (HTTP 403).".to_owned(),
-                "Tidak ada perubahan workload.".to_owned(),
-            ),
-            "timeout" => (
-                "timeout",
-                "Permintaan ke API cluster melebihi batas waktu.".to_owned(),
-                "Periksa status pod secara manual di OpenShift.".to_owned(),
-            ),
-            _ => (
-                "unknown",
-                "Rollout dipicu namun status kesiapan pod belum selesai.".to_owned(),
-                "Rollout masih berlangsung; verifikasi ulang kesiapan pod.".to_owned(),
-            ),
-        }
-    } else if !cluster_id.is_empty() {
-        match crate::integrations::ocp_rollout_restart(
-            &state,
-            &user,
-            &cluster_id,
-            &namespace,
-            &workload,
-            &kind,
-        )
-        .await
-        {
-            Ok(_) => (
-                "success",
-                format!("Rollout restart nyata dikirim ke {kind}/{workload} ({namespace})."),
-                "Permintaan restart diterima API cluster OpenShift.".to_owned(),
-            ),
-            Err(err) if err.status == StatusCode::FORBIDDEN || err.status == StatusCode::UNAUTHORIZED => (
-                "denied",
-                err.message,
-                "Tidak ada perubahan pada workload OpenShift.".to_owned(),
-            ),
-            Err(err) if err.message.to_ascii_lowercase().contains("timeout") => (
-                "timeout",
-                err.message,
-                "Periksa kondisi rollout langsung pada OpenShift console.".to_owned(),
-            ),
-            Err(err) => (
-                "unknown",
-                err.message,
-                "Status rollout tidak dapat dikonfirmasi.".to_owned(),
-            ),
-        }
-    } else {
-        (
-            "unknown",
-            "Cluster OpenShift aktif tidak dipilih; status tidak dapat dipastikan.".to_owned(),
-            "Pilih cluster OpenShift pada Integrations/Openshift untuk eksekusi nyata.".to_owned(),
-        )
+    let (status, summary, post_check): (&str, String, String) = match crate::integrations::ocp_rollout_restart(
+        &state,
+        &user,
+        &cluster_id,
+        &namespace,
+        &workload,
+        &kind,
+    )
+    .await
+    {
+        Ok(_) => (
+            "success",
+            format!("Live rollout restart sent to {kind}/{workload} ({namespace})."),
+            "Restart request accepted by OpenShift cluster API.".to_owned(),
+        ),
+        Err(err) => classify_op_error(err, "Unable to confirm rollout status."),
     };
 
     let receipt_id = record_receipt(
@@ -182,8 +141,23 @@ pub async fn restart_execute(
             "SELECT * FROM operation_receipts WHERE id=? AND user_id=?",
             &[json!(receipt_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::internal("Receipt tidak tersimpan."))?;
+        .ok_or_else(|| AppError::internal("Failed to save operation receipt."))?;
     Ok(Json(json!({ "receipt": receipt })))
+}
+
+fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static str, String, String) {
+    let lower = err.message.to_ascii_lowercase();
+    if err.status == StatusCode::FORBIDDEN
+        || err.status == StatusCode::UNAUTHORIZED
+        || lower.contains("denied")
+        || lower.contains("permission")
+    {
+        ("denied", err.message, "Target rejected the operation; no changes made.".into())
+    } else if lower.contains("timeout") || lower.contains("timed out") {
+        ("timeout", err.message, "Operation timed out; verify target state manually.".into())
+    } else {
+        ("unknown", err.message, unknown_check.to_owned())
+    }
 }
 
 pub async fn ops_preview(
@@ -195,12 +169,17 @@ pub async fn ops_preview(
     let env = body.get("environment").and_then(Value::as_str).unwrap_or("");
     if !super::policies::is_env_allowed(&state, &user.id, env) {
         return Err(AppError::forbidden(
-            "Environment produksi atau belum diizinkan pada Settings → Policies.",
+            "Production environment or environment not allowed in Settings → Policies.",
         ));
     }
     let target = body.get("target").and_then(Value::as_str).unwrap_or("").trim();
-    if target.is_empty() || !matches!(op_type, "vm_service" | "vm_config" | "kong_mutate") {
-        return Err(AppError::bad_request("Tipe operasi atau target tidak valid."));
+    if target.is_empty()
+        || !matches!(
+            op_type,
+            "vm_service" | "vm_config" | "kong_mutate" | "ocp_rollout" | "ocp_configmap"
+        )
+    {
+        return Err(AppError::bad_request("Invalid operation type or target."));
     }
     Ok(Json(json!({
         "preview": {
@@ -208,7 +187,8 @@ pub async fn ops_preview(
             "target": target,
             "environment": env,
             "action": body.get("action").and_then(Value::as_str).unwrap_or("update"),
-            "impact": format!("Operasi terkontrol {op_type} pada {target} ({env}) akan dicatat ke Activity."),
+            "policyAllowed": true,
+            "impact": format!("Controlled operation {op_type} on {target} ({env}) will be recorded in Activity."),
         }
     })))
 }
@@ -222,59 +202,70 @@ pub async fn ops_execute(
     let env = body.get("environment").and_then(Value::as_str).unwrap_or("");
     let target = body.get("target").and_then(Value::as_str).unwrap_or("").trim();
     let case_id = body.get("caseId").and_then(Value::as_str);
+    let namespace = body.get("namespace").and_then(Value::as_str).unwrap_or("").trim();
+    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim();
+    let cluster_label = body.get("clusterLabel").and_then(Value::as_str).unwrap_or(op_type).trim();
+    let workload_kind = body.get("kind").and_then(Value::as_str).unwrap_or(op_type).trim();
     if !super::policies::is_env_allowed(&state, &user.id, env) {
         let rid = record_receipt(
             &state,
             &user,
             case_id,
             op_type,
-            "",
-            op_type,
-            env,
+            cluster_id,
+            cluster_label,
+            if namespace.is_empty() { env } else { namespace },
             target,
-            op_type,
+            workload_kind,
             env,
             "denied",
-            "Target ditolak oleh kebijakan non-produksi.",
-            "Tidak ada perubahan.",
+            "Target rejected by non-production policy.",
+            "No changes made.",
         )?;
         return Ok(Json(json!({ "receiptId": rid, "status": "denied" })));
     }
+    let mut payload_result = Value::Null;
     let (status, summary, post_check) = match op_type {
         "vm_service" => {
             let vm_id = body.get("vmId").and_then(Value::as_str).unwrap_or("").to_owned();
-            let res = crate::machines::service_action(
+            match crate::machines::service_action(
                 State(state.clone()),
                 Extension(user.clone()),
                 Path(vm_id),
                 Json(body.get("payload").cloned().unwrap_or_else(|| json!({}))),
             )
-            .await;
-            match res {
-                Ok(_) => (
-                    "success",
-                    format!("Aksi systemd pada {target} berhasil dijalankan."),
-                    "Periksa status service pada VM.",
-                ),
-                Err(err) => ("denied", err.message, "Aksi service VM gagal."),
+            .await
+            {
+                Ok(Json(val)) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("Systemd action on {target} succeeded."),
+                        "Verify service status on the SSH host.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "SSH host service action failed."),
             }
         }
         "vm_config" => {
             let vm_id = body.get("vmId").and_then(Value::as_str).unwrap_or("").to_owned();
-            let res = crate::machines::save_file(
+            match crate::machines::save_file(
                 State(state.clone()),
                 Extension(user.clone()),
                 Path(vm_id),
                 Json(body.get("payload").cloned().unwrap_or_else(|| json!({}))),
             )
-            .await;
-            match res {
-                Ok(_) => (
-                    "success",
-                    format!("Perubahan config {target} disimpan (backup dibuat)."),
-                    "Validasi konfigurasi sebelum reload layanan.",
-                ),
-                Err(err) => ("denied", err.message, "Penyimpanan file config VM gagal."),
+            .await
+            {
+                Ok(Json(val)) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("Config changes for {target} saved (backup created)."),
+                        "Validate configuration before reloading the service.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "Failed to save SSH host config file."),
             }
         }
         "kong_mutate" => {
@@ -284,38 +275,91 @@ pub async fn ops_execute(
                 "DELETE" => axum::http::Method::DELETE,
                 _ => axum::http::Method::PATCH,
             };
-            let res = crate::integrations::kong_mutate(
+            match crate::integrations::kong_mutate(
                 state.clone(),
                 user.clone(),
                 body.get("payload").cloned().unwrap_or_else(|| json!({})),
                 method,
             )
-            .await;
-            match res {
-                Ok(_) => (
-                    "success",
-                    format!("Mutasi Kong {method_str} pada {target} berhasil."),
-                    "Periksa daftar service/route Kong.",
-                ),
-                Err(err) => ("denied", err.message, "Mutasi Kong Admin API ditolak."),
+            .await
+            {
+                Ok(Json(val)) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("Kong {method_str} mutation on {target} succeeded."),
+                        "Inspect the Kong service/route list.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "Kong Admin API mutation failed."),
             }
         }
-        _ => return Err(AppError::bad_request("opType tidak didukung.")),
+        "ocp_rollout" => {
+            let kind = body.get("kind").and_then(Value::as_str).unwrap_or("Deployment");
+            match crate::integrations::ocp_rollout_restart(
+                &state,
+                &user,
+                cluster_id,
+                namespace,
+                target,
+                kind,
+            )
+            .await
+            {
+                Ok(val) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("Rollout restart sent to {kind}/{target} ({namespace})."),
+                        "Restart request accepted by OpenShift cluster API.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "Unable to confirm OpenShift rollout restart."),
+            }
+        }
+        "ocp_configmap" => {
+            let data = body
+                .get("payload")
+                .and_then(|p| p.get("data"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            match crate::integrations::ocp_save_configmap(
+                &state,
+                &user,
+                cluster_id,
+                namespace,
+                target,
+                &data,
+            )
+            .await
+            {
+                Ok(val) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("ConfigMap {target} in {namespace} updated."),
+                        "Reload ConfigMap or restart dependent pods if required.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "Unable to confirm ConfigMap update."),
+            }
+        }
+        _ => return Err(AppError::bad_request("Unsupported opType.")),
     };
     let receipt_id = record_receipt(
         &state,
         &user,
         case_id,
         op_type,
-        "",
-        op_type,
-        env,
+        cluster_id,
+        cluster_label,
+        if namespace.is_empty() { env } else { namespace },
         target,
-        op_type,
+        workload_kind,
         env,
         status,
         &summary,
-        post_check,
+        &post_check,
     )?;
     let receipt = state
         .db
@@ -323,8 +367,8 @@ pub async fn ops_execute(
             "SELECT * FROM operation_receipts WHERE id=? AND user_id=?",
             &[json!(receipt_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::internal("Receipt tidak tersimpan."))?;
-    Ok(Json(json!({ "receipt": receipt })))
+        .ok_or_else(|| AppError::internal("Failed to save operation receipt."))?;
+    Ok(Json(json!({ "receipt": receipt, "result": payload_result, "success": status == "success" })))
 }
 
 #[allow(clippy::too_many_arguments)]

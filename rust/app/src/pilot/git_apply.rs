@@ -12,11 +12,11 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<String, AppError> {
         .arg(repo)
         .args(args)
         .output()
-        .map_err(|_| AppError::internal("Gagal menjalankan perintah git."))?;
+        .map_err(|_| AppError::internal("Failed to run git command."))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(AppError::bad_request(format!(
-            "Perintah git gagal: {}",
+            "Git command failed: {}",
             stderr.trim()
         )));
     }
@@ -26,18 +26,18 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<String, AppError> {
 fn validate_repo_root(raw_path: &str) -> Result<PathBuf, AppError> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
-        return Err(AppError::bad_request("Path checkout Git wajib diisi."));
+        return Err(AppError::bad_request("Git checkout path is required."));
     }
     let path = PathBuf::from(trimmed);
     if !path.is_dir() {
-        return Err(AppError::bad_request("Direktori checkout tidak ditemukan."));
+        return Err(AppError::bad_request("Checkout directory not found."));
     }
     let canonical = path
         .canonicalize()
-        .map_err(|_| AppError::bad_request("Direktori checkout tidak dapat diakses."))?;
+        .map_err(|_| AppError::bad_request("Checkout directory is not accessible."))?;
     let inside = run_git(&canonical, &["rev-parse", "--is-inside-work-tree"])?;
     if inside != "true" {
-        return Err(AppError::bad_request("Direktori bukan repository Git."));
+        return Err(AppError::bad_request("Directory is not a Git repository."));
     }
     Ok(canonical)
 }
@@ -46,13 +46,13 @@ fn resolve_safe_file(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
     let rel = Path::new(relative.trim());
     if relative.trim().is_empty() || rel.is_absolute() {
         return Err(AppError::bad_request(
-            "Path file patch harus relatif terhadap root repo.",
+            "Patch file path must be relative to the repo root.",
         ));
     }
     for comp in rel.components() {
         if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
             return Err(AppError::bad_request(
-                "Path file di luar root repo ditolak.",
+                "Patch file path outside repo root rejected.",
             ));
         }
     }
@@ -62,10 +62,10 @@ fn resolve_safe_file(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
     {
         let target = candidate
             .canonicalize()
-            .map_err(|_| AppError::bad_request("Symlink tidak dapat diselesaikan."))?;
+            .map_err(|_| AppError::bad_request("Unable to resolve symlink."))?;
         if !target.starts_with(root) {
             return Err(AppError::bad_request(
-                "Symlink yang keluar dari root repo ditolak.",
+                "Symlink pointing outside repo root rejected.",
             ));
         }
     }
@@ -80,10 +80,10 @@ fn resolve_safe_file(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
             {
                 let resolved = dir
                     .canonicalize()
-                    .map_err(|_| AppError::bad_request("Symlink direktori tidak valid."))?;
+                    .map_err(|_| AppError::bad_request("Invalid directory symlink."))?;
                 if !resolved.starts_with(root) {
                     return Err(AppError::bad_request(
-                        "Symlink direktori keluar dari root repo ditolak.",
+                        "Directory symlink outside repo root rejected.",
                     ));
                 }
             }
@@ -102,7 +102,7 @@ fn validate_patches(root: &Path, body: &Value) -> Result<(String, Vec<ValidatedP
         if !exp.is_empty() && exp != head {
             return Err(AppError::new(
                 axum::http::StatusCode::CONFLICT,
-                format!("Patch basi: HEAD saat ini {head}, bukan {exp}."),
+                format!("Stale patch: current HEAD is {head}, expected {exp}."),
             ));
         }
     }
@@ -114,27 +114,27 @@ fn validate_patches(root: &Path, body: &Value) -> Result<(String, Vec<ValidatedP
     let files = body
         .get("files")
         .and_then(Value::as_array)
-        .ok_or_else(|| AppError::bad_request("Daftar perubahan per file wajib diisi."))?;
+        .ok_or_else(|| AppError::bad_request("File change list is required."))?;
     if files.is_empty() {
-        return Err(AppError::bad_request("Minimal satu file perubahan diperlukan."));
+        return Err(AppError::bad_request("At least one changed file is required."));
     }
     let mut validated = Vec::with_capacity(files.len());
     for entry in files {
         let rel = entry
             .get("path")
             .and_then(Value::as_str)
-            .ok_or_else(|| AppError::bad_request("Path file patch tidak valid."))?;
+            .ok_or_else(|| AppError::bad_request("Invalid patch file path."))?;
         let norm_rel = rel.trim().replace('\\', "/");
         if dirty_files.iter().any(|d| d == &norm_rel) {
             return Err(AppError::new(
                 axum::http::StatusCode::CONFLICT,
-                format!("Konflik dengan perubahan lokal pada {norm_rel}."),
+                format!("Conflicts with local modifications in {norm_rel}."),
             ));
         }
         let content = entry
             .get("content")
             .and_then(Value::as_str)
-            .ok_or_else(|| AppError::bad_request("Isi file patch wajib berupa teks."))?;
+            .ok_or_else(|| AppError::bad_request("Patch file content must be text."))?;
         let full = resolve_safe_file(root, &norm_rel)?;
         validated.push((norm_rel, full, content.to_owned()));
     }
@@ -165,7 +165,7 @@ pub async fn inspect_repo(
         })))
     })
     .await
-    .map_err(|_| AppError::internal("Gagal memeriksa repository."))?
+    .map_err(|_| AppError::internal("Failed to inspect repository."))?
 }
 
 pub(crate) async fn verify_review_checkout(raw: String, expected_remote: String, expected_head: String) -> Result<String, AppError> {
@@ -173,28 +173,28 @@ pub(crate) async fn verify_review_checkout(raw: String, expected_remote: String,
         let root = validate_repo_root(&raw)?;
         let git_root = run_git(&root, &["rev-parse", "--show-toplevel"])?;
         if !std::fs::canonicalize(git_root).is_ok_and(|path| path == root) {
-            return Err(AppError::bad_request("Gunakan direktori root checkout Git."));
+            return Err(AppError::bad_request("Use the Git checkout root directory."));
         }
         let remote = run_git(&root, &["remote", "get-url", "origin"])
-            .map_err(|_| AppError::bad_request("Remote origin checkout tidak tersedia."))?;
+            .map_err(|_| AppError::bad_request("Checkout origin remote is unavailable."))?;
         let actual = url::Url::parse(&remote).ok().filter(|url| url.scheme() == "https"
             && url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.fragment().is_none());
-        let expected = url::Url::parse(&expected_remote).map_err(|_| AppError::internal("Origin PR tidak valid."))?;
+        let expected = url::Url::parse(&expected_remote).map_err(|_| AppError::internal("Invalid PR origin."))?;
         if !actual.is_some_and(|url| {
             let path = url.path().trim_end_matches('/');
             url.origin() == expected.origin()
                 && path.strip_suffix(".git").unwrap_or(path).eq_ignore_ascii_case(expected.path())
         }) {
-            return Err(AppError::bad_request("Remote origin HTTPS checkout berbeda dari repository PR."));
+            return Err(AppError::bad_request("Checkout HTTPS origin remote does not match the PR repository."));
         }
         let head = run_git(&root, &["rev-parse", "HEAD"])?;
         if head != expected_head {
-            return Err(AppError::new(axum::http::StatusCode::CONFLICT, "HEAD checkout berbeda dari head SHA PR."));
+            return Err(AppError::new(axum::http::StatusCode::CONFLICT, "Checkout HEAD does not match the PR head SHA."));
         }
         Ok(root.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|_| AppError::internal("Gagal memeriksa checkout Code Review."))?
+    .map_err(|_| AppError::internal("Failed to inspect Code Review checkout."))?
 }
 
 pub async fn preview_patch(
@@ -224,7 +224,7 @@ pub async fn preview_patch(
         })))
     })
     .await
-    .map_err(|_| AppError::internal("Gagal memvalidasi patch."))?
+    .map_err(|_| AppError::internal("Failed to validate patch."))?
 }
 
 pub async fn apply_patch(
@@ -250,11 +250,11 @@ pub async fn apply_patch(
                 && let Err(err) = std::fs::create_dir_all(parent)
             {
                 rollback_backups(&backups);
-                return Err(AppError::internal(format!("Gagal membuat direktori: {err}")));
+                return Err(AppError::internal(format!("Failed to create directory: {err}")));
             }
             if let Err(err) = std::fs::write(full, content.as_bytes()) {
                 rollback_backups(&backups);
-                return Err(AppError::internal(format!("Apply gagal dan dipulihkan: {err}")));
+                return Err(AppError::internal(format!("Apply failed and rolled back: {err}")));
             }
         }
         let paths: Vec<&str> = files.iter().map(|(rel, _, _)| rel.as_str()).collect();
@@ -269,7 +269,7 @@ pub async fn apply_patch(
         })))
     })
     .await
-    .map_err(|_| AppError::internal("Gagal menerapkan patch."))?
+    .map_err(|_| AppError::internal("Failed to apply patch."))?
 }
 
 pub async fn undo_patch(
@@ -287,12 +287,12 @@ pub async fn undo_patch(
         let paths_val = body
             .get("paths")
             .and_then(Value::as_array)
-            .ok_or_else(|| AppError::bad_request("Daftar path untuk undo wajib diisi."))?;
+            .ok_or_else(|| AppError::bad_request("Paths list for undo is required."))?;
         let mut restored = Vec::new();
         for entry in paths_val {
             let rel = entry
                 .as_str()
-                .ok_or_else(|| AppError::bad_request("Path tidak valid."))?;
+                .ok_or_else(|| AppError::bad_request("Invalid path."))?;
             let _ = resolve_safe_file(&root, rel)?;
             let _ = run_git(&root, &["checkout", "--", rel])?;
             restored.push(rel.to_owned());
@@ -300,7 +300,7 @@ pub async fn undo_patch(
         Ok(Json(json!({ "restored": restored })))
     })
     .await
-    .map_err(|_| AppError::internal("Gagal melakukan undo patch."))?
+    .map_err(|_| AppError::internal("Failed to undo patch."))?
 }
 
 fn rollback_backups(backups: &[(PathBuf, Option<Vec<u8>>)]) {
@@ -318,10 +318,26 @@ fn rollback_backups(backups: &[(PathBuf, Option<Vec<u8>>)]) {
 
 fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<Vec<String>, AppError> {
     if diff_text.trim().is_empty() || diff_text.len() > 2 * 1024 * 1024 {
-        return Err(AppError::bad_request("Unified diff kosong atau terlalu besar."));
+        return Err(AppError::bad_request("Unified diff is empty or too large."));
     }
     let mut paths = Vec::new();
     for line in diff_text.lines() {
+        if line.starts_with("new file mode 120000") || line.starts_with("index ") && line.contains(" 120000") {
+            return Err(AppError::bad_request("Symlink creation in unified diff is rejected."));
+        }
+        if let Some(rest) = line
+            .strip_prefix("rename from ")
+            .or_else(|| line.strip_prefix("rename to "))
+            .or_else(|| line.strip_prefix("copy from "))
+            .or_else(|| line.strip_prefix("copy to "))
+        {
+            let rel = rest.trim();
+            let _ = resolve_safe_file(root, rel)?;
+            if !paths.iter().any(|p| p == rel) {
+                paths.push(rel.to_owned());
+            }
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- ")) {
             let trimmed = rest.trim();
             if trimmed == "/dev/null" {
@@ -339,10 +355,30 @@ fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<Vec<String>, AppE
     }
     if paths.is_empty() {
         return Err(AppError::bad_request(
-            "Unified diff tidak memuat target file yang valid.",
+            "Unified diff does not contain any valid target files.",
         ));
     }
     Ok(paths)
+}
+
+struct WorktreeGuard {
+    root: PathBuf,
+    wt_path: PathBuf,
+}
+impl Drop for WorktreeGuard {
+    fn drop(&mut self) {
+        let wt_str = self.wt_path.to_string_lossy().to_string();
+        let _ = run_git(&self.root, &["worktree", "remove", "--force", &wt_str]);
+        let _ = std::fs::remove_dir_all(&self.wt_path);
+    }
+}
+
+fn format_undo_command(paths: &[String]) -> String {
+    let quoted: Vec<String> = paths
+        .iter()
+        .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
+        .collect();
+    format!("git checkout -- {}", quoted.join(" "))
 }
 
 fn run_git_with_stdin(repo: &Path, args: &[&str], stdin_bytes: &[u8]) -> Result<String, AppError> {
@@ -356,17 +392,17 @@ fn run_git_with_stdin(repo: &Path, args: &[&str], stdin_bytes: &[u8]) -> Result<
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| AppError::internal("Gagal menjalankan perintah git."))?;
+        .map_err(|_| AppError::internal("Failed to run git command."))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(stdin_bytes);
     }
     let output = child
         .wait_with_output()
-        .map_err(|_| AppError::internal("Gagal membaca keluaran git."))?;
+        .map_err(|_| AppError::internal("Failed to read git output."))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(AppError::bad_request(format!(
-            "git apply gagal: {}",
+            "git apply failed: {}",
             stderr.trim()
         )));
     }
@@ -407,66 +443,96 @@ pub async fn worktree_check(
             .is_some_and(|arr| arr.iter().filter_map(Value::as_str).any(|c| c == test_cmd));
         if !allowed {
             return Err(AppError::forbidden(
-                "Perintah test belum terdaftar pada Settings → Policies.",
+                "Test command is not registered under Settings → Policies.",
             ));
         }
     }
 
-    tokio::task::spawn_blocking(move || {
+    let diff_for_validate = diff_text.clone();
+    let (root, head, touched, wt_path) = tokio::task::spawn_blocking(move || {
         let root = validate_repo_root(&raw)?;
         let head = run_git(&root, &["rev-parse", "HEAD"])?;
         if !expected_head.is_empty() && expected_head != head {
             return Err(AppError::new(
                 axum::http::StatusCode::CONFLICT,
-                format!("Patch basi: HEAD saat ini {head}, bukan {expected_head}."),
+                format!("Stale patch: current HEAD is {head}, expected {expected_head}."),
             ));
         }
-        let touched = validate_diff_paths(&root, &diff_text)?;
+        let touched = validate_diff_paths(&root, &diff_for_validate)?;
         let wt_path = std::env::temp_dir().join(format!("multiplexity-wt-{}", uuid::Uuid::new_v4()));
         let wt_str = wt_path.to_string_lossy().to_string();
         run_git(&root, &["worktree", "add", "--detach", &wt_str, "HEAD"])?;
+        Ok((root, head, touched, wt_path))
+    })
+    .await
+    .map_err(|_| AppError::internal("Failed to prepare worktree."))??;
 
-        let check_res = run_git_with_stdin(&wt_path, &["apply", "--check", "-"], diff_text.as_bytes());
-        let mut test_output = String::new();
-        let mut test_ok = None;
-        if check_res.is_ok() && !test_cmd.is_empty() {
-            let apply_ok = run_git_with_stdin(&wt_path, &["apply", "-"], diff_text.as_bytes());
-            if apply_ok.is_ok() {
-                let parts: Vec<&str> = test_cmd.split_whitespace().collect();
-                if let Some((bin, args)) = parts.split_first()
-                    && let Ok(out) = Command::new(bin).args(args).current_dir(&wt_path).output()
-                {
-                    test_ok = Some(out.status.success());
-                    let combined = format!(
-                        "{}\n{}",
-                        String::from_utf8_lossy(&out.stdout),
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                    test_output = combined.chars().take(8000).collect();
+    let _guard = WorktreeGuard {
+        root: root.clone(),
+        wt_path: wt_path.clone(),
+    };
+
+    let wt_check_path = wt_path.clone();
+    let diff_for_check = diff_text.clone();
+    let check_res = tokio::task::spawn_blocking(move || {
+        run_git_with_stdin(&wt_check_path, &["apply", "--check", "-"], diff_for_check.as_bytes())
+    })
+    .await
+    .map_err(|_| AppError::internal("Worktree check worker failed."))?;
+
+    let mut test_output = String::new();
+    let mut test_ok = None;
+    if check_res.is_ok() && !test_cmd.is_empty() {
+        let wt_apply_path = wt_path.clone();
+        let diff_for_apply = diff_text.clone();
+        let apply_ok = tokio::task::spawn_blocking(move || {
+            run_git_with_stdin(&wt_apply_path, &["apply", "-"], diff_for_apply.as_bytes())
+        })
+        .await
+        .map_err(|_| AppError::internal("Worktree apply worker failed."))?;
+        if apply_ok.is_ok() {
+            let parts: Vec<&str> = test_cmd.split_whitespace().collect();
+            if let Some((bin, args)) = parts.split_first() {
+                let mut cmd = tokio::process::Command::new(bin);
+                cmd.args(args).current_dir(&wt_path).kill_on_drop(true);
+                match tokio::time::timeout(std::time::Duration::from_secs(60), cmd.output()).await {
+                    Ok(Ok(out)) => {
+                        test_ok = Some(out.status.success());
+                        let combined = format!(
+                            "{}\n{}",
+                            String::from_utf8_lossy(&out.stdout),
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        test_output = combined.chars().take(8000).collect();
+                    }
+                    Ok(Err(err)) => {
+                        test_ok = Some(false);
+                        test_output = format!("Failed to execute test command: {err}");
+                    }
+                    Err(_) => {
+                        test_ok = Some(false);
+                        test_output = "Test command timed out after 60s and was terminated.".into();
+                    }
                 }
             }
         }
-        let _ = run_git(&root, &["worktree", "remove", "--force", &wt_str]);
-        let _ = std::fs::remove_dir_all(&wt_path);
+    }
 
-        match check_res {
-            Ok(_) => Ok(Json(json!({
-                "applicable": true,
-                "head": head,
-                "touchedFiles": touched,
-                "testPassed": test_ok,
-                "testOutput": test_output,
-            }))),
-            Err(err) => Ok(Json(json!({
-                "applicable": false,
-                "head": head,
-                "touchedFiles": touched,
-                "error": err.message,
-            }))),
-        }
-    })
-    .await
-    .map_err(|_| AppError::internal("Gagal memvalidasi worktree."))?
+    match check_res {
+        Ok(_) => Ok(Json(json!({
+            "applicable": true,
+            "head": head,
+            "touchedFiles": touched,
+            "testPassed": test_ok,
+            "testOutput": test_output,
+        }))),
+        Err(err) => Ok(Json(json!({
+            "applicable": false,
+            "head": head,
+            "touchedFiles": touched,
+            "error": err.message,
+        }))),
+    }
 }
 
 pub async fn apply_diff(
@@ -496,14 +562,14 @@ pub async fn apply_diff(
         if !expected_head.is_empty() && expected_head != head {
             return Err(AppError::new(
                 axum::http::StatusCode::CONFLICT,
-                format!("Patch basi: HEAD saat ini {head}, bukan {expected_head}."),
+                format!("Stale patch: current HEAD is {head}, expected {expected_head}."),
             ));
         }
         let touched = validate_diff_paths(&root, &diff_text)?;
         run_git_with_stdin(&root, &["apply", "--check", "-"], diff_text.as_bytes())?;
         run_git_with_stdin(&root, &["apply", "-"], diff_text.as_bytes())?;
         let actual_diff = run_git(&root, &["diff", "--"])?;
-        let undo_cmd = format!("git checkout -- {}", touched.join(" "));
+        let undo_cmd = format_undo_command(&touched);
         Ok(Json(json!({
             "repoPath": root.to_string_lossy(),
             "head": head,
@@ -513,5 +579,5 @@ pub async fn apply_diff(
         })))
     })
     .await
-    .map_err(|_| AppError::internal("Gagal menerapkan unified diff."))?
+    .map_err(|_| AppError::internal("Failed to apply unified diff."))?
 }

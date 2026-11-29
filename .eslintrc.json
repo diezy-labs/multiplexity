@@ -37,7 +37,6 @@
     "desktop-dist/",
     "release/",
     ".next/",
-    ".next-dev/",
-    "src/server/routes.generated.ts"
+    ".next-dev/"
   ]
 }

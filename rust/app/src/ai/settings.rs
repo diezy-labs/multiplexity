@@ -98,14 +98,14 @@ impl Connection {
     pub fn check_enabled(&self, model: &str) -> Result<(), AppError> {
         if !self.profile.enabled {
             return Err(AppError::bad_request(
-                "Provider dinonaktifkan di AI Provider.",
+                "Provider is disabled in AI Providers.",
             ));
         }
         if model.is_empty() && !self.profile.disabled_models.is_empty() {
-            return Err(AppError::bad_request("Pilih model aktif di AI Provider."));
+            return Err(AppError::bad_request("Select an active model in AI Providers."));
         }
         if self.profile.disabled_models.iter().any(|id| id == model) {
-            return Err(AppError::bad_request("Model dinonaktifkan di AI Provider."));
+            return Err(AppError::bad_request("Model is disabled in AI Providers."));
         }
         Ok(())
     }
@@ -113,7 +113,7 @@ impl Connection {
 
 pub fn connection(state: &AppState, provider: &str) -> Result<Connection, AppError> {
     if !PROVIDERS.contains(&provider) {
-        return Err(AppError::bad_request("Provider tidak valid."));
+        return Err(AppError::bad_request("Invalid provider."));
     }
     let row = state.db.one(
         "SELECT * FROM ai_connections WHERE provider=?",
@@ -233,7 +233,7 @@ pub async fn public(state: &AppState) -> Result<Value, AppError> {
 
 pub fn validate_endpoint(endpoint: &str) -> Result<(), AppError> {
     let url = reqwest::Url::parse(endpoint)
-        .map_err(|_| AppError::bad_request("Endpoint tidak valid."))?;
+        .map_err(|_| AppError::bad_request("Invalid endpoint."))?;
     if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -246,7 +246,7 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), AppError> {
                 )))
     {
         return Err(AppError::bad_request(
-            "Gunakan HTTPS atau HTTP localhost tanpa kredensial/query.",
+            "Use HTTPS or localhost HTTP without credentials or query parameters.",
         ));
     }
     Ok(())
@@ -256,29 +256,29 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
     let provider = text(body, "provider");
     let mut previous = connection(state, provider)?;
     if body.get("model").is_some_and(|model| !model.is_string()) {
-        return Err(AppError::bad_request("Model tidak valid."));
+        return Err(AppError::bad_request("Invalid model."));
     }
     let model = body
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or(&previous.model);
     if !PROVIDERS.contains(&provider) || !valid_model(model) {
-        return Err(AppError::bad_request("Konfigurasi tidak valid."));
+        return Err(AppError::bad_request("Invalid configuration."));
     }
     for (name, limit) in [("apiKey", 4096), ("cliPath", 1024), ("endpoint", 2048)] {
         if let Some(v) = body.get(name)
             && v.as_str()
                 .is_none_or(|v| v.len() > limit || v.contains(['\0', '\r', '\n']))
         {
-            return Err(AppError::bad_request("Konfigurasi tidak valid."));
+            return Err(AppError::bad_request("Invalid configuration."));
         }
     }
     if body.get("clearKey").is_some_and(|v| !v.is_boolean()) {
-        return Err(AppError::bad_request("Konfigurasi tidak valid."));
+        return Err(AppError::bad_request("Invalid configuration."));
     }
     let key = text(body, "apiKey").trim();
     if provider == "codex" && !key.is_empty() {
-        return Err(AppError::bad_request("Gunakan login resmi Codex CLI."));
+        return Err(AppError::bad_request("Use official Codex CLI login."));
     }
     if (!key.is_empty() && key.len() < 10)
         || (needs_key(provider)
@@ -286,7 +286,7 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
             && key.is_empty()
             && previous.key.is_empty())
     {
-        return Err(AppError::bad_request("API key wajib diisi."));
+        return Err(AppError::bad_request("API key is required."));
     }
     let endpoint = body
         .get("endpoint")
@@ -297,7 +297,7 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
         validate_endpoint(endpoint)?;
     }
     if provider == "custom" && endpoint.is_empty() {
-        return Err(AppError::bad_request("Endpoint API wajib diisi."));
+        return Err(AppError::bad_request("API endpoint is required."));
     }
     let mut cli_path = body
         .get("cliPath")
@@ -308,7 +308,7 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
     if is_cli(provider) && !cli_path.is_empty() {
         cli_path = find_cli(provider, &cli_path)
             .await
-            .ok_or_else(|| AppError::bad_request("Executable CLI tidak ditemukan."))?
+            .ok_or_else(|| AppError::bad_request("CLI executable not found."))?
             .to_string_lossy()
             .into_owned();
     }
@@ -331,7 +331,7 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
         && origin(&endpoint) != origin(&previous.endpoint)
     {
         return Err(AppError::bad_request(
-            "Isi API key untuk endpoint baru atau hapus key tersimpan.",
+            "Enter an API key for the new endpoint or clear the saved key.",
         ));
     }
     if key != previous.key || endpoint != previous.endpoint || cli_path != previous.cli_path {
@@ -349,7 +349,7 @@ pub async fn save(state: &AppState, body: Value) -> Result<Json<Value>, AppError
     let mut connection = draft(state, &body).await?;
     let profile = &mut connection.profile;
     if let Some(identity) = body.get("profile") {
-        let invalid = || AppError::bad_request("Identitas atau daftar model tidak valid.");
+        let invalid = || AppError::bad_request("Invalid profile identity or model list.");
         let label = text(identity, "label").trim();
         let description = text(identity, "description").trim();
         let color = text(identity, "color");
@@ -397,9 +397,9 @@ pub async fn save(state: &AppState, body: Value) -> Result<Json<Value>, AppError
         connection.check_enabled(&connection.model)?;
     }
     let serialized = serde_json::to_string(&connection.profile)
-        .map_err(|_| AppError::internal("Profil provider tidak dapat disimpan."))?;
+        .map_err(|_| AppError::internal("Failed to save provider profile."))?;
     state.db.with_connection(|db| {
-        let failed = |_| AppError::internal("Profil provider tidak dapat disimpan.");
+        let failed = |_| AppError::internal("Failed to save provider profile.");
         let transaction = db.transaction().map_err(failed)?;
         transaction.execute(
             "INSERT INTO ai_connections(provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag,cli_path,endpoint,profile_json)
@@ -415,7 +415,7 @@ pub async fn save(state: &AppState, body: Value) -> Result<Json<Value>, AppError
                 [&connection.provider], |row| row.get(0),
             ).map_err(failed)?;
             if !enabled {
-                return Err(AppError::bad_request("Aktifkan provider sebelum menjadikannya default."));
+                return Err(AppError::bad_request("Enable the provider before setting it as default."));
             }
             transaction.execute(
                 "INSERT INTO ai_settings(id,provider,model) VALUES('default',?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,model=excluded.model",

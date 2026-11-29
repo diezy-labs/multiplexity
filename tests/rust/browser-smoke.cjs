@@ -38,7 +38,7 @@ async function main() {
   window.webContents.on('render-process-gone', () => errors.push('Renderer stopped'));
   window.webContents.on('console-message', details => { if (details.level === 'error') errors.push(details.message.slice(0, 300)); });
   await window.loadURL(origin + '/login');
-  await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Buat Akun'))");
+  await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Create Account'))");
   await window.webContents.executeJavaScript(`{
     const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
     for(const [name,value] of [['username','browserfixture'],['password','browser-test-password']]){
@@ -46,7 +46,7 @@ async function main() {
     }
   }`);
   await window.webContents.executeJavaScript("document.querySelector('button[type=submit]').click()");
-  await wait("location.pathname==='/' && document.body.textContent.includes('Virtual Machines')");
+  await wait("location.pathname==='/' && document.body.textContent.includes('Terminal SSH')");
   assert.equal(await window.webContents.executeJavaScript("fetch('/api/health').then(r=>r.json()).then(v=>v.backend)"), 'rust');
   await verifyLibrary(script => window.webContents.executeJavaScript(script), {
     capture: async name => {
@@ -76,14 +76,14 @@ async function main() {
   await wait("location.pathname==='/artifacts' && document.body.textContent.includes('Artifact')");
   await window.webContents.executeJavaScript("document.querySelector('a[href=\"/settings\"]').click()");
   await wait("location.pathname==='/settings' && document.body.textContent.includes('Account')");
-  assert.equal(await window.webContents.executeJavaScript("document.body.textContent.includes('Aktifkan Windows Hello')"), false);
+  assert.equal(await window.webContents.executeJavaScript("document.body.textContent.includes('Enable Windows Hello')"), false);
   assert.deepEqual(errors, []);
   await window.webContents.executeJavaScript(painted);
   const screenshot = await window.capturePage();
   const output = path.join(root, '.test-artifacts/rust-migration');
   fs.mkdirSync(output, { recursive: true });
   fs.writeFileSync(path.join(output, 'rust-browser.png'), screenshot.toPNG());
-  await window.webContents.executeJavaScript("document.querySelector('button[aria-label=\"Logout\"]').click()");
+  await window.webContents.executeJavaScript("document.querySelector('button[aria-label=\"Sign out\"]').click()");
   await wait("location.pathname==='/login' && !!document.querySelector('button[type=submit]')");
   console.log('RUST_BROWSER_SMOKE_OK');
 }

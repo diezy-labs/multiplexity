@@ -1,10 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FolderGit2, ShieldCheck, Undo2 } from 'lucide-react';
 import ArtifactPage from '@/pages/Artifacts';
 import ChangePreview from '@/components/ChangePreview';
 import ToolboxPanel from '@/components/ToolboxPanel';
+import { AppIcon, Badge, Button, Card, PanelTabs } from '@/components/ui';
 
 interface RepoInfo {
   repoPath: string;
@@ -47,8 +47,56 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (artifactName) setTab('artifacts');
-  }, [artifactName]);
+    if (artifactName) {
+      setTab('artifacts');
+    } else {
+      const nextTab = searchParams.get('tab');
+      if (nextTab === 'changes' || nextTab === 'artifacts' || nextTab === 'toolbox') {
+        setTab(nextTab);
+      }
+    }
+    const repo = searchParams.get('repo');
+    const rev = searchParams.get('rev');
+    const qDiff = searchParams.get('diff');
+    const qPath = searchParams.get('patchPath');
+    const qContent = searchParams.get('patchContent');
+    if (repo !== null) setRepoPath(repo);
+    if (rev !== null) setExpectedHead(rev);
+    if (qDiff) {
+      setDiffText(qDiff);
+      setMode('diff');
+    }
+    if (qPath !== null) setPatchPath(qPath);
+    if (qContent !== null) setPatchContent(qContent);
+    try {
+      const rawDraft = sessionStorage.getItem('multiplexity-workspace-draft');
+      if (rawDraft) {
+        const draft = JSON.parse(rawDraft) as {
+          caseId?: string;
+          repo?: string;
+          rev?: string;
+          diff?: string;
+          patchPath?: string;
+          patchContent?: string;
+        };
+        if (!draft.caseId || !caseId || draft.caseId === caseId) {
+          if (draft.repo) setRepoPath(draft.repo);
+          if (draft.rev) setExpectedHead(draft.rev);
+          if (draft.diff) {
+            setDiffText(draft.diff);
+            setMode('diff');
+          } else if (draft.patchPath) {
+            setPatchPath(draft.patchPath);
+            setPatchContent(draft.patchContent || '');
+            setMode('file');
+          }
+          sessionStorage.removeItem('multiplexity-workspace-draft');
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+  }, [artifactName, caseId, searchParams]);
 
   async function inspectRepo() {
     setBusy(true);
@@ -60,12 +108,12 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
         body: JSON.stringify({ repoPath }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Checkout Git tidak dapat diakses.');
+      if (!res.ok) throw new Error(data.error || 'Git checkout is unreachable.');
       setRepoInfo(data);
       if (!expectedHead) setExpectedHead(data.head);
     } catch (err) {
       setRepoInfo(null);
-      setRepoError(err instanceof Error ? err.message : 'Backend lokal tidak dapat mengakses checkout.');
+      setRepoError(err instanceof Error ? err.message : 'Local backend could not access checkout.');
     } finally {
       setBusy(false);
     }
@@ -85,10 +133,10 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Preview patch gagal.');
+      if (!res.ok) throw new Error(data.error || 'Patch preview failed.');
       setPreviewBefore(data.files?.[0]?.before ?? '');
     } catch (err) {
-      setRepoError(err instanceof Error ? err.message : 'Preview patch gagal.');
+      setRepoError(err instanceof Error ? err.message : 'Patch preview failed.');
     } finally {
       setBusy(false);
     }
@@ -105,10 +153,10 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
         body: JSON.stringify({ repoPath, expectedHead, diffText, testCommand }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Worktree check gagal.');
+      if (!res.ok) throw new Error(data.error || 'Worktree check failed.');
       setWorktreeStatus(data);
     } catch (err) {
-      setRepoError(err instanceof Error ? err.message : 'Worktree check gagal.');
+      setRepoError(err instanceof Error ? err.message : 'Worktree check failed.');
     } finally {
       setBusy(false);
     }
@@ -129,10 +177,10 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Apply lokal gagal.');
+      if (!res.ok) throw new Error(data.error || 'Local apply failed.');
       setApplyResult(data);
     } catch (err) {
-      setRepoError(err instanceof Error ? err.message : 'Apply lokal gagal.');
+      setRepoError(err instanceof Error ? err.message : 'Local apply failed.');
     } finally {
       setBusy(false);
     }
@@ -149,11 +197,11 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
         body: JSON.stringify({ repoPath, paths: applyResult.appliedFiles }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Undo gagal.');
+      if (!res.ok) throw new Error(data.error || 'Undo failed.');
       setApplyResult(null);
       await inspectRepo();
     } catch (err) {
-      setRepoError(err instanceof Error ? err.message : 'Undo gagal.');
+      setRepoError(err instanceof Error ? err.message : 'Undo failed.');
     } finally {
       setBusy(false);
     }
@@ -170,27 +218,19 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
   return (
     <div className="h-full min-h-0 flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Tab Workspace" className="panel-tabs">
-          {([
-            ['changes', 'Changes'],
-            ['artifacts', 'Artifacts'],
-            ['toolbox', 'Toolbox'],
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className="panel-tab text-sm"
-              onClick={() => selectTab(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <PanelTabs
+          ariaLabel="Workspace tabs"
+          value={tab}
+          onChange={selectTab}
+          tabs={[
+            { id: 'changes', label: 'Changes' },
+            { id: 'artifacts', label: 'Artifacts' },
+            { id: 'toolbox', label: 'Toolbox' },
+          ]}
+        />
         {caseId && (
-          <Link to={`/investigate?caseId=${encodeURIComponent(caseId)}`} className="ui-button text-xs">
-            Kembali ke Kasus
+          <Link to={`/investigate?caseId=${encodeURIComponent(caseId)}`} className="ui-button ui-button-sm">
+            Back to Case
           </Link>
         )}
       </div>
@@ -204,19 +244,21 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
       {tab === 'toolbox' && <ToolboxPanel />}
 
       {tab === 'changes' && (
-        <div className="rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 space-y-4 overflow-auto">
+        <Card as="section" className="p-4 space-y-4 overflow-auto">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold">
-              <FolderGit2 size={16} aria-hidden="true" /> Patch Checkout Lokal
+              <AppIcon name="branch" size={16} /> Patch Local Checkout
             </div>
-            <div className="panel-tabs">
-              <button type="button" role="tab" aria-selected={mode === 'file'} className="panel-tab text-xs" onClick={() => setMode('file')}>
-                Per File
-              </button>
-              <button type="button" role="tab" aria-selected={mode === 'diff'} className="panel-tab text-xs" onClick={() => setMode('diff')}>
-                Unified Diff (Worktree)
-              </button>
-            </div>
+            <PanelTabs
+              ariaLabel="Patch mode"
+              size="sm"
+              value={mode}
+              onChange={setMode}
+              tabs={[
+                { id: 'file', label: 'Per File' },
+                { id: 'diff', label: 'Unified Diff (Worktree)' },
+              ]}
+            />
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -224,33 +266,38 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
               className="ui-field flex-1 min-w-[260px] font-mono text-xs"
               value={repoPath}
               onChange={(e) => setRepoPath(e.target.value)}
-              placeholder="Path checkout Git lokal (mis. C:\repo\service)"
-              aria-label="Path checkout Git lokal"
+              placeholder="Local Git checkout path (e.g. C:\repo\service)"
+              aria-label="Local Git checkout path"
             />
             <input
               className="ui-field w-44 font-mono text-xs"
               value={expectedHead}
               onChange={(e) => setExpectedHead(e.target.value)}
-              placeholder="Revisi HEAD (opsional)"
-              aria-label="Revisi HEAD"
+              placeholder="HEAD revision (optional)"
+              aria-label="HEAD revision"
             />
-            <button type="button" className="ui-button" disabled={busy || !repoPath.trim()} onClick={() => void inspectRepo()}>
-              Periksa Checkout
-            </button>
+            <Button disabled={busy || !repoPath.trim()} onClick={() => void inspectRepo()}>
+              Inspect Checkout
+            </Button>
           </div>
 
           {repoError && (
-            <div role="alert" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+            <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-xs">
               {repoError}
             </div>
           )}
 
           {repoInfo && (
-            <div className="rounded-xl border border-[var(--ui-border)] p-3 text-xs space-y-1">
-              <div><strong>Repo:</strong> <span className="font-mono">{repoInfo.repoPath}</span></div>
+            <Card tone="elevated" className="p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span><strong>Repo:</strong> <span className="font-mono">{repoInfo.repoPath}</span></span>
+                <Badge dot tone={repoInfo.dirtyFiles.length ? 'warning' : 'success'}>
+                  {repoInfo.dirtyFiles.length ? `${repoInfo.dirtyFiles.length} modified` : 'clean'}
+                </Badge>
+              </div>
               <div><strong>Branch:</strong> {repoInfo.branch} · <strong>HEAD:</strong> <span className="font-mono">{repoInfo.head}</span></div>
-              <div><strong>Perubahan lokal:</strong> {repoInfo.dirtyFiles.length ? repoInfo.dirtyFiles.join(', ') : 'bersih'}</div>
-            </div>
+              <div><strong>Local changes:</strong> {repoInfo.dirtyFiles.length ? repoInfo.dirtyFiles.join(', ') : 'clean'}</div>
+            </Card>
           )}
 
           {mode === 'file' ? (
@@ -259,30 +306,30 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
                 className="ui-field w-full font-mono text-xs"
                 value={patchPath}
                 onChange={(e) => setPatchPath(e.target.value)}
-                placeholder="Path relatif file dalam repo (mis. src/handler.ts)"
-                aria-label="Path file patch"
+                placeholder="Relative file path in repo (e.g. src/handler.ts)"
+                aria-label="Patch file path"
               />
               <textarea
-                className="ui-field w-full h-40 font-mono text-xs"
+                className="ui-field ui-textarea w-full h-40 font-mono text-xs"
                 value={patchContent}
                 onChange={(e) => setPatchContent(e.target.value)}
-                placeholder="Isi file hasil proposal…"
-                aria-label="Isi file patch"
+                placeholder="Proposed file content…"
+                aria-label="Patch file content"
               />
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="ui-button" disabled={busy || !repoPath.trim() || !patchPath.trim()} onClick={() => void previewPatch()}>
+                <Button disabled={busy || !repoPath.trim() || !patchPath.trim()} onClick={() => void previewPatch()}>
                   Preview Diff
-                </button>
-                <button type="button" className="ui-button" disabled={busy || !repoPath.trim() || !patchPath.trim()} onClick={() => void applyPatch()}>
-                  Apply Lokal
-                </button>
+                </Button>
+                <Button variant="primary" disabled={busy || !repoPath.trim() || !patchPath.trim()} onClick={() => void applyPatch()}>
+                  Apply Local
+                </Button>
               </div>
               {previewBefore !== '' && <ChangePreview before={previewBefore} after={patchContent} />}
             </div>
           ) : (
             <div className="space-y-2">
               <textarea
-                className="ui-field w-full h-44 font-mono text-xs"
+                className="ui-field ui-textarea w-full h-44 font-mono text-xs"
                 value={diffText}
                 onChange={(e) => setDiffText(e.target.value)}
                 placeholder="--- a/file.ts&#10;+++ b/file.ts&#10;@@ ..."
@@ -292,49 +339,49 @@ export default function WorkspacePage({ defaultTab = 'changes' }: { defaultTab?:
                 className="ui-field w-full font-mono text-xs"
                 value={testCommand}
                 onChange={(e) => setTestCommand(e.target.value)}
-                placeholder="Perintah test opsional (harus terdaftar di Settings → Policies)"
-                aria-label="Perintah test worktree"
+                placeholder="Optional test command (must be allowlisted in Settings → Policies)"
+                aria-label="Worktree test command"
               />
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="ui-button inline-flex items-center gap-1" disabled={busy || !repoPath.trim() || !diffText.trim()} onClick={() => void runWorktreeCheck()}>
-                  <ShieldCheck size={14} aria-hidden="true" /> Check Worktree
-                </button>
-                <button type="button" className="ui-button" disabled={busy || !repoPath.trim() || !diffText.trim()} onClick={() => void applyPatch()}>
+                <Button leadingIcon={<AppIcon name="trust" size={14} />} disabled={busy || !repoPath.trim() || !diffText.trim()} onClick={() => void runWorktreeCheck()}>
+                  Check Worktree
+                </Button>
+                <Button variant="primary" disabled={busy || !repoPath.trim() || !diffText.trim()} onClick={() => void applyPatch()}>
                   Apply Diff
-                </button>
+                </Button>
               </div>
               {worktreeStatus && (
-                <div className="rounded-xl border border-[var(--ui-border)] p-3 text-xs space-y-1">
+                <Card tone="elevated" className="p-3 text-xs space-y-1">
                   <div>
                     <strong>Worktree Check:</strong>{' '}
-                    {worktreeStatus.applicable ? 'Bersih (dapat diterapkan)' : `Gagal (${worktreeStatus.error || 'konflik'})`}
+                    {worktreeStatus.applicable ? 'Clean (applicable)' : `Failed (${worktreeStatus.error || 'conflict'})`}
                   </div>
                   {worktreeStatus.testPassed !== undefined && worktreeStatus.testPassed !== null && (
-                    <div><strong>Test:</strong> {worktreeStatus.testPassed ? 'Lulus' : 'Gagal'}</div>
+                    <div><strong>Test:</strong> {worktreeStatus.testPassed ? 'Passed' : 'Failed'}</div>
                   )}
                   {worktreeStatus.testOutput && (
                     <pre className="rounded-lg bg-[var(--ui-hover)] p-2 font-mono max-h-40 overflow-auto">{worktreeStatus.testOutput}</pre>
                   )}
-                </div>
+                </Card>
               )}
             </div>
           )}
 
           {applyResult && (
-            <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2 text-xs">
+            <Card tone="elevated" className="p-3 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold">Diff Aktual Setelah Apply</span>
-                <button type="button" className="ui-button inline-flex items-center gap-1" onClick={() => void undoPatch()} disabled={busy}>
-                  <Undo2 size={13} aria-hidden="true" /> Undo
-                </button>
+                <span className="font-semibold">Actual Diff After Apply</span>
+                <Button size="sm" leadingIcon={<AppIcon name="arrow-left" size={13} />} onClick={() => void undoPatch()} disabled={busy}>
+                  Undo
+                </Button>
               </div>
-              <div className="font-mono opacity-80">Undo CLI: {applyResult.undoCommand}</div>
+              <div className="font-mono text-[var(--ui-text-muted)]">Undo CLI: {applyResult.undoCommand}</div>
               <pre className="rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono max-h-48 overflow-auto">
-                {applyResult.actualDiff || '(tidak ada diff)'}
+                {applyResult.actualDiff || '(no diff)'}
               </pre>
-            </div>
+            </Card>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

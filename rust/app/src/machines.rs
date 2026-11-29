@@ -74,7 +74,25 @@ pub fn vm(state: &AppState, user: &str, id: &str) -> Result<Value, AppError> {
         .ok_or_else(|| AppError::not_found("VM not found"))
 }
 fn public_vm(row: Value) -> Value {
-    json!({"id":row["id"],"label":row["label"],"host":row["host"],"port":row["port"],"username":row["username"],"createdAt":row["created_at"],"updatedAt":row["updated_at"],"created_at":row["created_at"],"updated_at":row["updated_at"]})
+    let auth_type = if text(&row, "auth_type") == "key" {
+        "key"
+    } else {
+        "password"
+    };
+    json!({
+        "id": row["id"],
+        "label": row["label"],
+        "host": row["host"],
+        "port": row["port"],
+        "username": row["username"],
+        "authType": auth_type,
+        "hasPrivateKey": !text(&row, "private_key_encrypted").is_empty(),
+        "hasPassphrase": !text(&row, "passphrase_encrypted").is_empty(),
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    })
 }
 async fn list(State(state): State<AppState>, Extension(user): Extension<User>) -> ApiResult {
     Ok(Json(json!(
@@ -96,6 +114,13 @@ async fn detail(
 ) -> ApiResult {
     Ok(Json(public_vm(vm(&state, &user.id, &id)?)))
 }
+fn auth_type_value(raw: &str) -> Result<&'static str, AppError> {
+    match raw.trim() {
+        "" | "password" => Ok("password"),
+        "key" => Ok("key"),
+        _ => Err(AppError::bad_request("authType must be password or key")),
+    }
+}
 async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -104,11 +129,58 @@ async fn create(
     let label = required(&body, "label")?;
     let host = required(&body, "host")?;
     let username = required(&body, "username")?;
-    let password = required(&body, "password")?;
+    let auth_type = auth_type_value(text(&body, "authType"))?;
+    let password = text(&body, "password").trim();
+    let private_key = text(&body, "privateKey").trim();
+    let passphrase = text(&body, "passphrase");
+    if auth_type == "password" && password.is_empty() {
+        return Err(AppError::bad_request("password is required"));
+    }
+    if auth_type == "key" && private_key.is_empty() {
+        return Err(AppError::bad_request("privateKey is required"));
+    }
     let port = port(body.get("port"), 22)?;
-    let encrypted = state.db.encrypt(&password)?;
+    let encrypted = state.db.encrypt(password)?;
+    let key_enc = if private_key.is_empty() {
+        crate::store::Encrypted {
+            ciphertext: String::new(),
+            iv: String::new(),
+            auth_tag: String::new(),
+        }
+    } else {
+        state.db.encrypt(private_key)?
+    };
+    let pass_enc = if passphrase.is_empty() {
+        crate::store::Encrypted {
+            ciphertext: String::new(),
+            iv: String::new(),
+            auth_tag: String::new(),
+        }
+    } else {
+        state.db.encrypt(passphrase)?
+    };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    state.db.execute("INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag) VALUES(?,?,?,?,?,?,?,?,?)", &[json!(id),json!(user.id),json!(label),json!(host),json!(port),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag)])?;
+    state.db.execute(
+        "INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag,auth_type,private_key_encrypted,private_key_iv,private_key_auth_tag,passphrase_encrypted,passphrase_iv,passphrase_auth_tag) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        &[
+            json!(id),
+            json!(user.id),
+            json!(label),
+            json!(host),
+            json!(port),
+            json!(username),
+            json!(encrypted.ciphertext),
+            json!(encrypted.iv),
+            json!(encrypted.auth_tag),
+            json!(auth_type),
+            json!(key_enc.ciphertext),
+            json!(key_enc.iv),
+            json!(key_enc.auth_tag),
+            json!(pass_enc.ciphertext),
+            json!(pass_enc.iv),
+            json!(pass_enc.auth_tag),
+        ],
+    )?;
     Ok((
         StatusCode::CREATED,
         Json(public_vm(vm(&state, &user.id, &id)?)),
@@ -133,6 +205,11 @@ async fn update(
         columns.push("port=?".into());
         values.push(json!(port(body.get("port"), 22)?));
     }
+    if body.get("authType").is_some() {
+        let kind = auth_type_value(text(&body, "authType"))?;
+        columns.push("auth_type=?".into());
+        values.push(json!(kind));
+    }
     if !text(&body, "password").is_empty() {
         let encrypted = state.db.encrypt(text(&body, "password"))?;
         columns.extend([
@@ -145,6 +222,36 @@ async fn update(
             json!(encrypted.iv),
             json!(encrypted.auth_tag),
         ]);
+    }
+    if !text(&body, "privateKey").trim().is_empty() {
+        let encrypted = state.db.encrypt(text(&body, "privateKey").trim())?;
+        columns.extend([
+            "private_key_encrypted=?".into(),
+            "private_key_iv=?".into(),
+            "private_key_auth_tag=?".into(),
+        ]);
+        values.extend([
+            json!(encrypted.ciphertext),
+            json!(encrypted.iv),
+            json!(encrypted.auth_tag),
+        ]);
+    }
+    if let Some(pass) = body.get("passphrase").and_then(Value::as_str) {
+        let enc = if pass.is_empty() {
+            crate::store::Encrypted {
+                ciphertext: String::new(),
+                iv: String::new(),
+                auth_tag: String::new(),
+            }
+        } else {
+            state.db.encrypt(pass)?
+        };
+        columns.extend([
+            "passphrase_encrypted=?".into(),
+            "passphrase_iv=?".into(),
+            "passphrase_auth_tag=?".into(),
+        ]);
+        values.extend([json!(enc.ciphertext), json!(enc.iv), json!(enc.auth_tag)]);
     }
     if columns.is_empty() {
         return Err(AppError::bad_request("No fields to update"));
@@ -242,7 +349,6 @@ pub fn connect(state: &AppState, user: &str, id: &str) -> Result<ssh2::Session, 
         .ok_or_else(|| AppError::internal("SSH server did not supply a host key"))?;
     use base64::Engine;
     let fingerprint = base64::engine::general_purpose::STANDARD.encode(fingerprint);
-    state.db.execute("CREATE TABLE IF NOT EXISTS ssh_host_keys(vm_id TEXT PRIMARY KEY REFERENCES vms(id) ON DELETE CASCADE, fingerprint TEXT NOT NULL)",&[])?;
     state.db.execute(
         "INSERT OR IGNORE INTO ssh_host_keys(vm_id,fingerprint) VALUES(?,?)",
         &[json!(id), json!(fingerprint)],
@@ -259,14 +365,63 @@ pub fn connect(state: &AppState, user: &str, id: &str) -> Result<ssh2::Session, 
             "SSH host key changed. Verify the server identity before recreating this VM connection.",
         ));
     }
-    let password = state.db.decrypt(
-        text(&row, "encrypted_password"),
-        text(&row, "encryption_iv"),
-        text(&row, "encryption_auth_tag"),
-    )?;
-    session
-        .userauth_password(text(&row, "username"), &password)
-        .map_err(|_| AppError::forbidden("SSH authentication failed"))?;
+    if text(&row, "auth_type") == "key" && !text(&row, "private_key_encrypted").is_empty() {
+        let private_key = state.db.decrypt(
+            text(&row, "private_key_encrypted"),
+            text(&row, "private_key_iv"),
+            text(&row, "private_key_auth_tag"),
+        )?;
+        let passphrase = if text(&row, "passphrase_encrypted").is_empty() {
+            None
+        } else {
+            Some(state.db.decrypt(
+                text(&row, "passphrase_encrypted"),
+                text(&row, "passphrase_iv"),
+                text(&row, "passphrase_auth_tag"),
+            )?)
+        };
+        struct KeyGuard(std::path::PathBuf, std::path::PathBuf, usize);
+        impl Drop for KeyGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::write(&self.1, vec![0u8; self.2]);
+                let _ = std::fs::remove_file(&self.1);
+                let _ = std::fs::remove_dir(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("mxkey-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).map_err(|_| AppError::internal("SSH key workspace failed"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let key_path = dir.join("id_key");
+        let _guard = KeyGuard(dir, key_path.clone(), private_key.len());
+        std::fs::write(&key_path, private_key.as_bytes())
+            .map_err(|_| AppError::internal("SSH key preparation failed"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600));
+        }
+        session
+            .userauth_pubkey_file(
+                text(&row, "username"),
+                None,
+                &key_path,
+                passphrase.as_deref(),
+            )
+            .map_err(|_| AppError::forbidden("SSH key authentication failed"))?;
+    } else {
+        let password = state.db.decrypt(
+            text(&row, "encrypted_password"),
+            text(&row, "encryption_iv"),
+            text(&row, "encryption_auth_tag"),
+        )?;
+        session
+            .userauth_password(text(&row, "username"), &password)
+            .map_err(|_| AppError::forbidden("SSH authentication failed"))?;
+    }
     Ok(session)
 }
 
@@ -278,6 +433,18 @@ pub async fn execute(
 ) -> Result<String, AppError> {
     execute_input(state, user_id, vm_id, command, None).await
 }
+// Try unprivileged read first before escalating with sudo so key-auth and non-root accounts avoid unnecessary sudo prompts.
+async fn execute_read(
+    state: &AppState,
+    user_id: &str,
+    vm_id: &str,
+    command: &str,
+) -> Result<String, AppError> {
+    match execute(state, user_id, vm_id, command).await {
+        Ok(out) => Ok(out),
+        Err(_) => execute_privileged(state, user_id, vm_id, command).await,
+    }
+}
 async fn execute_privileged(
     state: &AppState,
     user_id: &str,
@@ -285,24 +452,27 @@ async fn execute_privileged(
     command: &str,
 ) -> Result<String, AppError> {
     let row = vm(state, user_id, vm_id)?;
-    let password = state.db.decrypt(
-        text(&row, "encrypted_password"),
-        text(&row, "encryption_iv"),
-        text(&row, "encryption_auth_tag"),
-    )?;
-    let command = format!(
-        "sudo -S -p '' -- sh -c {} 2>/dev/null || sh -c {}",
-        quote(command),
-        quote(command)
-    );
-    execute_input(
-        state,
-        user_id,
-        vm_id,
-        &command,
-        Some(format!("{password}\n").into_bytes()),
-    )
-    .await
+    let password = if text(&row, "encrypted_password").is_empty() {
+        String::new()
+    } else {
+        state.db.decrypt(
+            text(&row, "encrypted_password"),
+            text(&row, "encryption_iv"),
+            text(&row, "encryption_auth_tag"),
+        )?
+    };
+    let q = quote(command);
+    let command = if password.is_empty() {
+        format!(
+            "if [ \"$(id -u)\" -eq 0 ]; then sh -c {q}; elif command -v sudo >/dev/null 2>&1; then sudo -n -- sh -c {q}; else sh -c {q}; fi"
+        )
+    } else {
+        format!(
+            "if [ \"$(id -u)\" -eq 0 ]; then sh -c {q}; elif command -v sudo >/dev/null 2>&1; then sudo -S -p '' -- sh -c {q}; else sh -c {q}; fi"
+        )
+    };
+    let stdin = (!password.is_empty()).then(|| format!("{password}\n").into_bytes());
+    execute_input(state, user_id, vm_id, &command, stdin).await
 }
 async fn execute_input(
     state: &AppState,
@@ -356,7 +526,7 @@ async fn resources(
     Extension(user): Extension<User>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let raw = execute_privileged(&state, &user.id, &id, parsers::RESOURCE_SCRIPT).await?;
+    let raw = execute_read(&state, &user.id, &id, parsers::RESOURCE_SCRIPT).await?;
     Ok(Json(parsers::resources(&raw)))
 }
 async fn services(
@@ -364,7 +534,7 @@ async fn services(
     Extension(user): Extension<User>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    let raw = execute_privileged(&state, &user.id, &id, parsers::SERVICE_SCRIPT).await?;
+    let raw = execute_read(&state, &user.id, &id, parsers::SERVICE_SCRIPT).await?;
     Ok(Json(
         json!({"vmId":id,"scannedAt":now(),"services":parsers::services(&raw)}),
     ))
@@ -395,7 +565,7 @@ async fn service_logs(
         .and_then(|x| x.parse::<u32>().ok())
         .unwrap_or(100)
         .clamp(10, 500);
-    let logs = execute_privileged(
+    let logs = execute_read(
         &state,
         &user.id,
         &id,
@@ -537,7 +707,7 @@ async fn read_file(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let path = query_path(&query, "path")?;
-    let content = execute_privileged(
+    let content = execute_read(
         &state,
         &user.id,
         &id,
@@ -570,11 +740,12 @@ pub(crate) async fn save_file(
             "File exceeds 2 MB",
         ));
     }
-    let temporary = execute(
+    let temporary = execute_input(
         &state,
         &user.id,
         &id,
-        "mktemp /tmp/.multiplexity-save-XXXXXX",
+        "tmp=$(mktemp /tmp/.multiplexity-save-XXXXXX) && chmod 600 \"$tmp\" && cat > \"$tmp\" && printf '%s' \"$tmp\"",
+        Some(content.as_bytes().to_vec()),
     )
     .await?
     .trim()
@@ -586,51 +757,42 @@ pub(crate) async fn save_file(
         .as_bool()
         .unwrap_or(true)
         .then(|| format!("{path}.bak-{}", chrono::Utc::now().format("%Y%m%d%H%M%S")));
-    let result = async {
-        execute_input(
-            &state,
-            &user.id,
-            &id,
-            &format!("cat > {}", quote(&temporary)),
-            Some(content.as_bytes().to_vec()),
-        )
-        .await?;
-        let backup_command = backup
-            .as_ref()
-            .map(|backup| {
-                format!(
-                    "if [ -f {} ]; then cp -p -- {} {}; fi; ",
-                    quote(&path),
-                    quote(&path),
-                    quote(backup)
-                )
-            })
-            .unwrap_or_default();
-        let reload = if path.ends_with(".service") {
-            " && systemctl daemon-reload"
-        } else {
-            ""
-        };
-        execute_privileged(
-            &state,
-            &user.id,
-            &id,
-            &format!(
-                "{backup_command}cat {} > {}{reload}",
-                quote(&temporary),
-                quote(&path)
-            ),
-        )
-        .await
-    }
-    .await;
-    let _ = execute(
+    let backup_command = backup
+        .as_ref()
+        .map(|backup| {
+            format!(
+                "if [ -f {} ]; then cp -p -- {} {}; fi; ",
+                quote(&path),
+                quote(&path),
+                quote(backup)
+            )
+        })
+        .unwrap_or_default();
+    let reload = if path.ends_with(".service") {
+        " && systemctl daemon-reload"
+    } else {
+        ""
+    };
+    let q_temp = quote(&temporary);
+    let result = execute_privileged(
         &state,
         &user.id,
         &id,
-        &format!("rm -f -- {}", quote(&temporary)),
+        &format!(
+            "{backup_command}cat {q_temp} > {}{reload}; rc=$?; rm -f -- {q_temp}; exit $rc",
+            quote(&path)
+        ),
     )
     .await;
+    if result.is_err() {
+        let _ = execute(
+            &state,
+            &user.id,
+            &id,
+            &format!("rm -f -- {q_temp}"),
+        )
+        .await;
+    }
     result?;
     Ok(Json(
         json!({"success":true,"path":path,"backupPath":backup,"isSystemdUnit":path.ends_with(".service"),"size":content.len()}),
@@ -676,7 +838,7 @@ async fn log_files(
         &user.id,
         &id,
         &format!(
-            "find {} -maxdepth 1 -type f -name 'log-*.php' -printf '%f|%s\\n' | sort -r",
+            "for f in {}/log-*.php; do [ -f \"$f\" ] && printf '%s|%s\\n' \"${{f##*/}}\" \"$(wc -c < \"$f\" | tr -d ' ')\"; done | sort -r",
             quote(&path)
         ),
     )

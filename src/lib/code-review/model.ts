@@ -46,7 +46,7 @@ export type Preview = {
 };
 
 export const integrationsUrl = (provider: ScmProvider) => '/settings?section=integrations&connector=' + provider;
-export const GROUP_LABELS = { mine: 'PR Saya', requested: 'Perlu Review Saya', team: 'Review Tim' };
+export const GROUP_LABELS = { mine: 'My PRs', requested: 'Needs My Review', team: 'Team Review' };
 
 export function pullKey({ owner, repo, number }: PullRef) {
   return [owner.toLowerCase(), repo.toLowerCase(), number].join('/');
@@ -140,7 +140,7 @@ export function currentAnchor(comment: ReviewComment, path: string, head: string
 
 export function showDate(value: string) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Waktu tidak tersedia' : date.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+  return Number.isNaN(date.getTime()) ? 'Unavailable' : date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export async function reviewJson<T>(url: string, signal?: AbortSignal, body?: unknown): Promise<T> {
@@ -149,6 +149,6 @@ export async function reviewJson<T>(url: string, signal?: AbortSignal, body?: un
     ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Permintaan gagal.');
+  if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error : 'Request failed.');
   return data as T;
 }

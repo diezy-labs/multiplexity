@@ -24,7 +24,7 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
         let path = settings::find_cli(provider, &connection.cli_path)
             .await
             .ok_or_else(|| {
-                AppError::bad_request("CLI tidak ditemukan. Isi Binary path atau pasang CLI resmi.")
+                AppError::bad_request("CLI not found. Set a binary path or install the official CLI.")
             })?;
         executable = path.to_string_lossy().into_owned();
         version = cli_command(&path, &["--version"], &cancel)
@@ -42,7 +42,7 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
                     .await
                     .map_err(|_| {
                         AppError::bad_request(
-                            "Login Codex belum tersedia. Buka login CLI lalu uji lagi.",
+                            "Codex login unavailable. Run CLI login and test again.",
                         )
                     })?;
             }
@@ -53,7 +53,7 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
                     .any(|line| line.trim_start().starts_with("Logged in"))
                 {
                     return Err(AppError::bad_request(
-                        "Login Kiro belum tersedia. Buka login CLI lalu uji lagi.",
+                        "Kiro login unavailable. Run CLI login and test again.",
                     ));
                 }
             }
@@ -62,7 +62,7 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
         let result = cli_models(connection, &path, &cancel).await?;
         if result.is_empty() {
             return Err(AppError::bad_request(
-                "CLI tidak mengembalikan daftar model. Periksa login dan versi CLI.",
+                "CLI returned no models. Check login and CLI version.",
             ));
         }
         result
@@ -72,7 +72,7 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
             let result = api_get(connection, "key", &cancel).await?;
             if !result["data"].is_object() {
                 return Err(AppError::bad_request(
-                    "Status API key OpenRouter tidak dapat diverifikasi.",
+                    "Unable to verify OpenRouter API key status.",
                 ));
             }
         }
@@ -147,7 +147,7 @@ async fn cli_models(
             .await?;
             if provider == "kiro" {
                 let parsed: Value = serde_json::from_str(&output)
-                    .map_err(|_| AppError::bad_request("Format daftar model tidak valid."))?;
+                    .map_err(|_| AppError::bad_request("Invalid model list format."))?;
                 let list = parsed
                     .as_array()
                     .or_else(|| parsed["models"].as_array())
@@ -176,10 +176,10 @@ async fn api_get(
     cancel: &CancellationToken,
 ) -> Result<Value, AppError> {
     if settings::needs_key(&connection.provider) && connection.key.is_empty() {
-        return Err(AppError::bad_request("Isi API key terlebih dahulu."));
+        return Err(AppError::bad_request("Enter an API key first."));
     }
     if connection.endpoint.is_empty() {
-        return Err(AppError::bad_request("Isi endpoint API terlebih dahulu."));
+        return Err(AppError::bad_request("Enter an API endpoint first."));
     }
     let url = format!("{}/{}", connection.endpoint.trim_end_matches('/'), path);
     tokio::time::timeout(
@@ -187,7 +187,7 @@ async fn api_get(
         provider::request(&url, connection, None, "chat", cancel, None),
     )
     .await
-    .map_err(|_| AppError::bad_request("Provider tidak merespons uji koneksi."))?
+    .map_err(|_| AppError::bad_request("Provider did not respond to connection test."))?
 }
 
 async fn api_models(
@@ -196,7 +196,7 @@ async fn api_models(
 ) -> Result<Vec<Model>, AppError> {
     let result = api_get(connection, "models", cancel).await?;
     let data = result["data"].as_array().ok_or_else(|| {
-        AppError::bad_request("Endpoint tidak mengembalikan katalog model yang valid.")
+        AppError::bad_request("Endpoint did not return a valid model catalog.")
     })?;
     Ok(parse_models(data.iter().cloned()))
 }
@@ -227,7 +227,7 @@ pub(super) async fn models(connection: &Connection) -> Result<Vec<Model>, AppErr
     if settings::is_cli(&connection.provider) {
         let path = settings::find_cli(&connection.provider, &connection.cli_path)
             .await
-            .ok_or_else(|| AppError::bad_request("CLI tidak ditemukan."))?;
+            .ok_or_else(|| AppError::bad_request("CLI not found."))?;
         cli_models(connection, &path, &cancel).await
     } else {
         api_models(connection, &cancel).await

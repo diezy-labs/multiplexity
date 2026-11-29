@@ -32,34 +32,34 @@ function open(provider: RegExp, detected = false) {
   render(<AISettingsModal connections={detected ? [{ provider: 'codex', model: '', cliPath: '', executable: path, configured: false, apiKeyHint: '' }] : []}
     makeDefault onClose={() => {}} onSaved={saved} />);
   fireEvent.click(screen.getByRole('radio', { name: provider }));
-  fireEvent.click(screen.getByRole('button', { name: 'Lanjut' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Fixture label' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Lanjut' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
 }
 
 it('automatically verifies a discovered CLI and saves only after the final action', async () => {
   open(/Codex CLI/, true);
-  await screen.findByText(/Koneksi terverifikasi/);
+  await screen.findByText(/Connection verified/);
   expect(operations.map(item => item.url)).toEqual(['/api/ai/probe']);
-  fireEvent.click(screen.getByRole('button', { name: 'Tambah provider' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
   await waitFor(() => expect(saved).toHaveBeenCalledWith('codex'));
   expect(operations[1]?.body).toMatchObject({ provider: 'codex', verify: true, profile: { label: 'Fixture label', models } });
 });
 
 it('requires a successful test for manual API configuration', async () => {
   open(/Groq/);
-  const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Tambah provider' });
+  const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add provider' });
   expect(add.disabled).toBe(true);
   expect(operations).toEqual([]);
   fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'synthetic-key' } });
-  failure = 'API key ditolak';
+  failure = 'API key rejected';
   fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
   await screen.findByRole('alert');
   expect(add.disabled).toBe(true);
   failure = '';
   fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
-  await screen.findByText(/Koneksi terverifikasi/);
-  fireEvent.change(screen.getByLabelText('Model default'), { target: { value: 'fixture-model' } });
+  await screen.findByText(/Connection verified/);
+  fireEvent.change(screen.getByLabelText('Default model'), { target: { value: 'fixture-model' } });
   fireEvent.click(add);
   await waitFor(() => expect(saved).toHaveBeenCalledWith('groq'));
   expect(operations.at(-1)?.body).toMatchObject({ provider: 'groq', model: 'fixture-model', endpoint: 'https://api.groq.com/openai/v1' });
@@ -68,7 +68,7 @@ it('requires a successful test for manual API configuration', async () => {
 it('uses a manual executable to open CLI sign-in without saving the profile', async () => {
   open(/Codex CLI/);
   fireEvent.change(screen.getByLabelText(/Binary path/), { target: { value: path } });
-  fireEvent.click(screen.getByRole('button', { name: 'Buka login CLI' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open CLI login' }));
   await screen.findByText('Login CLI dibuka');
   expect(operations).toEqual([{ url: '/api/ai/connect', body: expect.objectContaining({ provider: 'codex', cliPath: path }) }]);
   expect(saved).not.toHaveBeenCalled();

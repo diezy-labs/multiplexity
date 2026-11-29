@@ -38,7 +38,7 @@ describe('FileEditorModal Component & ServicesModal Integration', () => {
     });
 
     it('should display unsaved changes badge when dirty', () => {
-      expect(editorModalContent).toContain('Belum disimpan');
+      expect(editorModalContent).toContain('Unsaved');
       expect(editorModalContent).toContain('isDirty');
     });
 
@@ -51,7 +51,7 @@ describe('FileEditorModal Component & ServicesModal Integration', () => {
     it('should support search in file (Ctrl+F)', () => {
       expect(editorModalContent).toContain('searchQuery');
       expect(editorModalContent).toContain('showSearch');
-      expect(editorModalContent).toContain('hasil');
+      expect(editorModalContent).toContain('matches');
     });
 
     it('should handle keyboard shortcuts for Ctrl+S / Cmd+S save and Escape close with dirty prompt', () => {
@@ -98,7 +98,7 @@ describe('FileEditorModal Component & ServicesModal Integration', () => {
     });
 
     it('should provide Edit button next to systemd unit file', () => {
-      expect(servicesModalContent).toContain('Edit Unit');
+      expect(servicesModalContent).toContain('Edit this unit file in the editor');
       expect(servicesModalContent).toContain('service.unitFile');
     });
 

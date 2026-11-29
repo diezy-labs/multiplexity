@@ -110,11 +110,11 @@ describe('DatabaseManagementPage - API wiring (task 13.1)', () => {
     });
 
     it('should catch errors in delete handler', () => {
-      expect(pageContent).toContain("setApiError(err.message || 'Failed to delete connection')");
+      expect(pageContent).toContain("setApiError(errMsg(err, 'Failed to delete connection'))");
     });
 
     it('should catch errors in form submit handler', () => {
-      expect(pageContent).toContain("setApiError(err.message || 'Failed to save connection')");
+      expect(pageContent).toContain("setApiError(errMsg(err, 'Failed to save connection'))");
     });
   });
 });

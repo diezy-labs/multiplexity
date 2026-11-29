@@ -1,8 +1,9 @@
 'use client';
-import Select from '@/components/Select';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
+import Select from '@/components/Select';
+import { AppIcon, Button, IconButton } from '@/components/ui';
 
 /**
  * Represents a parsed log entry from a CodeIgniter log file.
@@ -39,19 +40,19 @@ interface LogViewerProps {
 }
 
 /**
- * Returns the Tailwind text color class for a given log level.
+ * Returns the text color class for a given log level.
  */
 function getLevelColor(level: LogEntry['level']): string {
   switch (level) {
     case 'ERROR':
       return 'text-red-400';
     case 'DEBUG':
-      return 'text-gray-400';
+      return 'text-[#a1a1aa]';
     case 'INFO':
-      return 'text-blue-400';
+      return 'text-[var(--ui-info-fg)]';
     case 'ALL':
     default:
-      return 'text-gray-500';
+      return 'text-[#71717a]';
   }
 }
 
@@ -61,14 +62,14 @@ function getLevelColor(level: LogEntry['level']): string {
 function getLevelBadgeClass(level: LogEntry['level']): string {
   switch (level) {
     case 'ERROR':
-      return 'bg-red-900/40 text-red-400 border-red-800';
+      return 'bg-[var(--ui-danger-bg)] text-[var(--ui-danger-fg)] border-[var(--ui-danger-border)]';
     case 'DEBUG':
-      return 'bg-gray-800/40 text-gray-400 border-gray-700';
+      return 'bg-white/5 text-[#a1a1aa] border-[#27272a]';
     case 'INFO':
-      return 'bg-blue-900/40 text-blue-400 border-blue-800';
+      return 'bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)] border-[var(--ui-info-border)]';
     case 'ALL':
     default:
-      return 'bg-gray-800/40 text-gray-500 border-gray-700';
+      return 'bg-white/5 text-[#71717a] border-[#27272a]';
   }
 }
 
@@ -88,7 +89,6 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
   const socketRef = useRef<Socket | null>(null);
   const autoScrollRef = useRef(true);
 
-  // Fetch projects on mount
   useEffect(() => {
     async function fetchProjects() {
       setIsLoadingProjects(true);
@@ -110,7 +110,6 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     fetchProjects();
   }, [vmId]);
 
-  // Fetch log files when project is selected
   useEffect(() => {
     if (!selectedProject) {
       setLogFiles([]);
@@ -141,7 +140,6 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     fetchLogFiles();
   }, [vmId, selectedProject]);
 
-  // Fetch log content when file is selected
   useEffect(() => {
     if (!selectedProject || !selectedFile) {
       setLogEntries([]);
@@ -168,10 +166,8 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     fetchLogContent();
   }, [vmId, selectedProject, selectedFile]);
 
-  // Subscribe to real-time log streaming via Socket.IO
   useEffect(() => {
     if (!selectedProject || !selectedFile) {
-      // Unsubscribe if no file selected
       if (socketRef.current) {
         socketRef.current.emit('log:unsubscribe');
         socketRef.current.disconnect();
@@ -196,8 +192,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     });
 
     socket.on('connect_error', () => {
-      // Silently handle connection errors for streaming
-      // The log content is already loaded via API
+      // Silently handle streaming fallback; initial log content was fetched via HTTP.
     });
 
     return () => {
@@ -207,25 +202,20 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     };
   }, [vmId, selectedProject, selectedFile]);
 
-  // Auto-scroll to bottom when new entries arrive
   useEffect(() => {
     if (autoScrollRef.current && logContainerRef.current) {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
   }, [logEntries]);
 
-  // Handle scroll to detect if user scrolled up (disable auto-scroll)
   const handleScroll = useCallback(() => {
     if (!logContainerRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = logContainerRef.current;
-    // If user is within 50px of bottom, enable auto-scroll
     autoScrollRef.current = scrollHeight - scrollTop - clientHeight < 50;
   }, []);
 
-  // Handle search
   const handleSearch = useCallback(async () => {
     if (!selectedProject || !searchQuery.trim()) {
-      // If search is cleared, reload the file content
       if (!searchQuery.trim() && selectedFile) {
         try {
           const res = await fetch(`/api/vms/${vmId}/logs/${selectedProject}/${selectedFile}`);
@@ -234,7 +224,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
             setLogEntries(data);
           }
         } catch {
-          // Ignore
+          // Ignore reload error when clearing search
         }
       }
       return;
@@ -258,7 +248,6 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
     }
   }, [vmId, selectedProject, selectedFile, searchQuery]);
 
-  // Trigger search on Enter key
   const handleSearchKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       if (e.key === 'Enter') {
@@ -269,33 +258,27 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
   );
 
   return (
-    <div className="flex flex-col h-full bg-gray-900 border border-gray-700 rounded-lg overflow-hidden">
+    <div className="flex flex-col h-full bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-gray-800 border-b border-gray-700">
+      <div className="flex items-center justify-between px-4 py-3 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-2">
-          <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          <h3 className="text-sm font-semibold text-gray-100">
+          <AppIcon name="file" size={18} className="text-[var(--ui-info-fg)]" />
+          <h3 className="text-sm font-semibold text-[var(--ui-text)]">
             Logs — {vmLabel}
           </h3>
         </div>
-        <button
+        <IconButton
+          icon="x"
+          size="sm"
           onClick={onClose}
-          className="text-gray-400 hover:text-gray-200 transition-colors"
-          aria-label="Close log viewer"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </button>
+          ariaLabel="Close log viewer"
+        />
       </div>
 
       {/* Controls */}
-      <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 px-4 py-3 bg-gray-850 border-b border-gray-700">
-        {/* Project selector */}
+      <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 px-4 py-3 bg-[var(--ui-surface)] border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-2">
-          <label htmlFor="log-project-select" className="text-xs text-gray-400 whitespace-nowrap">
+          <label htmlFor="log-project-select" className="text-xs text-[var(--ui-text-muted)] whitespace-nowrap">
             Project:
           </label>
           <Select
@@ -303,7 +286,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
             value={selectedProject}
             onChange={(e) => setSelectedProject(e.target.value)}
             disabled={isLoadingProjects}
-            className="flex-1 sm:flex-none px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded-md text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 min-w-0"
+            className="flex-1 sm:flex-none min-w-0 !h-8 text-xs"
           >
             <option value="">Select project...</option>
             {projects.map((project) => (
@@ -314,9 +297,8 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
           </Select>
         </div>
 
-        {/* File selector */}
         <div className="flex items-center gap-2">
-          <label htmlFor="log-file-select" className="text-xs text-gray-400 whitespace-nowrap">
+          <label htmlFor="log-file-select" className="text-xs text-[var(--ui-text-muted)] whitespace-nowrap">
             File:
           </label>
           <Select
@@ -324,7 +306,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
             value={selectedFile}
             onChange={(e) => setSelectedFile(e.target.value)}
             disabled={!selectedProject || isLoadingFiles}
-            className="flex-1 sm:flex-none px-2 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded-md text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 min-w-0"
+            className="flex-1 sm:flex-none min-w-0 !h-8 text-xs"
           >
             <option value="">Select file...</option>
             {logFiles.map((file) => (
@@ -335,7 +317,6 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
           </Select>
         </div>
 
-        {/* Search input */}
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <div className="relative flex-1 min-w-0">
             <input
@@ -345,67 +326,65 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
               onKeyDown={handleSearchKeyDown}
               placeholder="Search logs..."
               disabled={!selectedProject}
-              className="w-full pl-8 pr-3 py-1.5 text-sm bg-gray-700 border border-gray-600 rounded-md text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+              className="ui-field ui-field-sm w-full pl-8 pr-3"
             />
-            <svg
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+            <AppIcon
+              name="search"
+              size={14}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none"
+            />
           </div>
-          <button
+          <Button
+            variant="primary"
+            size="sm"
             onClick={handleSearch}
             disabled={!selectedProject || !searchQuery.trim()}
-            className="px-3 py-1.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-500 rounded-md transition-colors flex-shrink-0"
+            className="shrink-0"
           >
             Search
-          </button>
+          </Button>
         </div>
       </div>
 
-      {/* Error display */}
       {error && (
-        <div className="px-4 py-2 bg-red-900/30 border-b border-red-800">
-          <p className="text-sm text-red-400">{error}</p>
+        <div className="px-4 py-2 bg-[var(--ui-danger-bg)] border-b border-[var(--ui-danger-border)]">
+          <p className="text-sm text-[var(--ui-danger-fg)]">{error}</p>
         </div>
       )}
 
-      {/* Log entries */}
+      {/* Log entries (dark terminal surface for ANSI/severity contrast) */}
       <div
         ref={logContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed"
+        className="flex-1 overflow-y-auto p-4 font-mono text-xs leading-relaxed bg-[#0c0c0d] text-[#d4d4d8]"
       >
         {isLoadingProjects && (
           <div className="flex items-center justify-center py-8">
-            <p className="text-gray-400 text-sm">Loading projects...</p>
+            <p className="text-[#a1a1aa] text-sm">Loading projects...</p>
           </div>
         )}
 
         {isLoadingLogs && (
           <div className="flex items-center justify-center py-8">
-            <p className="text-gray-400 text-sm">Loading log entries...</p>
+            <p className="text-[#a1a1aa] text-sm">Loading log entries...</p>
           </div>
         )}
 
         {!isLoadingProjects && !isLoadingLogs && !selectedProject && (
           <div className="flex items-center justify-center py-8">
-            <p className="text-gray-500 text-sm">Select a project to view logs</p>
+            <p className="text-[#71717a] text-sm">Select a project to view logs</p>
           </div>
         )}
 
         {!isLoadingLogs && selectedProject && !selectedFile && logFiles.length > 0 && (
           <div className="flex items-center justify-center py-8">
-            <p className="text-gray-500 text-sm">Select a log file to view entries</p>
+            <p className="text-[#71717a] text-sm">Select a log file to view entries</p>
           </div>
         )}
 
         {!isLoadingLogs && selectedFile && logEntries.length === 0 && (
           <div className="flex items-center justify-center py-8">
-            <p className="text-gray-500 text-sm">No log entries found</p>
+            <p className="text-[#71717a] text-sm">No log entries found</p>
           </div>
         )}
 
@@ -414,15 +393,15 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
             {logEntries.map((entry, index) => (
               <div
                 key={index}
-                className={`flex items-start gap-2 py-0.5 px-2 rounded hover:bg-gray-800/50 ${getLevelColor(entry.level)}`}
+                className={`flex items-start gap-2 py-0.5 px-2 rounded hover:bg-white/5 ${getLevelColor(entry.level)}`}
               >
                 <span
-                  className={`inline-block px-1.5 py-0 text-[10px] font-bold uppercase border rounded flex-shrink-0 mt-0.5 ${getLevelBadgeClass(entry.level)}`}
+                  className={`inline-block px-1.5 py-0 text-[10px] font-bold uppercase border rounded shrink-0 mt-0.5 ${getLevelBadgeClass(entry.level)}`}
                 >
                   {entry.level}
                 </span>
                 {entry.timestamp && (
-                  <span className="text-gray-500 flex-shrink-0 whitespace-nowrap">
+                  <span className="text-[#71717a] shrink-0 whitespace-nowrap">
                     {entry.timestamp}
                   </span>
                 )}

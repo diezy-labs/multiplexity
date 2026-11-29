@@ -19,9 +19,79 @@ use axum::{
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+
+static VERIFIED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static INSECURE_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+pub(crate) fn shared_http_client(insecure: bool) -> Result<reqwest::Client, AppError> {
+    let slot = if insecure {
+        &INSECURE_HTTP_CLIENT
+    } else {
+        &VERIFIED_HTTP_CLIENT
+    };
+    if let Some(client) = slot.get() {
+        return Ok(client.clone());
+    }
+    let client = tls_client(insecure, "")?;
+    let _ = slot.set(client.clone());
+    Ok(slot.get().cloned().unwrap_or(client))
+}
+
+pub(crate) fn tls_client(insecure: bool, pem: &str) -> Result<reqwest::Client, AppError> {
+    if insecure && !pem.trim().is_empty() {
+        return Err(AppError::bad_request(
+            "Choose either verified enterprise CA or insecure TLS, not both.",
+        ));
+    }
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(10))
+        .danger_accept_invalid_certs(insecure);
+    let trimmed = pem.trim();
+    if !trimmed.is_empty() {
+        if trimmed.len() > 32 * 1024 || trimmed.contains("PRIVATE KEY") {
+            return Err(AppError::bad_request(
+                "CA must be a public PEM certificate, up to 32 KB.",
+            ));
+        }
+        let certificates = reqwest::Certificate::from_pem_bundle(trimmed.as_bytes())
+            .map_err(|_| AppError::bad_request("Invalid PEM CA certificate."))?;
+        if certificates.is_empty() {
+            return Err(AppError::bad_request("Invalid PEM CA certificate."));
+        }
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder
+        .build()
+        .map_err(|_| AppError::bad_request("Invalid TLS configuration."))
+}
+
+pub(crate) async fn body_limited(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<String, AppError> {
+    use futures_util::StreamExt;
+    if response.content_length().is_some_and(|n| n > limit as u64) {
+        return Err(AppError::bad_request("API response too large."));
+    }
+    let mut stream = response.bytes_stream();
+    let mut body = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| AppError::bad_request("API response stream interrupted."))?;
+        if body.len() + chunk.len() > limit {
+            return Err(AppError::bad_request("API response too large."));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| AppError::bad_request("API response is not valid UTF-8."))
+}
 
 #[derive(Clone)]
 pub struct AppState {

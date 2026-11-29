@@ -8,7 +8,7 @@ const { io } = require('socket.io-client');
 async function main() {
   const root = path.resolve(__dirname, '../..');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multiplexity-rust-smoke-'));
-  const binary = path.join(root, 'rust/target/debug', `multiplexity-server${process.platform === 'win32' ? '.exe' : ''}`);
+  const binary = process.env.MULTIPLEXITY_SMOKE_SERVER || path.join(root, 'rust/target/debug', `multiplexity-server${process.platform === 'win32' ? '.exe' : ''}`);
   const environment = { ...process.env, PORT: '0', MULTIPLEXITY_DATA_DIR: directory, MULTIPLEXITY_FRONTEND_DIR: path.join(root, 'dist/client') };
   delete environment.MULTIPLEXITY_PUBLIC_ORIGIN;
   const child = spawn(binary, [], { cwd: root, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -64,6 +64,14 @@ async function main() {
     assert.equal((await call('/api/account')).windowsHello, false);
     await call('/api/auth/hello', 'POST', {}, 410);
     assert.equal((await call('/api/konga?entity=connection')).connected, false);
+    assert.ok(Array.isArray((await call('/api/mcp')).servers));
+    await call('/api/external/open', 'POST', { url: 'http://172.18.136.92/' }, 403);
+    const smokeCase = await call('/api/cases', 'POST', { title: 'Smoke Case', environment: 'staging', namespaceName: 'orders-stg', workloadName: 'orders-api' });
+    await call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 400);
+    await call('/api/policies', 'PUT', { customRedactionPatterns: ['SMOKE_SECRET_[0-9]+'] });
+    const smokeEv = await call(`/api/cases/${smokeCase.case.id}/evidence`, 'POST', { content: 'failed token SMOKE_SECRET_999' });
+    const smokePrev = await call('/api/ai/preview', 'POST', { caseId: smokeCase.case.id, evidenceIds: [smokeEv.item.id], message: 'analyze' });
+    assert.ok(!smokePrev.redactedPayload.includes('SMOKE_SECRET_999') && smokePrev.redactedPayload.includes('[REDACTED]'));
     await call('/api/ai/conversations', 'POST', { title: 'Smoke chat' }, 201);
     await call('/api/ai/chat');
     socket = io(origin, { path: '/api/socketio', transports: ['websocket'], extraHeaders: { Cookie: cookies, Origin: origin }, reconnection: false });

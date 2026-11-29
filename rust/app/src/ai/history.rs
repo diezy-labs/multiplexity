@@ -29,7 +29,7 @@ pub fn create(state: &AppState, user: &str, title: &str) -> Result<Value, AppErr
         ],
     )?;
     conversation(state, user, Some(&id))?
-        .ok_or_else(|| AppError::internal("Percakapan gagal dibuat."))
+        .ok_or_else(|| AppError::internal("Failed to create conversation."))
 }
 pub fn messages(state: &AppState, user: &str, id: &str) -> Result<Vec<Value>, AppError> {
     let rows=state.db.query("SELECT id,role,content,created_at,metadata FROM (SELECT * FROM ai_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 100) ORDER BY id",&[json!(user),json!(id)])?;
@@ -78,7 +78,7 @@ pub fn model_history(
             .iter()
             .find(|row| row["id"] == *selected && text(row, "role") == "assistant")
             .ok_or_else(|| {
-                AppError::bad_request("Versi konteks tidak tersedia. Muat ulang percakapan.")
+                AppError::bad_request("Context version unavailable. Reload the conversation.")
             })?;
         answers.insert(root(row), row);
     }
@@ -111,11 +111,11 @@ pub fn regeneration(
     id: &str,
     message_id: i64,
 ) -> Result<(Value, Vec<Value>), AppError> {
-    let selected=state.db.one("SELECT id,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='assistant'",&[json!(user),json!(id),json!(message_id)])?.ok_or_else(||AppError::not_found("Jawaban tidak ditemukan."))?;
+    let selected=state.db.one("SELECT id,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='assistant'",&[json!(user),json!(id),json!(message_id)])?.ok_or_else(||AppError::not_found("Reply not found."))?;
     let selected_meta: Value =
         serde_json::from_str(text(&selected, "metadata")).unwrap_or_else(|_| json!({}));
     let root = if let Some(root) = selected_meta["variantOf"].as_i64() {
-        state.db.one("SELECT id,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='assistant'",&[json!(user),json!(id),json!(root)])?.ok_or_else(||AppError::not_found("Jawaban asal tidak ditemukan."))?
+        state.db.one("SELECT id,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id=? AND role='assistant'",&[json!(user),json!(id),json!(root)])?.ok_or_else(||AppError::not_found("Original reply not found."))?
     } else {
         selected
     };
@@ -126,10 +126,10 @@ pub fn regeneration(
         .is_some_and(|items| !items.is_empty())
     {
         return Err(AppError::bad_request(
-            "Lampirkan ulang file sebagai pesan baru untuk mengulang analisis.",
+            "Reattach the file as a new message to repeat analysis.",
         ));
     }
-    let prompt=state.db.one("SELECT id,content FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1",&[json!(user),json!(id),root["id"].clone()])?.ok_or_else(||AppError::not_found("Pesan asal tidak ditemukan."))?;
+    let prompt=state.db.one("SELECT id,content FROM ai_chat_messages WHERE user_id=? AND conversation_id=? AND id<? AND role='user' ORDER BY id DESC LIMIT 1",&[json!(user),json!(id),root["id"].clone()])?.ok_or_else(||AppError::not_found("Original message not found."))?;
     let history = model_history(state, user, id, &[], prompt["id"].as_i64().unwrap_or(0))?;
     Ok((
         json!({"message":prompt["content"],"variantOf":root["id"],"sources":metadata.get("contextSources").cloned().unwrap_or_else(||json!([])),"skill":metadata.get("skill").cloned().unwrap_or_else(||json!("")),"diagnostic":metadata.get("diagnostic").cloned().unwrap_or_else(||json!("logs")),"includeResources":metadata["includeResources"]==true}),
