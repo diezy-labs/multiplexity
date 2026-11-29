@@ -628,20 +628,24 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
               <AppIcon name="lightning" size={13} />
             </button>
           </span>
-          <button
-            type="button"
-            aria-label="Select model"
-            aria-haspopup="dialog"
-            aria-expanded={menu === 'models'}
-            aria-controls={menu === 'models' ? id + '-popup' : undefined}
-            disabled={locked || !providerReady}
-            className="composer-pill max-w-[11rem]"
-            onClick={event => toggle('models', event)}
-          >
-            <ProviderBrandIcon provider={provider} size={14} />
-            <span className="truncate text-[var(--ui-text)]">{model || 'Select model'}</span>
-            <AppIcon name="caret-down-small" size={12} />
-          </button>
+          {availableProviders.length ? (
+            <button
+              type="button"
+              aria-label="Select model"
+              aria-haspopup="dialog"
+              aria-expanded={menu === 'models'}
+              aria-controls={menu === 'models' ? id + '-popup' : undefined}
+              disabled={locked}
+              className="composer-pill max-w-[11rem]"
+              onClick={event => toggle('models', event)}
+            >
+              <ProviderBrandIcon provider={provider} size={14} />
+              <span className="truncate text-[var(--ui-text)]">{model || 'Select model'}</span>
+              <AppIcon name="caret-down-small" size={12} />
+            </button>
+          ) : (
+            <SpaLink className="composer-pill text-[var(--ui-text)] no-underline" to="/settings?section=ai">Configure AI Provider</SpaLink>
+          )}
           <button
             type="button"
             aria-label="Effort"

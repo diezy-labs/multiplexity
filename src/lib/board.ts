@@ -91,6 +91,14 @@ export interface BoardDetail {
   runs: BoardCardRun[];
 }
 
+export interface EvidenceCaseSummary {
+  id: string;
+  title: string;
+  service_name: string;
+  environment: string;
+  evidence_count: number;
+}
+
 async function apiJson<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
@@ -169,4 +177,5 @@ export const boardApi = {
     ),
   approveRun: (runId: string) => apiJson<{ run: BoardCardRun }>(`/api/board-runs/${runId}/approve`, 'POST'),
   cancelRun: (runId: string) => apiJson<{ cancelled: boolean }>(`/api/board-runs/${runId}/cancel`, 'POST'),
+  listEvidenceCases: () => apiJson<{ cases: EvidenceCaseSummary[] }>('/api/cases'),
 };

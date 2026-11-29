@@ -93,3 +93,13 @@ it('keeps the narrow composer context collapsed and rejects unsupported images w
   fireEvent.change(screen.getByLabelText('Attachment file'),{target:{files:[new File(['fixture'],'image.png',{type:'image/png'})]}});
   expect(await screen.findByText('This provider adapter does not support image inputs.')).toBeTruthy();expect((screen.getByLabelText('Chat message') as HTMLTextAreaElement).value).toBe('Keep text');
 });
+it('exposes Configure AI Provider link directly when no enabled provider is available',async()=>{
+  const original=fetch;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+    if(url==='/api/ai/settings')return new Response(JSON.stringify({provider:'codex',model:'',connections:[{provider:'codex',model:'',configured:true,cliPath:'',apiKeyHint:'',profile:{label:'',description:'',color:'',enabled:false,verified:false,version:'',models:[],disabledModels:[]}}]}),{headers:{'Content-Type':'application/json'}});
+    return original(url,options);
+  }));
+  await mount();
+  const link=await screen.findByRole('link',{name:'Configure AI Provider'});
+  expect(link.getAttribute('href')).toBe('/settings?section=ai');
+});

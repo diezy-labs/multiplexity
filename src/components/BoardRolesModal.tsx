@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import Select from '@/components/Select';
 import { Badge, Button, PanelTabs } from '@/components/ui';
@@ -15,11 +15,12 @@ interface Props {
 
 export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }: Props) {
   const [tab, setTab] = useState<'roles' | 'profiles'>('roles');
+  const [creatingNew, setCreatingNew] = useState(roles.length === 0);
   const [selectedRoleId, setSelectedRoleId] = useState<string>(roles[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const selectedRole = roles.find(r => r.id === selectedRoleId) ?? roles[0];
+  const selectedRole = creatingNew ? undefined : (roles.find(r => r.id === selectedRoleId) ?? roles[0]);
 
   const [roleName, setRoleName] = useState(selectedRole?.name ?? '');
   const [roleDesc, setRoleDesc] = useState(selectedRole?.description ?? '');
@@ -39,8 +40,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
   const [profEndpoint, setProfEndpoint] = useState('');
   const [profCliPath, setProfCliPath] = useState('');
 
-  const selectRole = (role: BoardRole) => {
-    setSelectedRoleId(role.id);
+  const applyRoleToForm = useCallback((role: BoardRole) => {
     setRoleName(role.name);
     setRoleDesc(role.description);
     setRolePrompt(role.systemPrompt);
@@ -51,19 +51,41 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
     setRolePerm(role.permission);
     setRoleMode(role.executionMode);
     setRoleSkills(role.skillIds);
+  }, []);
+
+  const selectRole = useCallback((role: BoardRole) => {
+    setCreatingNew(false);
+    setSelectedRoleId(role.id);
+    applyRoleToForm(role);
     setError('');
-  };
+  }, [applyRoleToForm]);
+
+  useEffect(() => {
+    if (creatingNew) return;
+    const match = roles.find(r => r.id === selectedRoleId) ?? roles[0];
+    if (match) {
+      if (match.id !== selectedRoleId) {
+        setSelectedRoleId(match.id);
+      }
+      applyRoleToForm(match);
+    } else {
+      setSelectedRoleId('');
+    }
+  }, [roles, selectedRoleId, creatingNew, applyRoleToForm]);
 
   const handleSaveRole = async (createNew = false) => {
     setBusy(true);
     setError('');
     try {
+      const matchingProfile = profiles.find(
+        p => p.id === roleProfileId && p.provider === roleProvider
+      );
       const payload = {
         name: roleName.trim() || 'Custom Role',
         description: roleDesc,
         systemPrompt: rolePrompt,
         skillIds: roleSkills,
-        providerProfileId: roleProfileId || null,
+        providerProfileId: matchingProfile ? matchingProfile.id : null,
         provider: roleProvider,
         modelOverride: roleModel.trim(),
         effort: roleEffort,
@@ -73,6 +95,8 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
       };
       if (createNew || !selectedRole) {
         const res = await boardApi.createRole(payload);
+        setCreatingNew(false);
+        setSelectedRoleId(res.role.id);
         await onUpdated();
         selectRole(res.role);
       } else {
@@ -158,10 +182,15 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                 className="mt-2 w-full"
                 disabled={busy}
                 onClick={() => {
+                  setCreatingNew(true);
                   setSelectedRoleId('');
                   setRoleName('New Role');
                   setRoleDesc('');
                   setRolePrompt('Act as a specialist engineer for this board stage.');
+                  setRoleModel('');
+                  setRoleProfileId('');
+                  setRoleSkills([]);
+                  setError('');
                 }}
               >
                 + New Role
@@ -186,7 +215,17 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="block space-y-1 text-xs">
                   <span className="text-[var(--ui-text-muted)]">AI Provider</span>
-                  <Select value={roleProvider} onChange={e => setRoleProvider(e.target.value as ProviderId)}>
+                  <Select
+                    aria-label="AI Provider"
+                    value={roleProvider}
+                    onChange={e => {
+                      const nextProvider = e.target.value as ProviderId;
+                      setRoleProvider(nextProvider);
+                      setRoleProfileId(prev =>
+                        profiles.some(p => p.id === prev && p.provider === nextProvider) ? prev : ''
+                      );
+                    }}
+                  >
                     {PROVIDERS.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.name} ({p.mode.toUpperCase()})
@@ -276,7 +315,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2">
-                {selectedRole && roles.length > 1 && (
+                {!creatingNew && selectedRole && roles.length > 1 && (
                   <Button
                     type="button"
                     size="sm"
@@ -284,9 +323,14 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
+                      setError('');
                       try {
+                        const fallbackId = roles.find(r => r.id !== selectedRole.id)?.id ?? '';
                         await boardApi.deleteRole(selectedRole.id);
+                        setSelectedRoleId(fallbackId);
                         await onUpdated();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to delete role.');
                       } finally {
                         setBusy(false);
                       }
@@ -295,8 +339,13 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                     Delete Role
                   </Button>
                 )}
-                <Button type="button" size="sm" disabled={busy} onClick={() => void handleSaveRole(!selectedRoleId)}>
-                  {selectedRoleId ? 'Save Role' : 'Create Role'}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleSaveRole(creatingNew || !selectedRoleId)}
+                >
+                  {!creatingNew && selectedRoleId ? 'Save Role' : 'Create Role'}
                 </Button>
               </div>
             </div>

@@ -183,3 +183,306 @@ async fn worktree_isolation_creates_branch_and_captures_diff() -> Result<(), App
     assert!(!wt_path.exists());
     Ok(())
 }
+
+fn issue_user_cookie(state: &crate::AppState, user_id: &str, username: &str) -> Result<String, AppError> {
+    state.db.execute(
+        "INSERT INTO users(id,username,password_hash) VALUES(?,?,'fixture-hash')",
+        &[json!(user_id), json!(username)],
+    )?;
+    let token = crate::auth::random_token();
+    state.db.execute(
+        "INSERT INTO rust_sessions(token_hash,user_id,expires) VALUES(?,?,?)",
+        &[
+            json!(crate::auth::hash(&token)),
+            json!(user_id),
+            json!(chrono::Utc::now().timestamp() + 3600),
+        ],
+    )?;
+    Ok(format!("next-auth.session-token={token}"))
+}
+
+#[tokio::test]
+async fn card_keys_stage_deletions_profile_guards_and_bola_isolation() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie_a = sign_in(&app).await;
+    let user_a_id = state
+        .db
+        .one("SELECT id FROM users WHERE username='testuser'", &[])?
+        .and_then(|row| row["id"].as_str().map(str::to_owned))
+        .unwrap();
+    let cookie_b = issue_user_cookie(&state, "user-b-fixture", "userb")?;
+
+    // Profile validation parity checks
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/profiles",
+            &cookie_a,
+            json!({ "label": "Bad Codex", "provider": "codex", "model": "gpt-5.4", "apiKey": "sk-1234567890" })
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/profiles",
+            &cookie_a,
+            json!({ "label": "Short Key", "provider": "openai", "model": "gpt-4o", "apiKey": "short" })
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/profiles",
+            &cookie_a,
+            json!({ "label": "Missing URL", "provider": "custom", "model": "llama3" })
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let prof_a = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/profiles",
+            &cookie_a,
+            json!({ "label": "Team OpenAI", "provider": "openai", "model": "gpt-4o", "apiKey": "sk-valid-key-12345" }),
+        )
+        .await,
+    )
+    .await;
+    let prof_a_id = prof_a["profile"]["id"].as_str().unwrap().to_owned();
+
+    let role_a = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/board-roles",
+            &cookie_a,
+            json!({
+                "name": "User A Role",
+                "provider": "openai",
+                "providerProfileId": prof_a_id
+            }),
+        )
+        .await,
+    )
+    .await;
+    let role_a_id = role_a["role"]["id"].as_str().unwrap().to_owned();
+
+    let board_a = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/boards",
+            &cookie_a,
+            json!({ "name": "Alpha Board" }),
+        )
+        .await,
+    )
+    .await;
+    let board_id = board_a["board"]["id"].as_str().unwrap().to_owned();
+    let stages = board_a["stages"].as_array().unwrap().clone();
+    let stage0 = stages[0]["id"].as_str().unwrap().to_owned();
+    let stage1 = stages[1]["id"].as_str().unwrap().to_owned();
+
+    // Evidence case ownership validation on card create/update
+    state.db.execute(
+        "INSERT INTO evidence_cases(id,user_id,title) VALUES('case-a',?, 'Checkout Timeout')",
+        &[json!(user_a_id)],
+    )?;
+    state.db.execute(
+        "INSERT INTO evidence_cases(id,user_id,title) VALUES('case-b','user-b-fixture','Other Incident')",
+        &[],
+    )?;
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie_a,
+            json!({ "title": "Foreign Case", "linkedCaseId": "case-b" }),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    let c1 = value(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie_a,
+            json!({ "title": "Card One", "linkedCaseId": "case-a" }),
+        )
+        .await,
+    )
+    .await;
+    let c2 = value(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie_a,
+            json!({ "title": "Card Two" }),
+        )
+        .await,
+    )
+    .await;
+    let c3 = value(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie_a,
+            json!({ "title": "Card Three" }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(c1["card"]["issue_key"], "WRK-1");
+    assert_eq!(c1["card"]["linked_case_id"], "case-a");
+    assert_eq!(c2["card"]["issue_key"], "WRK-2");
+    assert_eq!(c3["card"]["issue_key"], "WRK-3");
+
+    let c1_id = c1["card"]["id"].as_str().unwrap().to_owned();
+    let c2_id = c2["card"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        request(
+            &app,
+            Method::PATCH,
+            &format!("/api/board-cards/{c1_id}"),
+            &cookie_a,
+            json!({ "linkedCaseId": "case-b" }),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // Deleting middle card must not cause WRK-3 collision on next create
+    assert_eq!(
+        request(
+            &app,
+            Method::DELETE,
+            &format!("/api/board-cards/{c2_id}"),
+            &cookie_a,
+            Value::Null,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let c4 = value(
+        request(
+            &app,
+            Method::POST,
+            &format!("/api/boards/{board_id}/cards"),
+            &cookie_a,
+            json!({ "title": "Card Four" }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(c4["card"]["issue_key"], "WRK-4");
+
+    // Stage deletion: conflict if occupied, succeeds if omitted stage is empty
+    let occupied_res = request(
+        &app,
+        Method::PUT,
+        &format!("/api/boards/{board_id}/stages"),
+        &cookie_a,
+        json!({
+            "stages": [{ "id": stage1, "name": "Build", "roleId": null, "autoTrigger": false, "requiresApproval": false, "handoffPromptTemplate": "" }]
+        }),
+    )
+    .await;
+    assert_eq!(occupied_res.status(), StatusCode::CONFLICT);
+
+    let trimmed = value(
+        request(
+            &app,
+            Method::PUT,
+            &format!("/api/boards/{board_id}/stages"),
+            &cookie_a,
+            json!({
+                "stages": [
+                    { "id": stage0, "name": "Triage", "roleId": role_a_id, "autoTrigger": false, "requiresApproval": false, "handoffPromptTemplate": "" },
+                    { "id": stage1, "name": "Build", "roleId": null, "autoTrigger": false, "requiresApproval": false, "handoffPromptTemplate": "" }
+                ]
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(trimmed["stages"].as_array().unwrap().len(), 2);
+
+    // Insert synthetic run on User A's card to verify BOLA on run endpoints
+    let run_id = "run-bola-check";
+    state.db.execute(
+        "INSERT INTO board_card_runs(id,card_id,stage_id,role_id,provider,model,status,prompt_snapshot)
+         VALUES(?,?,?,?,?,?,'waiting_approval','prompt')",
+        &[json!(run_id), json!(c1_id), json!(stage0), json!(role_a_id), json!("openai"), json!("gpt-4o")],
+    )?;
+
+    // User B list views must not leak User A data
+    assert_eq!(
+        value(request(&app, Method::GET, "/api/boards", &cookie_b, Value::Null).await).await["boards"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        value(request(&app, Method::GET, "/api/ai/profiles", &cookie_b, Value::Null).await).await["profiles"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let roles_b = value(request(&app, Method::GET, "/api/board-roles", &cookie_b, Value::Null).await)
+        .await["roles"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(roles_b.len(), 4);
+    assert!(!roles_b.iter().any(|r| r["id"] == role_a_id));
+
+    // User B direct access to User A objects must return 404
+    for (method, path, body) in [
+        (Method::GET, format!("/api/boards/{board_id}"), Value::Null),
+        (Method::PATCH, format!("/api/boards/{board_id}"), json!({ "name": "Hijack" })),
+        (Method::DELETE, format!("/api/boards/{board_id}"), Value::Null),
+        (Method::PUT, format!("/api/boards/{board_id}/stages"), json!({ "stages": [] })),
+        (Method::POST, format!("/api/boards/{board_id}/cards"), json!({ "title": "Hijack" })),
+        (Method::PATCH, format!("/api/board-cards/{c1_id}"), json!({ "title": "Hijack" })),
+        (Method::DELETE, format!("/api/board-cards/{c1_id}"), Value::Null),
+        (Method::POST, format!("/api/board-cards/{c1_id}/transition"), json!({ "targetStageId": stage1 })),
+        (Method::POST, format!("/api/board-cards/{c1_id}/run"), json!({ "instruction": "" })),
+        (Method::POST, format!("/api/board-runs/{run_id}/approve"), Value::Null),
+        (Method::POST, format!("/api/board-runs/{run_id}/cancel"), Value::Null),
+        (Method::PATCH, format!("/api/board-roles/{role_a_id}"), json!({ "name": "Hijack" })),
+        (Method::DELETE, format!("/api/board-roles/{role_a_id}"), Value::Null),
+        (Method::DELETE, format!("/api/ai/profiles/{prof_a_id}"), Value::Null),
+    ] {
+        assert_eq!(
+            request(&app, method.clone(), &path, &cookie_b, body).await.status(),
+            StatusCode::NOT_FOUND,
+            "expected BOLA 404 for {method} {path}"
+        );
+    }
+
+    Ok(())
+}

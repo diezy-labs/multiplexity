@@ -98,6 +98,15 @@ async fn save_profile(
         };
     let cli_path = text(&body, "cliPath").trim().to_owned();
     let api_key = text(&body, "apiKey").trim();
+    if provider == "codex" && !api_key.is_empty() {
+        return Err(AppError::bad_request("Use official Codex CLI login."));
+    }
+    if !api_key.is_empty() && api_key.len() < 10 {
+        return Err(AppError::bad_request("API key is too short."));
+    }
+    if provider == "custom" && resolved_endpoint.is_empty() {
+        return Err(AppError::bad_request("API endpoint is required."));
+    }
     let id = text(&body, "id").trim();
     let profile_id = if id.is_empty() {
         Uuid::new_v4().to_string()
@@ -695,6 +704,7 @@ async fn replace_stages(
     if stages.is_empty() || stages.len() > 12 {
         return Err(AppError::bad_request("Between 1 and 12 stages are required."));
     }
+    let mut kept_ids: Vec<String> = Vec::with_capacity(stages.len());
     for (idx, stage) in stages.iter().enumerate() {
         let sid = text(stage, "id");
         let name = text(stage, "name").trim();
@@ -725,6 +735,7 @@ async fn replace_stages(
         } else {
             sid.to_owned()
         };
+        kept_ids.push(stage_id.clone());
         state.db.execute(
             "INSERT INTO board_stages(id,board_id,name,position,role_id,auto_trigger,requires_approval,handoff_prompt_template)
              VALUES(?,?,?,?,?,?,?,?)
@@ -746,6 +757,30 @@ async fn replace_stages(
                 json!(requires_approval),
                 json!(prompt_tpl),
             ],
+        )?;
+    }
+    let existing_stages = state.db.query(
+        "SELECT id FROM board_stages WHERE board_id=?",
+        &[json!(board_id)],
+    )?;
+    for row in existing_stages {
+        let existing_id = text(&row, "id");
+        if kept_ids.iter().any(|k| k == existing_id) {
+            continue;
+        }
+        let has_card = state.db.one(
+            "SELECT id FROM board_cards WHERE stage_id=? LIMIT 1",
+            &[json!(existing_id)],
+        )?;
+        if has_card.is_some() {
+            return Err(AppError::new(
+                axum::http::StatusCode::CONFLICT,
+                "Move cards out of a stage before deleting it.",
+            ));
+        }
+        state.db.execute(
+            "DELETE FROM board_stages WHERE id=? AND board_id=?",
+            &[json!(existing_id), json!(board_id)],
         )?;
     }
     let updated = state.db.query(
@@ -775,6 +810,28 @@ async fn list_cards(
         &[json!(board_id)],
     )?;
     Ok(Json(json!({ "cards": cards })))
+}
+
+fn validate_linked_case(
+    state: &AppState,
+    user_id: &str,
+    case_id: &str,
+) -> Result<String, AppError> {
+    let trimmed = case_id.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if state
+        .db
+        .one(
+            "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
+            &[json!(trimmed), json!(user_id)],
+        )?
+        .is_none()
+    {
+        return Err(AppError::bad_request("Linked Evidence Case not found."));
+    }
+    Ok(trimmed.to_owned())
 }
 
 async fn create_card(
@@ -832,13 +889,15 @@ async fn create_card(
     if !matches!(priority, "low" | "medium" | "high" | "urgent") {
         return Err(AppError::bad_request("Invalid card priority."));
     }
-    let count_row = state.db.one(
-        "SELECT COUNT(*) AS cnt FROM board_cards WHERE board_id=?",
+    let linked_case = validate_linked_case(&state, &user.id, text(&body, "linkedCaseId"))?;
+    let max_row = state.db.one(
+        "SELECT COALESCE(MAX(CAST(SUBSTR(issue_key, 5) AS INTEGER)), 0) AS max_num
+         FROM board_cards WHERE board_id=? AND issue_key LIKE 'WRK-%'",
         &[json!(board_id)],
     )?;
-    let next_num = count_row
+    let next_num = max_row
         .as_ref()
-        .and_then(|r| r["cnt"].as_i64())
+        .and_then(|r| r["max_num"].as_i64())
         .unwrap_or(0)
         + 1;
     let issue_key = format!("WRK-{next_num}");
@@ -855,7 +914,7 @@ async fn create_card(
             json!(text(&body, "description").trim()),
             json!(priority),
             json!(next_num as f64),
-            json!(text(&body, "linkedCaseId").trim()),
+            json!(linked_case),
         ],
     )?;
     let card = state
@@ -901,11 +960,11 @@ async fn update_card(
     if !matches!(priority, "low" | "medium" | "high" | "urgent") {
         return Err(AppError::bad_request("Invalid card priority."));
     }
-    let linked_case = body
+    let linked_case_raw = body
         .get("linkedCaseId")
         .and_then(Value::as_str)
-        .unwrap_or_else(|| text(&prev, "linked_case_id"))
-        .trim();
+        .unwrap_or_else(|| text(&prev, "linked_case_id"));
+    let linked_case = validate_linked_case(&state, &user.id, linked_case_raw)?;
     state.db.execute(
         "UPDATE board_cards SET title=?, description=?, priority=?, linked_case_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
         &[json!(title), json!(desc), json!(priority), json!(linked_case), json!(id)],

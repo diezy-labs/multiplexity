@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import BoardRolesModal from '@/components/BoardRolesModal';
+import { BoardSettingsModal, StageSettingsModal } from '@/components/BoardSettingsModals';
 import Dialog from '@/components/Dialog';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import Select from '@/components/Select';
@@ -13,6 +15,7 @@ import {
   type BoardRole,
   type BoardSummary,
   type CardPriority,
+  type EvidenceCaseSummary,
 } from '@/lib/board';
 
 function statusTone(status: string): 'neutral' | 'success' | 'warning' | 'danger' | 'accent' {
@@ -36,12 +39,15 @@ export default function BoardPage() {
   const [detail, setDetail] = useState<BoardDetail | null>(null);
   const [roles, setRoles] = useState<BoardRole[]>([]);
   const [profiles, setProfiles] = useState<AiProviderProfile[]>([]);
+  const [evidenceCases, setEvidenceCases] = useState<EvidenceCaseSummary[]>([]);
   const [selectedCardId, setSelectedCardId] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const [showRolesModal, setShowRolesModal] = useState(false);
+  const [showBoardSettings, setShowBoardSettings] = useState(false);
+  const [showStageSettings, setShowStageSettings] = useState(false);
   const [showCreateBoard, setShowCreateBoard] = useState(false);
   const [showCreateCard, setShowCreateCard] = useState(false);
 
@@ -52,26 +58,38 @@ export default function BoardPage() {
   const [newCardTitle, setNewCardTitle] = useState('');
   const [newCardDesc, setNewCardDesc] = useState('');
   const [newCardPriority, setNewCardPriority] = useState<CardPriority>('medium');
+  const [newCardCaseId, setNewCardCaseId] = useState('');
+  const [editingCard, setEditingCard] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editPriority, setEditPriority] = useState<CardPriority>('medium');
+  const [editCaseId, setEditCaseId] = useState('');
   const [runInstruction, setRunInstruction] = useState('');
 
   const loadAll = useCallback(async (targetBoardId?: string) => {
     setError('');
     try {
-      const [boardsRes, rolesRes, profilesRes] = await Promise.all([
+      const [boardsRes, rolesRes, profilesRes, casesRes] = await Promise.all([
         boardApi.listBoards(),
         boardApi.listRoles(),
         boardApi.listProfiles(),
+        boardApi.listEvidenceCases().catch(() => ({ cases: [] })),
       ]);
       setBoards(boardsRes.boards);
       setRoles(rolesRes.roles);
       setProfiles(profilesRes.profiles);
+      setEvidenceCases(casesRes.cases);
 
-      const activeId = targetBoardId || selectedBoardId || boardsRes.boards[0]?.id || '';
+      const activeId =
+        targetBoardId !== undefined
+          ? targetBoardId || boardsRes.boards[0]?.id || ''
+          : selectedBoardId || boardsRes.boards[0]?.id || '';
       if (activeId) {
         setSelectedBoardId(activeId);
         const boardDetail = await boardApi.getBoard(activeId);
         setDetail(boardDetail);
       } else {
+        setSelectedBoardId('');
         setDetail(null);
       }
     } catch (err) {
@@ -99,7 +117,15 @@ export default function BoardPage() {
     return () => window.clearInterval(timer);
   }, [hasActiveRun, selectedBoardId]);
 
+  useEffect(() => {
+    setEditingCard(false);
+  }, [selectedCardId]);
+
   const roleMap = useMemo(() => new Map(roles.map(r => [r.id, r])), [roles]);
+  const evidenceCaseMap = useMemo(
+    () => new Map(evidenceCases.map(c => [c.id, c])),
+    [evidenceCases]
+  );
   const selectedCard: BoardCard | undefined = useMemo(
     () => detail?.cards.find(c => c.id === selectedCardId),
     [detail, selectedCardId]
@@ -108,6 +134,35 @@ export default function BoardPage() {
     () => (detail?.runs ?? []).filter(r => r.card_id === selectedCardId),
     [detail, selectedCardId]
   );
+
+  const startEditCard = () => {
+    if (!selectedCard) return;
+    setEditTitle(selectedCard.title);
+    setEditDesc(selectedCard.description);
+    setEditPriority(selectedCard.priority);
+    setEditCaseId(selectedCard.linked_case_id || '');
+    setEditingCard(true);
+  };
+
+  const handleSaveCardEdit = async () => {
+    if (!detail || !selectedCard || !editTitle.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await boardApi.updateCard(selectedCard.id, {
+        title: editTitle.trim(),
+        description: editDesc.trim(),
+        priority: editPriority,
+        linkedCaseId: editCaseId,
+      });
+      setEditingCard(false);
+      await loadAll(detail.board.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update card.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleCreateBoard = async () => {
     if (!newBoardName.trim()) return;
@@ -141,10 +196,13 @@ export default function BoardPage() {
         title: newCardTitle.trim(),
         description: newCardDesc.trim(),
         priority: newCardPriority,
+        linkedCaseId: newCardCaseId || undefined,
       });
       setShowCreateCard(false);
       setNewCardTitle('');
       setNewCardDesc('');
+      setNewCardPriority('medium');
+      setNewCardCaseId('');
       setSelectedCardId(res.card.id);
       await loadAll(detail.board.id);
     } catch (err) {
@@ -239,6 +297,16 @@ export default function BoardPage() {
           <Button type="button" size="sm" variant="secondary" onClick={() => setShowRolesModal(true)}>
             Roles & AI Providers
           </Button>
+          {detail && (
+            <>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setShowStageSettings(true)}>
+                Stage Pipeline
+              </Button>
+              <Button type="button" size="sm" variant="secondary" onClick={() => setShowBoardSettings(true)}>
+                Board Settings
+              </Button>
+            </>
+          )}
           <Button type="button" size="sm" variant="secondary" onClick={() => setShowCreateBoard(true)}>
             + New Board
           </Button>
@@ -386,26 +454,100 @@ export default function BoardPage() {
                   <div>
                     <div className="font-mono text-xs text-[var(--ui-text-muted)]">{selectedCard.issue_key}</div>
                     <h3 className="text-sm font-semibold">{selectedCard.title}</h3>
+                    {selectedCard.linked_case_id && (
+                      <div className="mt-1">
+                        <Badge tone="accent">
+                          Case: {evidenceCaseMap.get(selectedCard.linked_case_id)?.title ?? selectedCard.linked_case_id}
+                        </Badge>
+                      </div>
+                    )}
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        await boardApi.deleteCard(selectedCard.id);
-                        setSelectedCardId('');
-                        await loadAll(detail.board.id);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    Delete
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={startEditCard}>
+                      Edit
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await boardApi.deleteCard(selectedCard.id);
+                          setSelectedCardId('');
+                          await loadAll(detail.board.id);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  </div>
                 </div>
+
+                {editingCard && (
+                  <div className="space-y-2 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-canvas)] p-3 text-xs">
+                    <label className="block space-y-1">
+                      <span className="text-[var(--ui-text-muted)]">Title</span>
+                      <input
+                        aria-label="Edit Card Title"
+                        className="ui-input w-full"
+                        value={editTitle}
+                        onChange={e => setEditTitle(e.target.value)}
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[var(--ui-text-muted)]">Description</span>
+                      <textarea
+                        aria-label="Edit Card Description"
+                        rows={3}
+                        className="ui-input w-full"
+                        value={editDesc}
+                        onChange={e => setEditDesc(e.target.value)}
+                      />
+                    </label>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <label className="block space-y-1">
+                        <span className="text-[var(--ui-text-muted)]">Priority</span>
+                        <Select
+                          aria-label="Edit Card Priority"
+                          value={editPriority}
+                          onChange={e => setEditPriority(e.target.value as CardPriority)}
+                        >
+                          <option value="low">Low</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High</option>
+                          <option value="urgent">Urgent</option>
+                        </Select>
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[var(--ui-text-muted)]">Evidence Case</span>
+                        <Select
+                          aria-label="Edit Card Evidence Case"
+                          value={editCaseId}
+                          onChange={e => setEditCaseId(e.target.value)}
+                        >
+                          <option value="">None</option>
+                          {evidenceCases.map(c => (
+                            <option key={c.id} value={c.id}>
+                              {c.title}
+                            </option>
+                          ))}
+                        </Select>
+                      </label>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setEditingCard(false)}>
+                        Cancel
+                      </Button>
+                      <Button type="button" size="sm" disabled={busy || !editTitle.trim()} onClick={() => void handleSaveCardEdit()}>
+                        Save Card
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {selectedCard.description && (
                   <p className="whitespace-pre-wrap text-xs text-[var(--ui-text-muted)]">
@@ -475,9 +617,21 @@ export default function BoardPage() {
                         </div>
                       )}
                       {run.diff_patch && (
-                        <pre className="max-h-40 overflow-auto rounded bg-[var(--ui-canvas)] p-2 font-mono text-[10px]">
-                          {run.diff_patch}
-                        </pre>
+                        <div className="space-y-1.5">
+                          <pre className="max-h-40 overflow-auto rounded bg-[var(--ui-canvas)] p-2 font-mono text-[10px]">
+                            {run.diff_patch}
+                          </pre>
+                          {detail.board.repo_path && (
+                            <Link
+                              to={`/workspace?repo=${encodeURIComponent(detail.board.repo_path)}${
+                                run.diff_patch.length <= 12000 ? `&diff=${encodeURIComponent(run.diff_patch)}` : ''
+                              }`}
+                              className="inline-block text-[11px] font-medium text-[var(--ui-brand)] hover:underline"
+                            >
+                              Open Diff in Workspace
+                            </Link>
+                          )}
+                        </div>
                       )}
                       <div className="flex justify-end gap-2">
                         {run.status === 'running' && (
@@ -523,6 +677,25 @@ export default function BoardPage() {
           onUpdated={async () => {
             await loadAll(selectedBoardId);
           }}
+        />
+      )}
+
+      {showBoardSettings && detail && (
+        <BoardSettingsModal
+          board={detail.board}
+          onClose={() => setShowBoardSettings(false)}
+          onUpdated={loadAll}
+        />
+      )}
+
+      {showStageSettings && detail && (
+        <StageSettingsModal
+          boardId={detail.board.id}
+          stages={detail.stages}
+          cards={detail.cards}
+          roles={roles}
+          onClose={() => setShowStageSettings(false)}
+          onUpdated={loadAll}
         />
       )}
 
@@ -588,15 +761,28 @@ export default function BoardPage() {
                 onChange={e => setNewCardDesc(e.target.value)}
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Priority</span>
-              <Select value={newCardPriority} onChange={e => setNewCardPriority(e.target.value as CardPriority)}>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
-              </Select>
-            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-[var(--ui-text-muted)]">Priority</span>
+                <Select value={newCardPriority} onChange={e => setNewCardPriority(e.target.value as CardPriority)}>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </Select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[var(--ui-text-muted)]">Linked Evidence Case (Optional)</span>
+                <Select value={newCardCaseId} onChange={e => setNewCardCaseId(e.target.value)}>
+                  <option value="">None</option>
+                  {evidenceCases.map(c => (
+                    <option key={c.id} value={c.id}>
+                      {c.title}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" size="sm" variant="secondary" onClick={() => setShowCreateCard(false)}>
                 Cancel
