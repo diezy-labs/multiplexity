@@ -47,8 +47,10 @@ pub fn router() -> Router<AppState> {
             "/api/ai/projects",
             get(projects)
                 .post(create_project)
+                .patch(update_project)
                 .delete(delete_project),
         )
+        .route("/api/ai/projects/folders", get(browse_project_folders))
         .route(
             "/api/ai/conversations",
             get(conversations)
@@ -323,6 +325,39 @@ async fn projects(State(state): State<AppState>, Extension(user): Extension<User
         )?
     })))
 }
+async fn validate_project_target(
+    state: &AppState,
+    user_id: &str,
+    source_type: &str,
+    folder_path: &str,
+    vm_id: &str,
+) -> Result<(), AppError> {
+    if !matches!(source_type, "local" | "ssh") {
+        return Err(AppError::bad_request("Invalid source type."));
+    }
+    if folder_path.len() > 512
+        || folder_path.contains('\0')
+        || folder_path.chars().any(char::is_control)
+        || folder_path.split(['/', '\\']).any(|seg| seg == "..")
+        || (source_type == "local" && folder_path.is_empty())
+    {
+        return Err(AppError::bad_request("Invalid source folder path."));
+    }
+    if source_type == "ssh" {
+        if vm_id.is_empty() {
+            return Err(AppError::bad_request("Select an SSH Terminal host."));
+        }
+        let vm_exists = state.db.one(
+            "SELECT id FROM vms WHERE id=? AND (user_id=? OR user_id='')",
+            &[json!(vm_id), json!(user_id)],
+        )?;
+        if vm_exists.is_none() {
+            return Err(AppError::not_found("SSH host not found."));
+        }
+    }
+    Ok(())
+}
+
 async fn create_project(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -334,30 +369,9 @@ async fn create_project(
         .filter(|s| !s.is_empty() && s.chars().count() <= 80)
         .ok_or_else(|| AppError::bad_request("Invalid project name."))?;
     let source_type = body["sourceType"].as_str().unwrap_or("local");
-    if !matches!(source_type, "local" | "ssh") {
-        return Err(AppError::bad_request("Invalid source type."));
-    }
     let folder_path = body["folderPath"].as_str().unwrap_or("").trim();
-    if folder_path.len() > 512
-        || folder_path.contains('\0')
-        || folder_path.split(['/', '\\']).any(|seg| seg == "..")
-        || (source_type == "local" && folder_path.is_empty())
-    {
-        return Err(AppError::bad_request("Invalid source folder path."));
-    }
     let vm_id = body["vmId"].as_str().unwrap_or("").trim();
-    if source_type == "ssh" {
-        if vm_id.is_empty() {
-            return Err(AppError::bad_request("Select an SSH Terminal host."));
-        }
-        let vm_exists = state.db.one(
-            "SELECT id FROM vms WHERE id=? AND (user_id=? OR user_id='')",
-            &[json!(vm_id), json!(user.id)],
-        )?;
-        if vm_exists.is_none() {
-            return Err(AppError::not_found("SSH host not found."));
-        }
-    }
+    validate_project_target(&state, &user.id, source_type, folder_path, vm_id).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
     state.db.execute(
@@ -369,6 +383,183 @@ async fn create_project(
         &[json!(id), json!(user.id)],
     )?;
     Ok((StatusCode::CREATED, Json(json!({ "project": created }))))
+}
+
+async fn update_project(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let id = body["id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad_request("Invalid project id."))?;
+    let existing = state
+        .db
+        .one(
+            "SELECT id,name,source_type,folder_path,vm_id FROM ai_projects WHERE id=? AND user_id=?",
+            &[json!(id), json!(user.id)],
+        )?
+        .ok_or_else(|| AppError::not_found("Project not found."))?;
+    let name = body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_else(|| text(&existing, "name"));
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(AppError::bad_request("Invalid project name."));
+    }
+    let source_type = body
+        .get("sourceType")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| text(&existing, "source_type"));
+    let folder_path = body
+        .get("folderPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_else(|| text(&existing, "folder_path"));
+    let vm_id = body
+        .get("vmId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_else(|| text(&existing, "vm_id"));
+    validate_project_target(&state, &user.id, source_type, folder_path, vm_id).await?;
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.execute(
+        "UPDATE ai_projects SET name=?,source_type=?,folder_path=?,vm_id=?,updated_at=? WHERE id=? AND user_id=?",
+        &[json!(name), json!(source_type), json!(folder_path), json!(vm_id), json!(now), json!(id), json!(user.id)],
+    )?;
+    let updated = state.db.one(
+        "SELECT id,name,source_type,folder_path,vm_id,created_at,updated_at FROM ai_projects WHERE id=? AND user_id=?",
+        &[json!(id), json!(user.id)],
+    )?;
+    Ok(Json(json!({ "project": updated })))
+}
+
+fn local_allowed_roots(state: &AppState, user_id: &str) -> Result<(Vec<std::path::PathBuf>, Vec<Value>), AppError> {
+    let mut allowed = Vec::new();
+    let mut quick_roots = Vec::new();
+    let ws = crate::core::workspace_root(state, user_id)?;
+    if let Ok(c) = ws.canonicalize() {
+        quick_roots.push(json!({ "label": "Workspace", "path": c.to_string_lossy() }));
+        allowed.push(c);
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+        && let Ok(c_home) = std::path::PathBuf::from(home).canonicalize()
+    {
+        for sub in ["Documents", "Desktop", "Downloads"] {
+            let p = c_home.join(sub);
+            if p.is_dir() && let Ok(cp) = p.canonicalize() {
+                quick_roots.push(json!({ "label": sub, "path": cp.to_string_lossy() }));
+            }
+        }
+        quick_roots.push(json!({ "label": "Home", "path": c_home.to_string_lossy() }));
+        allowed.push(c_home);
+    }
+    Ok((allowed, quick_roots))
+}
+
+fn browse_local_folders(state: &AppState, user_id: &str, raw_path: Option<&str>) -> ApiResult {
+    let (allowed, roots) = local_allowed_roots(state, user_id)?;
+    let req = raw_path.unwrap_or("").trim();
+    if req.len() > 512 || req.contains('\0') || req.chars().any(char::is_control) || req.split(['/', '\\']).any(|s| s == "..") {
+        return Err(AppError::bad_request("Invalid folder path."));
+    }
+    let candidate = if req.is_empty() {
+        roots.first().and_then(|r| r["path"].as_str()).map(std::path::PathBuf::from)
+            .ok_or_else(|| AppError::internal("No local folder roots available."))?
+    } else {
+        std::path::PathBuf::from(req)
+    };
+    let canonical = candidate.canonicalize().map_err(|_| AppError::not_found("Folder not found."))?;
+    if !allowed.iter().any(|root| canonical.starts_with(root)) {
+        return Err(AppError::forbidden("Folder is outside allowed user workspace and home directories."));
+    }
+    let parent = canonical.parent()
+        .filter(|p| allowed.iter().any(|root| p.starts_with(root)))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(&canonical).map_err(|_| AppError::internal("Unable to read folder."))? {
+        let Ok(entry) = entry else { continue };
+        let Ok(md) = std::fs::symlink_metadata(entry.path()) else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !md.is_dir() || crate::core::is_link(&md) {
+            continue;
+        }
+        folders.push((name.to_ascii_lowercase(), name, entry.path().to_string_lossy().into_owned()));
+        if folders.len() >= 250 { break; }
+    }
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    let items: Vec<Value> = folders.into_iter().map(|(_, name, path)| json!({ "name": name, "path": path })).collect();
+    Ok(Json(json!({
+        "source": "local",
+        "dir": canonical.to_string_lossy(),
+        "parent": parent,
+        "roots": roots,
+        "folders": items,
+    })))
+}
+
+async fn browse_ssh_folders(state: &AppState, user_id: &str, vm_id: &str, raw_path: Option<&str>) -> ApiResult {
+    crate::machines::vm(state, user_id, vm_id)?;
+    let req = raw_path.unwrap_or("").trim();
+    if req.len() > 512 || req.contains('\0') || req.chars().any(char::is_control) {
+        return Err(AppError::bad_request("Invalid remote folder path."));
+    }
+    let cd_target = if req.is_empty() || req == "~" {
+        "$HOME".to_owned()
+    } else {
+        crate::machines::quote(req)
+    };
+    let script = format!("cd {cd_target} && pwd && ls -1Ap | head -250");
+    let raw = crate::machines::execute_read(state, user_id, vm_id, &script).await?;
+    let mut lines = raw.lines().filter(|l| !l.is_empty());
+    let dir = lines.next().unwrap_or("/").trim().to_owned();
+    let parent = if dir == "/" {
+        String::new()
+    } else {
+        dir.rsplit_once('/').map(|(p, _)| if p.is_empty() { "/" } else { p }).unwrap_or("").to_owned()
+    };
+    let prefix = dir.trim_end_matches('/');
+    let mut folders: Vec<(String, Value)> = lines
+        .filter(|l| l.ends_with('/') && !l.starts_with('.'))
+        .map(|l| {
+            let name = l.trim_end_matches('/');
+            let full = format!("{prefix}/{name}");
+            (name.to_ascii_lowercase(), json!({ "name": name, "path": full }))
+        })
+        .collect();
+    folders.sort_by(|a, b| a.0.cmp(&b.0));
+    let items: Vec<Value> = folders.into_iter().map(|(_, v)| v).collect();
+    Ok(Json(json!({
+        "source": "ssh",
+        "dir": dir,
+        "parent": parent,
+        "roots": [{ "label": "Home (~)", "path": "~" }, { "label": "Root (/)", "path": "/" }],
+        "folders": items,
+    })))
+}
+
+async fn browse_project_folders(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let source = query.get("source").map(String::as_str).unwrap_or("local");
+    let path = query.get("path").map(String::as_str);
+    match source {
+        "local" => browse_local_folders(&state, &user.id, path),
+        "ssh" => {
+            let vm_id = query.get("vmId").map(String::as_str).unwrap_or("").trim();
+            if vm_id.is_empty() {
+                return Err(AppError::bad_request("Select an SSH host first."));
+            }
+            browse_ssh_folders(&state, &user.id, vm_id, path).await
+        }
+        _ => Err(AppError::bad_request("Invalid folder source.")),
+    }
 }
 async fn delete_project(
     State(state): State<AppState>,

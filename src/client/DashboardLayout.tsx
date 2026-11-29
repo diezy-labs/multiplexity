@@ -38,6 +38,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [dock, setDock] = useState<'snippets' | 'chat' | null>(null);
+  const isChatPage = pathname === '/chat';
+  const activeDock = isChatPage && dock === 'chat' ? null : dock;
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const [titleExtraTarget, setTitleExtraTarget] = useState<HTMLDivElement | null>(null);
 
@@ -197,48 +199,50 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
                 {children}
               </main>
-              {dock && (
+              {activeDock && (
                 <aside
                   aria-label="Right utility panel"
                   className="absolute right-11 inset-y-0 z-20 w-[min(420px,calc(100%-44px))] xl:static xl:w-[400px] shrink-0 border-l border-[var(--ui-border)] bg-[var(--ui-surface)] flex flex-col min-h-0 shadow-xl xl:shadow-none"
                 >
                   <div className="flex justify-between items-center px-3 py-2 border-b border-[var(--ui-border)]">
-                    <span className="text-xs font-semibold">{dock === 'snippets' ? 'Snippets' : 'Chat'}</span>
+                    <span className="text-xs font-semibold">{activeDock === 'snippets' ? 'Snippets' : 'Chat'}</span>
                     <button type="button" aria-label="Close right panel" onClick={() => setDock(null)} className="icon-action text-[var(--ui-text-muted)]">
                       <AppIcon name="x" size={16} />
                     </button>
                   </div>
                   <div className="flex-1 min-h-0">
                     <Suspense fallback={<div className="p-3"><Skeleton variant="card" label="Loading…" /></div>}>
-                      {dock === 'snippets' ? <SnippetPanel /> : <ChatWorkspace embedded />}
+                      {activeDock === 'snippets' ? <SnippetPanel /> : <ChatWorkspace embedded />}
                     </Suspense>
                   </div>
                 </aside>
               )}
               <div
                 aria-label="Right utility bar"
-                className="w-11 shrink-0 flex flex-col gap-2 items-center pt-3 pb-3 border-l border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]"
+                className="w-11 shrink-0 flex flex-col gap-2 items-center pt-3 pb-3 bg-transparent"
               >
                 <button
                   type="button"
                   title="Snippets"
                   aria-label="Open Snippets"
-                  aria-pressed={dock === 'snippets'}
+                  aria-pressed={activeDock === 'snippets'}
                   onClick={() => setDock(dock === 'snippets' ? null : 'snippets')}
-                  className={`icon-action ${dock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                  className={`icon-action ${activeDock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
                 >
                   <AppIcon name="code" size={18} />
                 </button>
-                <button
-                  type="button"
-                  title="Docked Chat"
-                  aria-label="Open Docked Chat"
-                  aria-pressed={dock === 'chat'}
-                  onClick={() => setDock(dock === 'chat' ? null : 'chat')}
-                  className={`icon-action ${dock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
-                >
-                  <AppIcon name="chats" size={18} />
-                </button>
+                {!isChatPage && (
+                  <button
+                    type="button"
+                    title="Docked Chat"
+                    aria-label="Open Docked Chat"
+                    aria-pressed={activeDock === 'chat'}
+                    onClick={() => setDock(dock === 'chat' ? null : 'chat')}
+                    className={`icon-action ${activeDock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                  >
+                    <AppIcon name="chats" size={18} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Sign out"

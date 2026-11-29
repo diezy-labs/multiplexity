@@ -17,7 +17,7 @@
 .library-group { font-weight:640; font-size:.95rem; display:inline-flex; align-items:center; gap:.35rem; }
 .library-search { display:flex; align-items:center; gap:.55rem; border:1px solid var(--ui-border); border-radius:9999px; padding:.4rem .85rem; background:transparent; width:min(100%,18.5rem); min-height:2.25rem; transition:background .15s ease, border-color .15s ease; }
 .library-search:hover,.library-search:focus-within { background:var(--ui-surface); }
-.library-search:focus-within { outline:2px solid var(--custom-focus,#4682d5); }
+.library-search:focus-within { outline:2px solid var(--custom-focus,var(--ui-brand)); }
 .library-search input { min-width:0; flex:1; background:transparent; outline:none; font-size:.84rem; }
 
 /* Codex 2-col directory & transparent-until-hover cards */

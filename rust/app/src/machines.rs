@@ -434,7 +434,7 @@ pub async fn execute(
     execute_input(state, user_id, vm_id, command, None).await
 }
 // Try unprivileged read first before escalating with sudo so key-auth and non-root accounts avoid unnecessary sudo prompts.
-async fn execute_read(
+pub(crate) async fn execute_read(
     state: &AppState,
     user_id: &str,
     vm_id: &str,

@@ -118,6 +118,7 @@ export interface SecondaryShellProps {
   readonly children: ReactNode;
   readonly className?: string;
   readonly width?: 'compact' | 'chat';
+  readonly sidebarOpen?: boolean;
 }
 
 /** Shared two-column page shell pairing a left secondary sidebar with main content. */
@@ -126,10 +127,14 @@ export function SecondaryShell({
   children,
   className = '',
   width = 'compact',
+  sidebarOpen = true,
 }: SecondaryShellProps) {
   const mode = width === 'chat' ? 'secondary-shell secondary-shell-chat' : 'secondary-shell';
   return (
-    <div className={className ? `${mode} ${className}` : mode}>
+    <div
+      className={className ? `${mode} ${className}` : mode}
+      data-sidebar-open={width === 'chat' ? (sidebarOpen ? 'true' : 'false') : undefined}
+    >
       {sidebar}
       <div className="secondary-shell-main min-w-0">{children}</div>
     </div>

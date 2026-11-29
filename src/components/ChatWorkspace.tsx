@@ -45,10 +45,15 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<AiProject | null>(null);
+  const [openProjectMenuId, setOpenProjectMenuId] = useState('');
+  const [openChatMenuId, setOpenChatMenuId] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [renamingSidebarId, setRenamingSidebarId] = useState('');
+  const [renameSidebarDraft, setRenameSidebarDraft] = useState('');
   const moreRef = useRef<HTMLDivElement>(null);
   const [failedRequest,setFailedRequest]=useState<RunRequest>();
   const [versionIndex,setVersionIndex]=useState<Record<string,number>>({});
@@ -191,15 +196,26 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   }, [reloadSidebar]);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!moreOpen && !openProjectMenuId && !openChatMenuId) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+      if (moreOpen && moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+      const el = event.target as HTMLElement | null;
+      if (!el?.closest('[data-sidebar-menu]')) {
+        setOpenProjectMenuId('');
+        setOpenChatMenuId('');
+      }
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMoreOpen(false);
+        setOpenProjectMenuId('');
+        setOpenChatMenuId('');
+      }
+    };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => { document.removeEventListener('mousedown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
-  }, [moreOpen]);
+  }, [moreOpen, openProjectMenuId, openChatMenuId]);
   useEffect(() => {
     if (!vmId || sourceKind !== 'service' || menu !== 'source') return;
     const abort = new AbortController(); setScanning(true); setServices([]); setTarget('');
@@ -309,8 +325,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     }
   }
 
-  async function patchActiveConversation(patch: { title?: string; archived?: boolean; pinned?: boolean; projectId?: string }) {
-    const id = conversationId.current;
+  async function patchConversationById(id: string, patch: { title?: string; archived?: boolean; pinned?: boolean; projectId?: string }) {
     if (!id) return;
     try {
       const response = await fetch('/api/ai/conversations', {
@@ -320,15 +335,20 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to update conversation.');
-      if (patch.title) setConversationTitle(patch.title);
+      if (patch.title && id === conversationId.current) setConversationTitle(patch.title);
+      setOpenChatMenuId('');
       await reloadSidebar();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update conversation.');
     }
   }
 
-  async function forkActiveConversation() {
-    const id = conversationId.current;
+  async function patchActiveConversation(patch: { title?: string; archived?: boolean; pinned?: boolean; projectId?: string }) {
+    if (!conversationId.current) return;
+    await patchConversationById(conversationId.current, patch);
+  }
+
+  async function forkConversationById(id: string) {
     if (!id || busy) return;
     try {
       const response = await fetch('/api/ai/conversations/fork', {
@@ -339,6 +359,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       const data = await response.json();
       if (!response.ok || !data.conversation) throw new Error(data.error || 'Unable to fork chat.');
       setMoreOpen(false);
+      setOpenChatMenuId('');
       await selectConversation(data.conversation.id);
       await reloadSidebar();
       notify({ message: 'Forked conversation', tone: 'success' });
@@ -347,21 +368,41 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     }
   }
 
-  async function deleteActiveConversation() {
-    const id = conversationId.current;
+  async function forkActiveConversation() {
+    if (conversationId.current) await forkConversationById(conversationId.current);
+  }
+
+  async function deleteConversationById(id: string) {
     if (!id || busy) return;
     const response = await fetch(`/api/ai/conversations?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || 'Unable to delete conversation.');
     setMoreOpen(false);
+    setOpenChatMenuId('');
     const nextList = conversations.filter(item => item.id !== id);
     await reloadSidebar();
-    if (nextList[0]) await selectConversation(nextList[0].id);
-    else {
-      conversationId.current = undefined;
-      setConversationTitle('');
-      setMessages([]);
+    if (id === conversationId.current) {
+      if (nextList[0]) await selectConversation(nextList[0].id);
+      else {
+        conversationId.current = undefined;
+        setConversationTitle('');
+        setMessages([]);
+      }
     }
+  }
+
+  async function deleteActiveConversation() {
+    if (conversationId.current) await deleteConversationById(conversationId.current);
+  }
+
+  async function deleteProjectById(project: AiProject) {
+    const response = await fetch(`/api/ai/projects?id=${encodeURIComponent(project.id)}`, { method: 'DELETE' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Unable to delete project.');
+    setOpenProjectMenuId('');
+    if (selectedProjectId === project.id) setSelectedProjectId('');
+    await reloadSidebar();
+    notify({ message: `Deleted project ${project.name}`, tone: 'accent' });
   }
 
   function copyTranscript() {
@@ -500,7 +541,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       <ChatProjectModal
         open={projectModalOpen}
         vms={vms}
-        onClose={() => setProjectModalOpen(false)}
+        initialProject={editingProject}
+        onClose={() => { setProjectModalOpen(false); setEditingProject(null); }}
         onCreated={project => {
           setProjects(prev => [project, ...prev]);
           setSelectedProjectId(project.id);
@@ -508,6 +550,11 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             void patchActiveConversation({ projectId: project.id });
           }
           notify({ message: `Created project ${project.name}`, tone: 'success' });
+        }}
+        onUpdated={updated => {
+          setProjects(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+          setEditingProject(null);
+          notify({ message: `Updated project ${updated.name}`, tone: 'success' });
         }}
       />
       {!embedded && (
@@ -893,13 +940,179 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     </div>
   );
 
-  if (embedded || !sidebarOpen) {
+  if (embedded) {
     return chatMain;
+  }
+
+  function renderChatRow(conv: Conversation, indented = false) {
+    const label = conv.title || 'New conversation';
+    const isMenuOpen = openChatMenuId === conv.id;
+    const isRenaming = renamingSidebarId === conv.id;
+    const isActive = conv.id === conversationId.current;
+
+    if (isRenaming) {
+      return (
+        <form
+          key={conv.id}
+          className={`flex items-center gap-1 py-0.5 ${indented ? 'pl-5 pr-1' : 'px-1'}`}
+          onSubmit={e => {
+            e.preventDefault();
+            if (renameSidebarDraft.trim()) {
+              void patchConversationById(conv.id, { title: renameSidebarDraft.trim() });
+            }
+            setRenamingSidebarId('');
+          }}
+        >
+          <input
+            aria-label={`Rename ${label}`}
+            className="ui-field ui-field-sm w-full min-w-0"
+            value={renameSidebarDraft}
+            autoFocus
+            onChange={e => setRenameSidebarDraft(e.target.value)}
+            onBlur={() => setRenamingSidebarId('')}
+          />
+        </form>
+      );
+    }
+
+    return (
+      <div
+        key={conv.id}
+        data-sidebar-menu
+        className={`group relative flex items-center rounded-[0.65rem] border transition-colors ${
+          isActive
+            ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]'
+            : 'bg-transparent border-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
+        }`}
+      >
+        <button
+          type="button"
+          data-selected={isActive ? 'true' : undefined}
+          onClick={() => void selectConversation(conv.id)}
+          className={`flex flex-1 min-w-0 items-center gap-2 py-1.5 text-left text-[var(--ui-text)] ${
+            indented ? 'pl-6 pr-1 text-xs' : 'px-2.5 text-sm'
+          } ${isActive ? 'font-semibold' : ''}`}
+        >
+          {Boolean(conv.pinned) && (
+            <AppIcon name="star-filled" size={12} className="flex-none text-[var(--ui-brand)]" />
+          )}
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+        </button>
+
+        <div
+          className={`flex items-center gap-0.5 pr-1 transition-opacity ${
+            isMenuOpen ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+          }`}
+        >
+          <button
+            type="button"
+            aria-label={`${conv.archived ? 'Unarchive' : 'Archive'} ${label}`}
+            title={conv.archived ? 'Unarchive' : 'Archive'}
+            onClick={e => {
+              e.stopPropagation();
+              void patchConversationById(conv.id, { archived: !conv.archived });
+            }}
+            className="chat-msg-icon-btn !w-5 !h-5"
+          >
+            <AppIcon name="archive" size={12} />
+          </button>
+          <button
+            type="button"
+            aria-label={`${conv.pinned ? 'Unpin' : 'Pin'} ${label}`}
+            title={conv.pinned ? 'Unpin' : 'Pin'}
+            onClick={e => {
+              e.stopPropagation();
+              void patchConversationById(conv.id, { pinned: !conv.pinned });
+            }}
+            className={`chat-msg-icon-btn !w-5 !h-5 ${conv.pinned ? 'text-[var(--ui-brand)]' : ''}`}
+          >
+            <AppIcon name={conv.pinned ? 'star-filled' : 'star'} size={12} />
+          </button>
+          <button
+            type="button"
+            aria-label={`Chat actions for ${label}`}
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+            onClick={e => {
+              e.stopPropagation();
+              setOpenProjectMenuId('');
+              setOpenChatMenuId(prev => (prev === conv.id ? '' : conv.id));
+            }}
+            className="chat-msg-icon-btn !w-5 !h-5"
+          >
+            <AppIcon name="dots-horizontal" size={12} />
+          </button>
+        </div>
+
+        {isMenuOpen && (
+          <div role="menu" aria-label={`Menu for ${label}`} className="chat-topbar-menu !w-44 space-y-0.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setRenamingSidebarId(conv.id);
+                setRenameSidebarDraft(label);
+                setOpenChatMenuId('');
+              }}
+              className="composer-menu-item !text-xs"
+            >
+              <AppIcon name="edit" size={13} />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void patchConversationById(conv.id, { pinned: !conv.pinned })}
+              className="composer-menu-item !text-xs"
+            >
+              <AppIcon name={conv.pinned ? 'star-filled' : 'star'} size={13} />
+              <span>{conv.pinned ? 'Unpin' : 'Pin'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void forkConversationById(conv.id)}
+              className="composer-menu-item !text-xs"
+            >
+              <AppIcon name="branch" size={13} />
+              <span>Fork</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void patchConversationById(conv.id, { archived: !conv.archived })}
+              className="composer-menu-item !text-xs"
+            >
+              <AppIcon name="archive" size={13} />
+              <span>{conv.archived ? 'Unarchive' : 'Archive'}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenChatMenuId('');
+                setConfirmation({
+                  title: 'Delete conversation',
+                  target: label,
+                  description: 'Permanently delete this conversation and its messages?',
+                  action: () => deleteConversationById(conv.id),
+                });
+              }}
+              className="composer-menu-item !text-xs text-[var(--ui-danger-fg)]"
+            >
+              <AppIcon name="trash" size={13} />
+              <span>Delete</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
     <SecondaryShell
       width="chat"
+      sidebarOpen={sidebarOpen}
       className="text-[var(--ui-text)]"
       sidebar={(
         <SecondarySidebar
@@ -915,7 +1128,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 <AppIcon name="chat-add" size={15} />
                 <span>New chat</span>
               </button>
-              <label className="flex items-center gap-2 rounded-lg border border-[var(--ui-border)] px-2.5 py-1.5 text-xs focus-within:border-[var(--custom-focus,#4682D5)]">
+              <label className="flex items-center gap-2 rounded-lg border border-[var(--ui-border)] px-2.5 py-1.5 text-xs transition-colors focus-within:border-[var(--custom-focus,var(--ui-brand))]">
                 <AppIcon name="search" size={13} className="text-[var(--ui-text-muted)] flex-none" />
                 <input
                   aria-label="Search conversations"
@@ -945,7 +1158,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 <button
                   type="button"
                   aria-label="Add project"
-                  onClick={() => setProjectModalOpen(true)}
+                  onClick={() => { setEditingProject(null); setProjectModalOpen(true); }}
                   className="chat-msg-icon-btn"
                 >
                   <AppIcon name="folder-plus" size={14} />
@@ -957,31 +1170,120 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             ) : (
               projects.map(project => {
                 const isSelected = selectedProjectId === project.id;
+                const isProjMenuOpen = openProjectMenuId === project.id;
                 const projectChats = filteredConversations.filter(c => c.project_id === project.id);
                 return (
                   <div key={project.id} className="space-y-0.5">
-                    <button
-                      type="button"
-                      data-selected={isSelected ? 'true' : undefined}
-                      onClick={() => setSelectedProjectId(prev => prev === project.id ? '' : project.id)}
-                      className="secondary-nav-item"
+                    <div
+                      data-sidebar-menu
+                      className={`group relative flex items-center rounded-[0.65rem] border transition-colors ${
+                        isSelected
+                          ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]'
+                          : 'bg-transparent border-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
+                      }`}
                     >
-                      <AppIcon name={project.source_type === 'ssh' ? 'command-line' : 'folder'} size={14} />
-                      <span className="min-w-0 flex-1 truncate text-sm">{project.name}</span>
-                      {projectChats.length > 0 && <span className="secondary-nav-badge">{projectChats.length}</span>}
-                    </button>
-                    {isSelected && projectChats.map(conv => (
                       <button
-                        key={conv.id}
                         type="button"
-                        data-selected={conv.id === conversationId.current ? 'true' : undefined}
-                        onClick={() => void selectConversation(conv.id)}
-                        className="secondary-nav-item pl-7 text-xs"
+                        data-selected={isSelected ? 'true' : undefined}
+                        onClick={() => setSelectedProjectId(prev => prev === project.id ? '' : project.id)}
+                        className={`flex flex-1 min-w-0 items-center gap-2 px-2.5 py-1.5 text-left text-sm text-[var(--ui-text)] ${
+                          isSelected ? 'font-semibold' : ''
+                        }`}
                       >
-                        {Boolean(conv.pinned) && <AppIcon name="star-filled" size={12} className="flex-none text-[#D97757]" />}
-                        <span className="min-w-0 flex-1 truncate">{conv.title || 'New conversation'}</span>
+                        <AppIcon name={project.source_type === 'ssh' ? 'command-line' : 'folder'} size={14} className="flex-none" />
+                        <span className="min-w-0 flex-1 truncate">{project.name}</span>
                       </button>
-                    ))}
+
+                      <div className="relative flex items-center pr-1.5">
+                        {projectChats.length > 0 && !isProjMenuOpen && (
+                          <span className="secondary-nav-badge group-hover:hidden group-focus-within:hidden px-1">
+                            {projectChats.length}
+                          </span>
+                        )}
+                        <div
+                          className={`items-center gap-0.5 ${
+                            isProjMenuOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            aria-label={`Project actions for ${project.name}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isProjMenuOpen}
+                            onClick={e => {
+                              e.stopPropagation();
+                              setOpenChatMenuId('');
+                              setOpenProjectMenuId(prev => (prev === project.id ? '' : project.id));
+                            }}
+                            className="chat-msg-icon-btn !w-5 !h-5"
+                          >
+                            <AppIcon name="dots-horizontal" size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`New chat in ${project.name}`}
+                            title="New chat in project"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setSelectedProjectId(project.id);
+                              void createNewChat(project.id);
+                            }}
+                            className="chat-msg-icon-btn !w-5 !h-5"
+                          >
+                            <AppIcon name="add-small" size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isProjMenuOpen && (
+                        <div role="menu" aria-label={`Project menu for ${project.name}`} className="chat-topbar-menu !w-48 space-y-0.5">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(project.name);
+                              setOpenProjectMenuId('');
+                              notify({ message: `Copied "${project.name}"`, tone: 'success' });
+                            }}
+                            className="composer-menu-item !text-xs"
+                          >
+                            <AppIcon name="copy" size={13} />
+                            <span>Copy Project Name</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenProjectMenuId('');
+                              setEditingProject(project);
+                              setProjectModalOpen(true);
+                            }}
+                            className="composer-menu-item !text-xs"
+                          >
+                            <AppIcon name="settings" size={13} />
+                            <span>Project Settings</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setOpenProjectMenuId('');
+                              setConfirmation({
+                                title: 'Delete project',
+                                target: project.name,
+                                description: 'Remove this project folder? Conversations will remain in Recents.',
+                                action: () => deleteProjectById(project),
+                              });
+                            }}
+                            className="composer-menu-item !text-xs text-[var(--ui-danger-fg)]"
+                          >
+                            <AppIcon name="trash" size={13} />
+                            <span>Delete Project</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {isSelected && projectChats.map(conv => renderChatRow(conv, true))}
                   </div>
                 );
               })
@@ -995,20 +1297,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             {recentConversations.length === 0 ? (
               <p className="px-3 py-1 text-xs text-[var(--ui-text-muted)]">No recent chats.</p>
             ) : (
-              recentConversations.map(conv => (
-                <button
-                  key={conv.id}
-                  type="button"
-                  data-selected={conv.id === conversationId.current ? 'true' : undefined}
-                  onClick={() => void selectConversation(conv.id)}
-                  className="secondary-nav-item"
-                >
-                  {conv.pinned ? (
-                    <AppIcon name="star-filled" size={13} className="flex-none text-[#D97757]" />
-                  ) : null}
-                  <span className="min-w-0 flex-1 truncate text-sm">{conv.title || 'New conversation'}</span>
-                </button>
-              ))
+              recentConversations.map(conv => renderChatRow(conv, false))
             )}
           </div>
         </SecondarySidebar>

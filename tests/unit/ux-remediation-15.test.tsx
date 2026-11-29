@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import DashboardLayout from '@/client/DashboardLayout';
+import ChatWorkspace from '@/components/ChatWorkspace';
+import ChatProjectModal from '@/components/ChatProjectModal';
+import ChatComposer from '@/components/ChatComposer';
+import { LibraryProvider } from '@/components/LibraryProvider';
+import { SnackbarProvider } from '@/components/ui';
+
+function jsonResponse(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('15-Point UIUX Remediation Verification', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/chat');
+    Element.prototype.scrollIntoView = vi.fn();
+    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+      this.open = true;
+    });
+    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+      this.open = false;
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('Points 6, 9, 10, 12, 13, 14: DashboardLayout floats transparent right utility bar without Docked Chat on /chat, and ChatWorkspace animates 2nd sidebar with Project & Chat hover actions', async () => {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || 'GET';
+        calls.push({ url, method, body: init?.body ? String(init.body) : undefined });
+
+        if (url === '/api/library/apps') return jsonResponse({ apps: {} });
+        if (url === '/api/appearance') return jsonResponse({ theme: 'dark', colors: {} });
+        if (url === '/api/ai/settings') {
+          return jsonResponse({
+            provider: 'codex',
+            model: 'gpt-5.2',
+            connections: [
+              { provider: 'codex', model: 'gpt-5.2', configured: true, cliPath: '', apiKeyHint: '', profile: { enabled: true, models: ['gpt-5.2', 'gpt-5-mini'] } },
+            ],
+          });
+        }
+        if (url === '/api/ai/projects') {
+          return jsonResponse({
+            projects: [{ id: 'proj-1', name: 'Multiplexity', source_type: 'local', folder_path: 'workspaces/multiplexity', vm_id: '' }],
+          });
+        }
+        if (url === '/api/ai/conversations' && method === 'GET') {
+          return jsonResponse({
+            conversations: [
+              { id: 'c1', title: 'Diagnose OOM', archived: 0, pinned: 0, project_id: 'proj-1', updated_at: '2026-11-29T10:00:00Z' },
+              { id: 'c2', title: 'Recent ad-hoc check', archived: 0, pinned: 0, project_id: null, updated_at: '2026-11-29T09:00:00Z' },
+            ],
+          });
+        }
+        if (url === '/api/ai/conversations' && method === 'POST') {
+          return jsonResponse({
+            conversation: { id: 'c3', title: 'New chat', archived: 0, pinned: 0, project_id: 'proj-1', updated_at: '2026-11-29T10:05:00Z' },
+          }, 201);
+        }
+        if (url.startsWith('/api/ai/chat')) {
+          return jsonResponse({
+            conversation: { id: 'c1', title: 'Diagnose OOM' },
+            messages: [],
+          });
+        }
+        if (url === '/api/vms') return jsonResponse([]);
+        if (url === '/api/library/skills') return jsonResponse({ skills: [] });
+        return jsonResponse({});
+      }),
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <SnackbarProvider>
+          <LibraryProvider>
+            <DashboardLayout>
+              <ChatWorkspace />
+            </DashboardLayout>
+          </LibraryProvider>
+        </SnackbarProvider>
+      </MemoryRouter>,
+    );
+
+    // Points 9 & 10: Right utility bar omits Docked Chat on /chat and has transparent background + no left border
+    const rightBar = await screen.findByLabelText('Right utility bar');
+    expect(rightBar.className).toContain('bg-transparent');
+    expect(rightBar.className).not.toContain('border-l');
+    expect(within(rightBar).queryByRole('button', { name: 'Open Docked Chat' })).toBeNull();
+
+    // Points 6 & 14: 2nd sidebar stays mounted with data-sidebar-open animation attribute and toggles smoothly
+    const historyNav = await screen.findByLabelText('Chat history');
+    const shell = historyNav.closest('.secondary-shell-chat') as HTMLElement;
+    expect(shell.getAttribute('data-sidebar-open')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle chat sidebar' }));
+    expect(shell.getAttribute('data-sidebar-open')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle chat sidebar' }));
+    expect(shell.getAttribute('data-sidebar-open')).toBe('true');
+
+    // Point 13: Project hover actions include More (...) & New chat (+)
+    const newProjectChatBtn = within(historyNav).getByRole('button', { name: 'New chat in Multiplexity' });
+    fireEvent.click(newProjectChatBtn);
+    await waitFor(() =>
+      expect(calls.some(c => c.url === '/api/ai/conversations' && c.method === 'POST' && c.body?.includes('proj-1'))).toBe(true),
+    );
+
+    const projectMoreBtn = within(historyNav).getByRole('button', { name: 'Project actions for Multiplexity' });
+    fireEvent.click(projectMoreBtn);
+    expect(screen.getByRole('menuitem', { name: 'Project Settings' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Delete Project' })).toBeTruthy();
+
+    // Point 12: Chat row hover actions expose Archive, Pin, and More (...)
+    expect(within(historyNav).getAllByRole('button', { name: 'Archive Diagnose OOM' }).length).toBeGreaterThanOrEqual(1);
+    expect(within(historyNav).getAllByRole('button', { name: 'Pin Diagnose OOM' }).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(within(historyNav).getAllByRole('button', { name: 'Chat actions for Diagnose OOM' })[0]);
+    expect(screen.getAllByRole('menuitem', { name: 'Fork' }).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('Points 2 & 3: ChatComposer Effort -> Select model renders clean single model list without redundant Default model input', () => {
+    function ControlledComposer() {
+      const [menu, setMenu] = React.useState<'add' | 'artifacts' | 'source' | 'skills' | 'provider' | 'model' | 'effort' | 'permission' | null>(null);
+      const inputRef = React.useRef<HTMLTextAreaElement>(null);
+      return (
+        <ChatComposer
+          draft=""
+          mode={null}
+          sources={[]}
+          attachments={[]}
+          menu={menu}
+          skill=""
+          provider="codex"
+          model="gpt-5.2"
+          models={[
+            { id: 'gpt-5.2', label: 'gpt-5.2' },
+            { id: 'gpt-5-mini', label: 'gpt-5-mini' },
+          ]}
+          connections={[
+            { provider: 'codex', model: 'gpt-5.2', configured: true, cliPath: '', apiKeyHint: '', profile: { enabled: true, models: ['gpt-5.2', 'gpt-5-mini'] } },
+          ]}
+          effort="low"
+          permission="read-only"
+          busy={false}
+          loading={false}
+          attaching={false}
+          stopping={false}
+          loadingModels={false}
+          modelMessage=""
+          status=""
+          inputRef={inputRef}
+          onDraft={vi.fn()}
+          onMode={vi.fn()}
+          onMenu={setMenu}
+          onProvider={vi.fn()}
+          onModel={vi.fn()}
+          onEffort={vi.fn()}
+          onPermission={vi.fn()}
+          onRemoveSource={vi.fn()}
+          onRemoveAttachment={vi.fn()}
+          onRemoveSkill={vi.fn()}
+          onAttach={vi.fn()}
+          onArtifacts={vi.fn()}
+          onLoadModels={vi.fn()}
+          onSend={vi.fn()}
+          onStop={vi.fn()}
+        />
+      );
+    }
+
+    render(<ControlledComposer />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Effort' }));
+    const inlineModelBtn = within(screen.getByRole('dialog')).getByRole('button', { name: 'gpt-5.2' });
+    fireEvent.click(inlineModelBtn);
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Select model' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'gpt-5-mini' })).toBeTruthy();
+    expect(within(dialog).queryByPlaceholderText(/model/i)).toBeNull();
+    expect(within(dialog).queryByRole('combobox')).toBeNull();
+  });
+
+  it('Point 11: ChatProjectModal edits an existing project via PATCH /api/ai/projects using FolderBrowserDialog', async () => {
+    const calls: { url: string; method: string; body?: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || 'GET';
+        calls.push({ url, method, body: init?.body ? String(init.body) : undefined });
+
+        if (url.startsWith('/api/ai/projects/folders')) {
+          return jsonResponse({
+            dir: 'C:/Users/demo/Github',
+            parent: 'C:/Users/demo',
+            roots: [{ label: 'Workspace', path: 'C:/Users/demo/Github' }],
+            folders: [{ name: 'multiplexity', path: 'C:/Users/demo/Github/multiplexity' }],
+          });
+        }
+        if (url === '/api/ai/projects' && method === 'PATCH') {
+          const body = JSON.parse(String(init?.body));
+          return jsonResponse({
+            project: {
+              id: body.id,
+              name: body.name,
+              source_type: body.sourceType,
+              folder_path: body.folderPath,
+              vm_id: body.vmId || '',
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    const onUpdated = vi.fn();
+    render(
+      <ChatProjectModal
+        open
+        vms={[]}
+        initialProject={{ id: 'proj-1', name: 'Multiplexity', source_type: 'local', folder_path: 'C:/Users/demo/Github', vm_id: '' }}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+        onUpdated={onUpdated}
+      />,
+    );
+
+    expect(screen.getByText('Project settings')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Multiplexity Core' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse workspace folder' }));
+    const folderBtn = await screen.findByRole('button', { name: 'multiplexity' });
+    fireEvent.click(folderBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Folder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(onUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'proj-1',
+          name: 'Multiplexity Core',
+          folder_path: 'C:/Users/demo/Github/multiplexity',
+        }),
+      ),
+    );
+    expect(calls.some(c => c.url === '/api/ai/projects' && c.method === 'PATCH')).toBe(true);
+  });
+});

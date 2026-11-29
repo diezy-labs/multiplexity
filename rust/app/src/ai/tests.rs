@@ -558,3 +558,70 @@ async fn custom_redaction_policy_applies_to_analyze_and_chat_before_provider() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn project_folder_discovery_and_update_enforce_boundaries() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let st = state(tmp.path());
+    // Seed a subdirectory inside workspace root
+    let ws = crate::core::workspace_root(&st, &user().id).expect("ws");
+    std::fs::create_dir_all(ws.join("alpha-service")).expect("subdir");
+
+    let ws_encoded: String = url::form_urlencoded::byte_serialize(ws.to_string_lossy().as_bytes()).collect();
+    let list_req = Request::get(format!(
+        "/api/ai/projects/folders?source=local&path={ws_encoded}",
+    ))
+    .body(Body::empty())
+    .expect("list req");
+    let list_res = app(st.clone()).oneshot(list_req).await.expect("list res");
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let body_bytes = list_res.into_body().collect().await.unwrap().to_bytes();
+    let list_json: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert!(
+        list_json["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "alpha-service")
+    );
+
+    // Reject traversal attempt
+    let bad_req = Request::get("/api/ai/projects/folders?source=local&path=../secret")
+        .body(Body::empty())
+        .expect("bad req");
+    let bad_res = app(st.clone()).oneshot(bad_req).await.expect("bad res");
+    assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+    // Create + Patch project + User B isolation check
+    let create_req = Request::post("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"name":"Orig","sourceType":"local","folderPath":"workspaces/orig"}).to_string()))
+        .expect("create req");
+    let create_res = app(st.clone()).oneshot(create_req).await.expect("create res");
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&create_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let pid = created["project"]["id"].as_str().unwrap().to_owned();
+
+    let patch_req = Request::patch("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"id":pid,"name":"Renamed","folderPath":"workspaces/renamed"}).to_string()))
+        .expect("patch req");
+    let patch_res = app(st.clone()).oneshot(patch_req).await.expect("patch res");
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let patched: Value = serde_json::from_slice(&patch_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(patched["project"]["name"], "Renamed");
+
+    // Different user gets 404
+    let other_app = router()
+        .layer(Extension(User {
+            id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            username: "other".into(),
+        }))
+        .with_state(st);
+    let bola_req = Request::patch("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"id":pid,"name":"Hijack"}).to_string()))
+        .expect("bola req");
+    let bola_res = other_app.oneshot(bola_req).await.expect("bola res");
+    assert_eq!(bola_res.status(), StatusCode::NOT_FOUND);
+}

@@ -1,5 +1,4 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
-import ModelInput from './ModelInput';
 import ProviderBrandIcon from './ProviderBrandIcon';
 import { AppIcon, Button, ComposerModeChip, ComposerModeMenu, ProviderLogo, SpaLink } from './ui';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type Effort, type Permission, type LogSource, type ChatAttachment } from '@/lib/ai/catalog';
@@ -372,13 +371,13 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                     aria-label="Computing speed"
                     disabled={locked || !supportsEffort(provider, model)}
                     onClick={() => props.onEffort(props.effort === 'high' ? 'low' : 'high')}
-                    className={`chat-msg-icon-btn ${props.effort === 'high' ? 'text-[var(--ui-accent,#D97757)] border-[var(--ui-border-strong)] bg-[var(--ui-hover)]' : ''}`}
+                    className={`chat-msg-icon-btn ${props.effort === 'high' ? 'text-[var(--ui-brand)] border-[var(--ui-border-strong)] bg-[var(--ui-hover)]' : ''}`}
                   >
                     <AppIcon name="lightning" size={14} />
                   </button>
                 </span>
                 <div className="text-center">
-                  <div className="text-xs font-semibold text-[var(--ui-accent,#D97757)]">
+                  <div className="text-xs font-semibold text-[var(--ui-brand)]">
                     {EFFORT_LABELS[capability.effort ? props.effort : 'default']}
                   </div>
                   <button
@@ -437,7 +436,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
             </div>
           )}
           {menu === 'effort' && effortView === 'models' && (
-            <div className="composer-settings space-y-2.5 p-1">
+            <div className="composer-settings space-y-2 p-1">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
@@ -458,32 +457,42 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                   <AppIcon name="reload" size={13} className={props.loadingModels ? 'animate-spin' : ''} />
                 </button>
               </div>
-              <div className="max-h-48 overflow-y-auto space-y-0.5 pr-1">
-                {props.models.map(item => {
-                  const selected = model === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="composer-menu-item justify-between"
-                      data-selected={selected ? 'true' : undefined}
-                      onClick={() => {
-                        props.onModel(item.id);
-                        setEffortView('slider');
-                      }}
-                    >
-                      <span className="truncate">{item.name || item.id}</span>
-                      {selected && <AppIcon name="check" size={14} />}
-                    </button>
-                  );
-                })}
-              </div>
-              <ModelInput value={model} models={props.models} onChange={props.onModel} disabled={locked || !providerReady} className="composer-model" />
+              {props.models.length > 0 ? (
+                <div className="space-y-0.5">
+                  {props.models.map(item => {
+                    const selected = model === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="composer-menu-item justify-between"
+                        data-selected={selected ? 'true' : undefined}
+                        onClick={() => {
+                          props.onModel(item.id);
+                          setEffortView('slider');
+                        }}
+                      >
+                        <span className="truncate">{item.name || item.id}</span>
+                        {selected && <AppIcon name="check" size={14} className="text-[var(--ui-brand)] flex-none" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <input
+                  aria-label="Custom model ID"
+                  className="ui-field ui-field-sm w-full font-mono"
+                  placeholder="Enter model ID…"
+                  value={model}
+                  disabled={locked || !providerReady}
+                  onChange={e => props.onModel(e.target.value)}
+                />
+              )}
               {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
             </div>
           )}
           {menu === 'models' && (
-            <div className="composer-settings space-y-2.5">
+            <div className="composer-settings space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[var(--ui-text-muted)]">Connected AI Providers</span>
                 <SpaLink to="/settings?section=ai" className="text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]">
@@ -491,7 +500,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                 </SpaLink>
               </div>
               {availableProviders.length ? (
-                <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5" role="listbox" aria-label="Connected AI Providers">
+                <div className="space-y-1" role="listbox" aria-label="Connected AI Providers">
                   {availableProviders.map(item => {
                     const meta = PROVIDERS.find(entry => entry.id === item.provider);
                     const labelText = item.profile?.label || meta?.name || item.provider;
@@ -516,7 +525,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                         </span>
                         <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-[var(--ui-text-muted)]">
                           {item.model ? <span className="truncate max-w-[7rem]">{item.model}</span> : null}
-                          {selected && <AppIcon name="check" size={14} className="text-[var(--ui-accent,#D97757)]" />}
+                          {selected && <AppIcon name="check" size={14} className="text-[var(--ui-brand)]" />}
                         </span>
                       </button>
                     );
@@ -668,7 +677,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
               aria-label="Computing speed"
               disabled={locked || !supportsEffort(provider, model)}
               onClick={event => toggle('effort', event)}
-              className={`composer-pill !px-1.5 ${props.effort === 'high' ? 'text-[var(--ui-accent,#D97757)]' : ''}`}
+              className={`composer-pill !px-1.5 ${props.effort === 'high' ? 'text-[var(--ui-brand)]' : ''}`}
             >
               <AppIcon name="lightning" size={13} />
             </button>

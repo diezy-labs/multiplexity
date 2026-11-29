@@ -65,6 +65,17 @@ describe('Chat Workspace, Composer & General Components Teardown', () => {
 
   it('creates local or Terminal SSH projects in ChatProjectModal and displays SSH hosts', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/ai/projects/folders')) {
+        return new Response(
+          JSON.stringify({
+            dir: '/opt',
+            parent: '/',
+            roots: [{ label: 'Workspace', path: '/opt' }],
+            folders: [{ name: 'services', path: '/opt/services' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
       if (url === '/api/ai/projects' && init?.method === 'POST') {
         const body = JSON.parse(String(init.body));
         return new Response(JSON.stringify({
@@ -94,7 +105,10 @@ describe('Chat Workspace, Composer & General Components Teardown', () => {
     fireEvent.change(screen.getByLabelText('Project name'), { target: { value: 'Prod Ops' } });
     fireEvent.click(screen.getByLabelText('Select source device'));
     fireEvent.click(screen.getByText('prod-bastion'));
-    fireEvent.change(screen.getByLabelText('Folder path'), { target: { value: '/opt/services' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse workspace folder' }));
+    const servicesBtn = await screen.findByRole('button', { name: 'services' });
+    fireEvent.click(servicesBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Select Folder' }));
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({
