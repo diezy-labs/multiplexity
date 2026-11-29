@@ -51,7 +51,8 @@ coverage/
 # Kiro
 .kiro/
 
-# Permanent documentation is versioned; temporary reports belong in .test-artifacts/.
+# Documentation under docs/ is kept locally on disk and excluded from git tracking.
+docs/
 
 # Temp & log files
 *.tmp
