@@ -80,6 +80,16 @@ fn connections(
         "SELECT id,label,CASE WHEN transport='http' THEN target ELSE '' END AS endpoint,transport AS auth,enabled,last_status AS status
          FROM mcp_servers WHERE user_id=? ORDER BY label", &[json!(user)],
     )?);
+    entries.insert(
+        "work-board",
+        vec![json!({
+            "id": "local-board",
+            "label": "Work Board (SQLite)",
+            "auth": "Built-in",
+            "status": "ready",
+            "enabled": 1,
+        })],
+    );
     for connection in entries.values_mut().flatten() {
         if let Some(endpoint) = connection["endpoint"].as_str() {
             connection["endpoint"] = json!(clean_endpoint(endpoint));

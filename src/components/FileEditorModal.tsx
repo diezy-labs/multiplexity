@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppIcon, Badge, Button } from '@/components/ui';
-import Dialog from '@/components/Dialog';
+import OpsPreviewDialog from '@/components/OpsPreviewDialog';
 import { executeOpsAction, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
 interface FileEditorModalProps {
@@ -385,23 +385,15 @@ export default function FileEditorModal({
       </div>
 
       {opsPreview && (
-        <Dialog title="Preview & Confirm Remote Config Save" onClose={() => { if (!saving) setOpsPreview(null); }}>
-          <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
-              <div className="font-semibold flex items-center gap-1.5"><AppIcon name="warning" size={14} /> {vmLabel} · {opsPreview.preview.target}</div>
-              <div>{opsPreview.preview.impact}</div>
-            </div>
-            {opsPreview.preview.diffPreview && (
-              <pre className="rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">{opsPreview.preview.diffPreview}</pre>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button size="sm" onClick={() => setOpsPreview(null)} disabled={saving}>Cancel</Button>
-              <Button size="sm" variant="primary" onClick={() => void executePreviewSave()} disabled={saving}>
-                {saving ? 'Saving...' : 'Confirm & Save'}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+        <OpsPreviewDialog
+          title="Preview & Confirm Remote Config Save"
+          preview={opsPreview.preview}
+          targetLabel={`${vmLabel} · ${opsPreview.preview.target}`}
+          busy={saving}
+          confirmLabel="Confirm & Save"
+          onConfirm={() => void executePreviewSave()}
+          onClose={() => setOpsPreview(null)}
+        />
       )}
     </div>
   );

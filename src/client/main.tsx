@@ -17,6 +17,7 @@ const Konga=lazy(()=>import('@/pages/Konga'));
 const Openshift=lazy(()=>import('@/pages/Openshift'));
 const Confluent=lazy(()=>import('@/pages/Confluent'));
 const Library=lazy(()=>import('@/pages/Library'));
+const Board=lazy(()=>import('@/pages/Board'));
 const Settings=lazy(()=>import('@/pages/Settings'));
 function Loading(){return <div role="status" className="p-5 text-sm text-[var(--ui-text-muted)]">Loading…</div>;}
 class AppBoundary extends Component<{children:ReactNode},{failed:boolean}> {
@@ -42,7 +43,7 @@ createRoot(document.getElementById('root')!).render(<AppBoundary><BrowserRouter>
     <Route path="/code-review" element={<CodeReview />} />
     <Route path="/artifacts" element={<Workspace defaultTab="artifacts" />} /><Route path="/activity" element={<Activity />} />
     <Route path="/databases" element={<Databases />} />
-    <Route path="/konga" element={<Konga />} /><Route path="/openshift" element={<Openshift />} /><Route path="/confluent" element={<Confluent />} /><Route path="/settings" element={<Settings />} />
+    <Route path="/konga" element={<Konga />} /><Route path="/openshift" element={<Openshift />} /><Route path="/confluent" element={<Confluent />} /><Route path="/board" element={<Board />} /><Route path="/settings" element={<Settings />} />
   </Route>
   <Route path="*" element={<div className="p-5">Page not found. <a href="/">Go back</a></div>} />
 </Routes></Suspense></BrowserRouter></AppBoundary>);

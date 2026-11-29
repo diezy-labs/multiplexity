@@ -84,11 +84,7 @@ pub async fn save_connector(
     if label.is_empty() || base_url.is_empty() {
         return Err(AppError::bad_request("Label and Base URL are required."));
     }
-    let parsed =
-        url::Url::parse(base_url).map_err(|_| AppError::bad_request("Invalid Base URL."))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::bad_request("Base URL must use http or https."));
-    }
+    let base_url = crate::integrations::valid_url(base_url)?;
     let auth_type = body
         .get("authType")
         .and_then(Value::as_str)
@@ -110,9 +106,9 @@ pub async fn save_connector(
     let ca = body.get("caPem").and_then(Value::as_str).map(str::trim);
     if scm {
         if ghes {
-            crate::scm::base_url(base_url)?;
+            crate::scm::base_url(&base_url)?;
         } else {
-            crate::scm::bitbucket_base_url(base_url)?;
+            crate::scm::bitbucket_base_url(&base_url)?;
         }
         if auth_type != "bearer" || insecure != 0 {
             return Err(AppError::bad_request(
@@ -816,7 +812,8 @@ pub async fn submit_jira_draft(
             "Jira submission failed (HTTP {status})."
         )));
     }
-    let resp_json: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    let resp_text = crate::body_limited(resp, 1_000_000).await?;
+    let resp_json: Value = serde_json::from_str(&resp_text).unwrap_or_else(|_| json!({}));
     let issue_key = resp_json["key"].as_str().unwrap_or("").to_owned();
     state.db.execute(
         "UPDATE jira_drafts SET issue_key=?,status='submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",

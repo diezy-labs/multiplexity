@@ -2,7 +2,7 @@ import { SKILLS, type LogSource } from './catalog';
 import type { McpIconName } from '@/lib/icons/mcp-icons';
 
 export type ComposerMode = null | 'logs' | 'status' | 'resources' | 'logs-resources';
-export type ComposerMenu = null | 'add' | 'source' | 'skills' | 'commands' | 'artifacts' | 'settings';
+export type ComposerMenu = null | 'add' | 'source' | 'skills' | 'commands' | 'artifacts' | 'settings' | 'permission' | 'effort' | 'models';
 
 export interface ComposerModeOption<T extends string = string> {
   id: T;

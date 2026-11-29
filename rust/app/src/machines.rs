@@ -576,12 +576,55 @@ async fn service_logs(
         json!({"unit":unit,"lines":lines,"logs":logs,"timestamp":now()}),
     ))
 }
-pub(crate) async fn service_action(
+async fn service_action(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    let action = text(&body, "action").to_owned();
+    let unit = text(&body, "serviceName").trim().to_owned();
+    let env = text(&body, "environment").trim().to_owned();
+    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
+    let mutating = matches!(action.as_str(), "start" | "stop" | "restart");
+    if mutating && !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+        let _ = crate::pilot::ops::record_receipt(
+            &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
+            "denied", "Target rejected by non-production policy.", "No changes made.",
+        );
+        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
+    }
+    match service_action_inner(&state, &user, &id, body).await {
+        Ok(val) => {
+            if mutating {
+                let _ = crate::pilot::ops::record_receipt(
+                    &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
+                    "success", &format!("Systemd {action} on {unit} succeeded."), "Verify service status on the SSH host.",
+                );
+            }
+            Ok(Json(val))
+        }
+        Err(err) => {
+            if mutating {
+                let (status, summary, post) = crate::pilot::ops::classify_op_error(
+                    AppError::new(err.status, err.message.clone()),
+                    "SSH host service action failed.",
+                );
+                let _ = crate::pilot::ops::record_receipt(
+                    &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
+                    status, &summary, &post,
+                );
+            }
+            Err(err)
+        }
+    }
+}
+pub(crate) async fn service_action_inner(
+    state: &AppState,
+    user: &User,
+    id: &str,
+    body: Value,
+) -> Result<Value, AppError> {
     let unit = required(&body, "serviceName")?;
     safe_unit(&unit)?;
     let action = text(&body, "action");
@@ -589,10 +632,8 @@ pub(crate) async fn service_action(
         return Err(AppError::bad_request("Invalid service action"));
     }
     let command = format!("systemctl {action} {} --no-pager", quote(&unit));
-    let output = execute_privileged(&state, &user.id, &id, &command).await?;
-    Ok(Json(
-        json!({"success":true,"serviceName":unit,"action":action,"output":output.trim()}),
-    ))
+    let output = execute_privileged(state, &user.id, id, &command).await?;
+    Ok(json!({"success":true,"serviceName":unit,"action":action,"output":output.trim()}))
 }
 async fn test_port(
     State(state): State<AppState>,
@@ -724,12 +765,49 @@ async fn read_file(
         json!({"path":path,"filename":path.rsplit('/').next(),"size":content.len(),"content":content}),
     ))
 }
-pub(crate) async fn save_file(
+async fn save_file(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    let path = text(&body, "path").trim().to_owned();
+    let env = text(&body, "environment").trim().to_owned();
+    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
+    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+        let _ = crate::pilot::ops::record_receipt(
+            &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
+            "denied", "Target rejected by non-production policy.", "No changes made.",
+        );
+        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
+    }
+    match save_file_inner(&state, &user, &id, body).await {
+        Ok(val) => {
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
+                "success", &format!("Config changes for {path} saved (backup created)."), "Validate configuration before reloading the service.",
+            );
+            Ok(Json(val))
+        }
+        Err(err) => {
+            let (status, summary, post) = crate::pilot::ops::classify_op_error(
+                AppError::new(err.status, err.message.clone()),
+                "Failed to save SSH host config file.",
+            );
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
+                status, &summary, &post,
+            );
+            Err(err)
+        }
+    }
+}
+pub(crate) async fn save_file_inner(
+    state: &AppState,
+    user: &User,
+    id: &str,
+    body: Value,
+) -> Result<Value, AppError> {
     let path = required(&body, "path")?;
     let content = body["content"]
         .as_str()
@@ -741,9 +819,9 @@ pub(crate) async fn save_file(
         ));
     }
     let temporary = execute_input(
-        &state,
+        state,
         &user.id,
-        &id,
+        id,
         "tmp=$(mktemp /tmp/.multiplexity-save-XXXXXX) && chmod 600 \"$tmp\" && cat > \"$tmp\" && printf '%s' \"$tmp\"",
         Some(content.as_bytes().to_vec()),
     )
@@ -775,9 +853,9 @@ pub(crate) async fn save_file(
     };
     let q_temp = quote(&temporary);
     let result = execute_privileged(
-        &state,
+        state,
         &user.id,
-        &id,
+        id,
         &format!(
             "{backup_command}cat {q_temp} > {}{reload}; rc=$?; rm -f -- {q_temp}; exit $rc",
             quote(&path)
@@ -786,17 +864,15 @@ pub(crate) async fn save_file(
     .await;
     if result.is_err() {
         let _ = execute(
-            &state,
+            state,
             &user.id,
-            &id,
+            id,
             &format!("rm -f -- {q_temp}"),
         )
         .await;
     }
     result?;
-    Ok(Json(
-        json!({"success":true,"path":path,"backupPath":backup,"isSystemdUnit":path.ends_with(".service"),"size":content.len()}),
-    ))
+    Ok(json!({"success":true,"path":path,"backupPath":backup,"isSystemdUnit":path.ends_with(".service"),"size":content.len()}))
 }
 fn safe_segment(value: &str) -> Result<(), AppError> {
     if value.is_empty()

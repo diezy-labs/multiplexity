@@ -2,11 +2,12 @@ import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObje
 import Select from './Select';
 import ModelInput from './ModelInput';
 import ProviderBrandIcon from './ProviderBrandIcon';
-import { AppIcon, Button, ComposerModeChip, ComposerModeMenu } from './ui';
+import { AppIcon, Button, ComposerModeChip, ComposerModeMenu, ProviderLogo, SpaLink } from './ui';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type Effort, type Permission, type LogSource, type ChatAttachment } from '@/lib/ai/catalog';
 import { providerCapabilities } from '@/lib/ai/capabilities';
 import { enabledProvider } from '@/lib/ai/provider-settings';
 import { COMPOSER_MODES, type ComposerMenu, type ComposerMode, type ComposerModeOption } from '@/lib/ai/composer';
+import { LIBRARY_APPS } from '@/lib/library';
 
 export interface ChatComposerProps<T extends string = Exclude<ComposerMode, null>> {
   embedded?: boolean;
@@ -23,6 +24,7 @@ export interface ChatComposerProps<T extends string = Exclude<ComposerMode, null
   connections: Connection[];
   effort: Effort;
   permission: Permission;
+  activeProject?: { name: string; source_type: 'local' | 'ssh'; folder_path?: string } | null;
   busy: boolean;
   loading: boolean;
   attaching: boolean;
@@ -51,14 +53,36 @@ export interface ChatComposerProps<T extends string = Exclude<ComposerMode, null
   onStop: () => void;
 }
 
-const labels = {
+const labels: Record<Exclude<ComposerMenu, null>, string> = {
   add: 'Add to chat',
   source: 'Log sources',
   skills: 'Skills',
   commands: 'Diagnostics',
   artifacts: 'Artifacts',
   settings: 'AI Settings',
+  permission: 'Permissions',
+  effort: 'Effort & speed',
+  models: 'Select model',
 };
+
+const EFFORT_STOPS: readonly Effort[] = ['default', 'low', 'medium', 'high'];
+const EFFORT_LABELS: Record<Effort, string> = {
+  default: 'Default',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+};
+
+const PERMISSION_OPTIONS: readonly {
+  readonly id: Permission;
+  readonly label: string;
+  readonly description: string;
+  readonly icon: 'hand' | 'command-line' | 'warning';
+}[] = [
+  { id: 'read-only', label: 'Read only', description: 'Inspect logs and workspace files without writing', icon: 'hand' },
+  { id: 'ask', label: 'Ask for approval', description: 'Only ask before sensitive commands or edits', icon: 'command-line' },
+  { id: 'allow-all', label: 'Allow All', description: 'Follow active AI provider tools and auto-approve', icon: 'warning' },
+];
 
 export default function ChatComposer<T extends string = Exclude<ComposerMode, null>>(props: ChatComposerProps<T>) {
   const { draft, mode, menu, provider, model, busy, loading, inputRef, sources, attachments, skill, embedded, onMenu } = props;
@@ -220,30 +244,244 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
             />
           )}
           {menu === 'add' && (
-            <fieldset className="composer-menu-group">
-              <legend>Context</legend>
-              <button type="button" className="composer-menu-item" aria-label="Log sources" onClick={() => props.onMenu('source')}>
-                SSH Host / service / log file <kbd>@</kbd>
-              </button>
-              <button
-                type="button"
-                className="composer-menu-item"
-                aria-label="Attach files"
-                disabled={locked}
-                onClick={() => {
-                  close();
-                  fileRef.current?.click();
-                }}
-              >
-                Attach files
-              </button>
-              <button type="button" className="composer-menu-item" aria-label="Attach Artifact" onClick={props.onArtifacts}>
-                Attach Artifact
-              </button>
-              <button type="button" className="composer-menu-item" aria-label="Skills" onClick={() => props.onMenu('skills')}>
-                Select skill <kbd>/</kbd>
-              </button>
-            </fieldset>
+            <>
+              <fieldset className="composer-menu-group">
+                <legend>Add</legend>
+                <button
+                  type="button"
+                  className="composer-menu-item"
+                  aria-label="Attach files"
+                  disabled={locked}
+                  onClick={() => {
+                    close();
+                    fileRef.current?.click();
+                  }}
+                >
+                  <AppIcon name="attachment" size={14} />
+                  <span>Files and folders</span>
+                </button>
+                <button type="button" className="composer-menu-item" aria-label="Attach Artifact" onClick={props.onArtifacts}>
+                  <AppIcon name="file" size={14} />
+                  <span>Attach Artifact</span>
+                </button>
+                <button type="button" className="composer-menu-item" aria-label="Log sources" onClick={() => props.onMenu('source')}>
+                  <AppIcon name="command-line" size={14} />
+                  <span>Log sources / SSH host</span>
+                  <kbd>@</kbd>
+                </button>
+                <button type="button" className="composer-menu-item" aria-label="Skills" onClick={() => props.onMenu('skills')}>
+                  <AppIcon name="book" size={14} />
+                  <span>Skills</span>
+                  <kbd>/</kbd>
+                </button>
+              </fieldset>
+
+              <fieldset className="composer-menu-group">
+                <legend>Connected Apps &amp; Providers</legend>
+                <div className="max-h-44 overflow-y-auto space-y-0.5 pr-1">
+                  {LIBRARY_APPS.map(app => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      className="composer-menu-item"
+                      onClick={() => {
+                        props.onDraft((draft ? `${draft.trimEnd()} ` : '') + `@${app.id} `);
+                        close();
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      <ProviderLogo appId={app.id} fallbackIcon={app.icon} size={13} className="!h-5 !w-5 !rounded" />
+                      <span className="truncate font-medium">{app.name}</span>
+                      <span className="ml-auto truncate text-[11px] opacity-60 max-w-[11rem]">{app.description}</span>
+                    </button>
+                  ))}
+                  {availableProviders.map(conn => {
+                    const meta = PROVIDERS.find(entry => entry.id === conn.provider);
+                    return (
+                      <button
+                        key={conn.provider}
+                        type="button"
+                        className="composer-menu-item"
+                        onClick={() => {
+                          props.onProvider(conn.provider);
+                          close();
+                        }}
+                      >
+                        <ProviderBrandIcon provider={conn.provider} size={16} />
+                        <span className="truncate font-medium">{conn.profile?.label || meta?.name || conn.provider}</span>
+                        <span className="ml-auto text-[11px] opacity-60">AI Provider</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </>
+          )}
+          {menu === 'permission' && (
+            <div className="composer-settings space-y-2">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <span className="text-xs font-medium text-[var(--ui-text-muted)]">How should Multiplexity actions be approved?</span>
+                <SpaLink to="/settings?section=policies" className="text-xs underline underline-offset-2 text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]">Learn more</SpaLink>
+              </div>
+              <div className="space-y-1" role="radiogroup" aria-label="Permission">
+                {PERMISSION_OPTIONS.map(option => {
+                  const selected = props.permission === option.id;
+                  const fullTone = option.id === 'allow-all';
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      aria-label={option.label}
+                      disabled={locked}
+                      onClick={() => {
+                        props.onPermission(option.id);
+                        close();
+                      }}
+                      className="composer-menu-item items-start py-2"
+                      data-selected={selected ? 'true' : undefined}
+                    >
+                      <AppIcon name={option.icon} size={15} className={`mt-0.5 flex-none ${fullTone && selected ? 'text-[#D97757]' : ''}`} />
+                      <span className="min-w-0 flex-1 text-left">
+                        <span className={`block text-xs font-semibold ${fullTone && selected ? 'text-[#D97757]' : ''}`}>{option.label}</span>
+                        <span className="block text-[11px] text-[var(--ui-text-muted)]">{option.description}</span>
+                      </span>
+                      {selected && <AppIcon name="check" size={14} className={fullTone ? 'text-[#D97757]' : 'text-[var(--ui-text)]'} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {menu === 'effort' && (
+            <div className="composer-settings space-y-3 p-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="ui-tip-wrap" data-tooltip={props.effort === 'high' ? 'High reasoning speed' : 'Toggle computing speed'}>
+                  <button
+                    type="button"
+                    aria-label="Computing speed"
+                    disabled={locked || !supportsEffort(provider, model)}
+                    onClick={() => props.onEffort(props.effort === 'high' ? 'low' : 'high')}
+                    className={`chat-msg-icon-btn ${props.effort === 'high' ? 'text-[var(--custom-focus,#4682D5)] border-[var(--ui-border-strong)] bg-[var(--ui-hover)]' : ''}`}
+                  >
+                    <AppIcon name="lightning" size={14} />
+                  </button>
+                </span>
+                <div className="text-center">
+                  <div className="text-xs font-semibold text-[var(--custom-focus,#4682D5)]">
+                    {EFFORT_LABELS[capability.effort ? props.effort : 'default']}
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-0.5 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]"
+                    onClick={() => props.onMenu('models')}
+                  >
+                    <span>{model || 'Default model'}</span>
+                    <AppIcon name="caret-right-small" size={12} />
+                  </button>
+                </div>
+                <span className="ui-tip-wrap" data-tooltip="Reset effort">
+                  <button
+                    type="button"
+                    aria-label="Reset effort"
+                    disabled={locked || !supportsEffort(provider, model)}
+                    onClick={() => props.onEffort('default')}
+                    className="chat-msg-icon-btn"
+                  >
+                    <AppIcon name="reload" size={13} />
+                  </button>
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                <input
+                  type="range"
+                  aria-label="Effort"
+                  min={0}
+                  max={3}
+                  step={1}
+                  disabled={locked || !supportsEffort(provider, model)}
+                  value={Math.max(0, EFFORT_STOPS.indexOf(capability.effort ? props.effort : 'default'))}
+                  onChange={event => {
+                    const next = EFFORT_STOPS[Number(event.target.value)] ?? 'default';
+                    props.onEffort(next);
+                  }}
+                  className="composer-effort-slider"
+                />
+                <div className="flex justify-between text-[11px] text-[var(--ui-text-muted)]">
+                  {EFFORT_STOPS.map(stop => (
+                    <button
+                      key={stop}
+                      type="button"
+                      disabled={locked || !supportsEffort(provider, model)}
+                      onClick={() => props.onEffort(stop)}
+                      className={props.effort === stop ? 'font-semibold text-[var(--ui-text)]' : 'hover:text-[var(--ui-text)]'}
+                    >
+                      {EFFORT_LABELS[stop]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+          {menu === 'models' && (
+            <div className="composer-settings space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--ui-text-muted)]">Select model</span>
+                <button
+                  type="button"
+                  aria-label="Refresh model"
+                  title={props.loadingModels ? 'Loading models…' : 'Refresh model'}
+                  className="chat-msg-icon-btn"
+                  disabled={locked || !providerReady || props.loadingModels}
+                  onClick={props.onLoadModels}
+                >
+                  <AppIcon name="reload" size={13} className={props.loadingModels ? 'animate-spin' : ''} />
+                </button>
+              </div>
+              {availableProviders.length ? (
+                <div className="flex items-center gap-2">
+                  <ProviderBrandIcon provider={provider} size={16} />
+                  <Select
+                    aria-label="AI provider"
+                    value={providerReady ? provider : ''}
+                    onChange={event => props.onProvider(event.target.value as ProviderId)}
+                    disabled={locked}
+                    className="composer-provider flex-1"
+                  >
+                    {availableProviders.map(item => (
+                      <option value={item.provider} key={item.provider}>
+                        {item.profile?.label || PROVIDERS.find(entry => entry.id === item.provider)?.name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              ) : (
+                <SpaLink className="ui-button" to="/settings?section=ai">Configure AI Provider</SpaLink>
+              )}
+              <div className="max-h-48 overflow-y-auto space-y-0.5 pr-1">
+                {props.models.map(item => {
+                  const selected = model === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="composer-menu-item justify-between"
+                      data-selected={selected ? 'true' : undefined}
+                      onClick={() => {
+                        props.onModel(item.id);
+                        close();
+                      }}
+                    >
+                      <span className="truncate">{item.name || item.id}</span>
+                      {selected && <AppIcon name="check" size={14} />}
+                    </button>
+                  );
+                })}
+              </div>
+              <ModelInput value={model} models={props.models} onChange={props.onModel} disabled={locked || !providerReady} className="composer-model" />
+              {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
+            </div>
           )}
           {menu === 'settings' ? (
             <div className="composer-settings">
@@ -252,49 +490,11 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                   ? 'Configuration saved; model availability is verified when sending.'
                   : 'Provider is not configured yet. Open Settings → AI.'}
               </p>
-              <label>
-                Effort
-                <Select
-                  aria-label="Effort"
-                  value={capability.effort ? props.effort : 'default'}
-                  disabled={locked || !supportsEffort(provider, model)}
-                  onChange={event => props.onEffort(event.target.value as Effort)}
-                  className="ui-field"
-                >
-                  <option value="default">Default</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </Select>
-              </label>
-              <label>
-                Permission
-                <Select
-                  aria-label="Permission"
-                  value={props.permission}
-                  disabled={locked}
-                  onChange={event => props.onPermission(event.target.value as Permission)}
-                  className="ui-field"
-                >
-                  <option value="read-only">Read only</option>
-                  <option value="ask">Ask</option>
-                  <option value="allow-all">Allow All</option>
-                </Select>
-              </label>
-              <p>Allow All follows the active AI provider tools and permissions.</p>
-              <p>{capability.images ? 'Image adapter enabled; vision depends on model.' : 'Image adapter unavailable.'}</p>
-              <Button
-                variant="primary"
-                aria-label="Save"
-                disabled={locked}
-                onClick={close}
-              >
-                Save
-              </Button>
+              <Button variant="primary" aria-label="Save" disabled={locked} onClick={close}>Save</Button>
               <p role="status">{props.modelMessage}</p>
             </div>
           ) : (
-            props.panel
+            menu !== 'permission' && menu !== 'effort' && menu !== 'models' ? props.panel : null
           )}
         </div>
       )}
@@ -363,11 +563,24 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
         }}
       />
 
+      {props.activeProject && (
+        <div className="mb-1 flex flex-wrap items-center gap-3 px-2 text-xs text-[var(--ui-text-muted)]">
+          <span className="inline-flex items-center gap-1.5">
+            <AppIcon name={props.activeProject.source_type === 'ssh' ? 'command-line' : 'computer'} size={13} />
+            <span>{props.activeProject.source_type === 'ssh' ? 'Terminal SSH' : 'This computer'}</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ui-text)]">
+            <AppIcon name="folder" size={13} />
+            <span>{props.activeProject.name}</span>
+          </span>
+        </div>
+      )}
+
       <div className="composer-toolbar">
         <button
           type="button"
           aria-label="Add to chat"
-          title="Modes and context"
+          title="Add context, apps, and providers"
           aria-haspopup="dialog"
           aria-expanded={menu === 'add'}
           aria-controls={menu === 'add' ? id + '-popup' : undefined}
@@ -384,36 +597,65 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
         >
           <AppIcon name="add" size={18} />
         </button>
-        <div className="composer-model-controls items-center">
-          <ProviderBrandIcon provider={provider} size={16} className="ml-1" />
-          {availableProviders.length ? <Select aria-label="AI provider" value={providerReady ? provider : ''} onChange={event => props.onProvider(event.target.value as ProviderId)} disabled={locked} className="composer-provider">
-            {availableProviders.map(item => <option value={item.provider} key={item.provider}>{item.profile?.label || PROVIDERS.find(entry => entry.id === item.provider)?.name}</option>)}
-          </Select> : <a className="ui-button" href="/settings?section=ai">Configure AI Provider</a>}
-          <ModelInput value={model} models={props.models} onChange={props.onModel} disabled={locked || !providerReady} className="composer-model" />
-          <button
-            type="button"
-            aria-label="Refresh model"
-            title={props.loadingModels ? 'Loading models…' : 'Refresh model'}
-            className="icon-action shrink-0"
-            disabled={locked || !providerReady || props.loadingModels}
-            onClick={props.onLoadModels}
-          >
-            <AppIcon name="reload" size={15} className={props.loadingModels ? 'animate-spin' : ''} />
-          </button>
-        </div>
+
         <button
           type="button"
-          aria-label="AI Settings"
-          title={`${props.permission} · effort ${capability.effort ? props.effort : 'default'}`}
+          aria-label="Permission"
           aria-haspopup="dialog"
-          aria-expanded={menu === 'settings'}
-          aria-controls={menu === 'settings' ? id + '-popup' : undefined}
-          className="icon-action"
+          aria-expanded={menu === 'permission'}
+          aria-controls={menu === 'permission' ? id + '-popup' : undefined}
+          data-tone={props.permission === 'allow-all' ? 'full' : undefined}
           disabled={locked}
-          onClick={event => toggle('settings', event)}
+          className="composer-pill"
+          onClick={event => toggle('permission', event)}
         >
-          <AppIcon name="settings" size={17} />
+          <AppIcon
+            name={PERMISSION_OPTIONS.find(item => item.id === props.permission)?.icon ?? 'hand'}
+            size={13}
+          />
+          <span>{PERMISSION_OPTIONS.find(item => item.id === props.permission)?.label ?? 'Read only'}</span>
         </button>
+
+        <div className="composer-model-controls ml-auto items-center gap-1">
+          <span className="ui-tip-wrap" data-tooltip="Computing speed & effort">
+            <button
+              type="button"
+              aria-label="Computing speed"
+              disabled={locked || !supportsEffort(provider, model)}
+              onClick={event => toggle('effort', event)}
+              className={`composer-pill !px-1.5 ${props.effort === 'high' ? 'text-[var(--custom-focus,#4682D5)]' : ''}`}
+            >
+              <AppIcon name="lightning" size={13} />
+            </button>
+          </span>
+          <button
+            type="button"
+            aria-label="Select model"
+            aria-haspopup="dialog"
+            aria-expanded={menu === 'models'}
+            aria-controls={menu === 'models' ? id + '-popup' : undefined}
+            disabled={locked || !providerReady}
+            className="composer-pill max-w-[11rem]"
+            onClick={event => toggle('models', event)}
+          >
+            <ProviderBrandIcon provider={provider} size={14} />
+            <span className="truncate text-[var(--ui-text)]">{model || 'Select model'}</span>
+            <AppIcon name="caret-down-small" size={12} />
+          </button>
+          <button
+            type="button"
+            aria-label="Effort"
+            aria-haspopup="dialog"
+            aria-expanded={menu === 'effort'}
+            aria-controls={menu === 'effort' ? id + '-popup' : undefined}
+            disabled={locked || !supportsEffort(provider, model)}
+            className="composer-pill"
+            onClick={event => toggle('effort', event)}
+          >
+            <span>{EFFORT_LABELS[capability.effort ? props.effort : 'default']}</span>
+          </button>
+        </div>
+
         {busy ? (
           <button type="button" className="composer-send" aria-label="Stop response" disabled={props.stopping} onClick={props.onStop}>
             <AppIcon name="stop-small" size={14} />

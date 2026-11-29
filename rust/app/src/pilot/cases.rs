@@ -356,19 +356,20 @@ pub async fn preview_ai_send(
         })
         .unwrap_or_default();
 
+    let redactor = super::policies::redactor(&state, &user.id);
     let mut evidence_refs = Vec::new();
     let mut payload_parts = Vec::new();
     if !message.is_empty() {
         payload_parts.push(format!(
             "[Pertanyaan/Instruksi Pengguna]\n{}",
-            super::policies::redact_for_user(&state, &user.id, &message)
+            redactor.redact(&message)
         ));
     }
     if !log_text.is_empty() {
         let bounded: String = log_text.chars().take(24_000).collect();
         payload_parts.push(format!(
             "[Log Teredaksi]\n{}",
-            super::policies::redact_for_user(&state, &user.id, &bounded)
+            redactor.redact(&bounded)
         ));
     }
     if !case_id.is_empty() {
@@ -384,11 +385,7 @@ pub async fn preview_ai_send(
                 "SELECT id,source_type,cluster_label,namespace_name,pod_name,source_time,redaction_status,content FROM evidence_items WHERE id=? AND case_id=? AND user_id=?",
                 &[json!(eid), json!(case_id), json!(user.id)],
             )? {
-                let text = super::policies::redact_for_user(
-                    &state,
-                    &user.id,
-                    item["content"].as_str().unwrap_or(""),
-                );
+                let text = redactor.redact(item["content"].as_str().unwrap_or(""));
                 evidence_refs.push(json!({
                     "id": item["id"],
                     "sourceType": item["source_type"],

@@ -132,6 +132,7 @@ pub async fn sources(
     sources: &[Value],
     diagnostic: &str,
 ) -> Result<Vec<Value>, AppError> {
+    let redactor = crate::pilot::policies::redactor(state, user);
     let mut output = Vec::new();
     for source in sources {
         if !valid_source(source) {
@@ -182,11 +183,7 @@ pub async fn sources(
             }
         ));
         evidence["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
-        evidence["content"] = json!(crate::pilot::policies::redact_for_user(
-            state,
-            user,
-            &content.chars().take(24000).collect::<String>()
-        ));
+        evidence["content"] = json!(redactor.redact(&content.chars().take(24000).collect::<String>()));
         output.push(evidence);
     }
     Ok(output)

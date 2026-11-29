@@ -64,8 +64,11 @@ function mockFetch(routes: Record<string, unknown>, onPatchSkill?: (body: Record
     if (url === '/api/policies') {
       return new Response(JSON.stringify({ allowedNonprodEnvs: ['dev', 'sit', 'uat'], maxAiPayloadChars: 32000 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
-    if (url === '/api/connectors' || url === '/api/mcp') {
-      return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (url === '/api/connectors') {
+      return new Response(JSON.stringify({ connectors: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (url === '/api/mcp') {
+      return new Response(JSON.stringify(routes.mcp ?? { servers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
@@ -191,5 +194,35 @@ describe('Library teardown directory & detail layout', () => {
     expect(nav.querySelectorAll('a').length).toBe(7);
     expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
     expect(screen.getByLabelText('Font size')).toBeTruthy();
+  });
+
+  it('renders /api/mcp servers and discovered tool counts on Library MCP detail view', async () => {
+    mockFetch({
+      apps: makeLibrarySnapshot(),
+      skills: { skills: [] },
+      mcp: {
+        servers: [
+          {
+            id: 'mcp-1',
+            label: 'Internal SAC MCP',
+            transport: 'http',
+            target: 'https://mcp.internal/rpc',
+            lastStatus: 'ok',
+            tools: [{ name: 'smoke_inspect', description: 'Inspect service' }],
+          },
+        ],
+      },
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/library?app=mcp']}>
+        <LibraryProvider><LibraryPage /></LibraryProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Discovered MCP Server Tools (1)')).toBeTruthy();
+    expect(screen.getAllByText('Internal SAC MCP').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('http · https://mcp.internal/rpc')).toBeTruthy();
+    expect(screen.getByText('1 tools')).toBeTruthy();
   });
 });

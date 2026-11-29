@@ -5,7 +5,7 @@ import IntegrationsSettings from '@/components/IntegrationsSettings';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import Select from '@/components/Select';
 import { useLibraryApps } from '@/components/LibraryProvider';
-import { AppIcon, Badge, Button, EmptyState, PanelTabs, ProviderLogo, Skeleton, Switch } from '@/components/ui';
+import { AppIcon, Badge, Button, EmptyState, PanelTabs, ProviderLogo, SecondaryShell, SecondarySidebar, Skeleton, Switch } from '@/components/ui';
 import {
   LIBRARY_APPS,
   appUrl,
@@ -144,8 +144,8 @@ export function LibraryApps({ settings = false }: { settings?: boolean }) {
               onChange={setCategoryFilter}
               tabs={[
                 { id: 'all', label: `All (${LIBRARY_APPS.length})` },
-                { id: 'Systems & Data', label: 'Systems & Data (5)' },
-                { id: 'Developer Tools', label: 'Developer Tools (6)' },
+                { id: 'Systems & Data', label: `Systems & Data (${LIBRARY_APPS.filter(i => i.category === 'Systems & Data').length})` },
+                { id: 'Developer Tools', label: `Developer Tools (${LIBRARY_APPS.filter(i => i.category === 'Developer Tools').length})` },
                 { id: 'ready', label: `Connected (${readyCount})` },
               ]}
             />
@@ -755,23 +755,37 @@ export default function LibraryPage() {
   const installed = data ? LIBRARY_APPS.filter(item => data.apps[item.id]?.ready) : [];
 
   return (
-    <div className="library-shell mx-auto max-w-6xl">
-      <nav aria-label="Library sections" className="library-nav">
-        <Link to="/library" aria-current={tab === 'apps' && !activeApp ? 'page' : undefined}><AppIcon name="tool" size={16} /> Apps</Link>
-        <Link to="/library?section=skills" aria-current={tab === 'skills' ? 'page' : undefined}><AppIcon name="book" size={16} /> Skills</Link>
-        {installed.length > 0 && (
-          <div className="library-nav-installed" aria-label="Installed apps">
-            <span className="library-nav-heading">Installed</span>
-            {installed.map(item => (
-              <Link key={item.id} to={appUrl(item)} aria-current={activeApp === item.id ? 'page' : undefined}>
-                <ProviderLogo appId={item.id} fallbackIcon={item.icon} size={14} className="!h-6 !w-6 !rounded-md" />
-                <span className="truncate text-sm">{item.name}</span>
-              </Link>
-            ))}
-          </div>
-        )}
-      </nav>
+    <SecondaryShell
+      className="max-w-6xl"
+      sidebar={(
+        <SecondarySidebar
+          ariaLabel="Library sections"
+          items={[
+            { id: 'apps', label: 'Apps', icon: 'tool', to: '/library', active: tab === 'apps' && !activeApp },
+            { id: 'skills', label: 'Skills', icon: 'book', to: '/library?section=skills', active: tab === 'skills' },
+          ]}
+        >
+          {installed.length > 0 && (
+            <div className="library-nav-installed" aria-label="Installed apps">
+              <span className="secondary-nav-heading">Installed</span>
+              {installed.map(item => (
+                <Link
+                  key={item.id}
+                  to={appUrl(item)}
+                  className="secondary-nav-item"
+                  aria-current={activeApp === item.id ? 'page' : undefined}
+                  data-selected={activeApp === item.id ? 'true' : undefined}
+                >
+                  <ProviderLogo appId={item.id} fallbackIcon={item.icon} size={14} className="!h-6 !w-6 !rounded-md" />
+                  <span className="truncate text-sm">{item.name}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+        </SecondarySidebar>
+      )}
+    >
       {tab === 'skills' ? <LibrarySkills /> : <LibraryApps />}
-    </div>
+    </SecondaryShell>
   );
 }

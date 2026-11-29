@@ -139,15 +139,58 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
 }
 
 /**
- * Renders JSON with syntax highlighting using CSS classes.
+ * Renders JSON with syntax highlighting using pure React elements (no raw HTML injection).
  */
 function JsonHighlight({ json }: { json: string }) {
-  const highlighted = json
-    .replace(/"([^"]+)"(?=\s*:)/g, '<span class="text-cyan-400">"$1"</span>') // keys
-    .replace(/:\s*"([^"]*)"(,?)/g, ': <span class="text-green-400">"$1"</span>$2') // string values
-    .replace(/:\s*(\d+\.?\d*)(,?)/g, ': <span class="text-yellow-400">$1</span>$2') // numbers
-    .replace(/:\s*(true|false)(,?)/g, ': <span class="text-purple-400">$1</span>$2') // booleans
-    .replace(/:\s*(null)(,?)/g, ': <span class="text-[var(--ui-text-muted)]">$1</span>$2'); // null
+  const tokenPattern =
+    /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
 
-  return <code dangerouslySetInnerHTML={{ __html: highlighted }} />;
+  while ((match = tokenPattern.exec(json)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(json.slice(lastIndex, match.index));
+    }
+    const [full, strLit, colon, boolOrNull, numLit] = match;
+    if (strLit !== undefined) {
+      if (colon !== undefined) {
+        parts.push(
+          <span key={key++} className="text-cyan-400">
+            {strLit}
+          </span>
+        );
+        parts.push(colon);
+      } else {
+        parts.push(
+          <span key={key++} className="text-green-400">
+            {strLit}
+          </span>
+        );
+      }
+    } else if (boolOrNull !== undefined) {
+      const cls =
+        boolOrNull === 'null' ? 'text-[var(--ui-text-muted)]' : 'text-purple-400';
+      parts.push(
+        <span key={key++} className={cls}>
+          {boolOrNull}
+        </span>
+      );
+    } else if (numLit !== undefined) {
+      parts.push(
+        <span key={key++} className="text-yellow-400">
+          {numLit}
+        </span>
+      );
+    } else {
+      parts.push(full);
+    }
+    lastIndex = tokenPattern.lastIndex;
+  }
+  if (lastIndex < json.length) {
+    parts.push(json.slice(lastIndex));
+  }
+
+  return <code>{parts}</code>;
 }

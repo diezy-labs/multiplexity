@@ -174,11 +174,7 @@ pub async fn save_mcp(
             "Label, Streamable HTTP transport, and valid http/https target URL are required.",
         ));
     }
-    let parsed =
-        url::Url::parse(target).map_err(|_| AppError::bad_request("Invalid MCP URL."))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(AppError::bad_request("MCP URL must use http or https."));
-    }
+    let target = crate::integrations::valid_url(target)?;
     let insecure = body.get("insecureTls").and_then(Value::as_bool).unwrap_or(false);
     let ca_pem = body.get("caPem").and_then(Value::as_str).unwrap_or("").trim();
     let _ = crate::tls_client(insecure, ca_pem)?;
@@ -341,9 +337,9 @@ pub async fn call_mcp_tool(
     }
     let probed_tools: Value = serde_json::from_str(row["tools_json"].as_str().unwrap_or("[]"))
         .unwrap_or_else(|_| json!([]));
-    if let Some(arr) = probed_tools.as_array()
-        && !arr.is_empty()
-        && !arr.iter().any(|t| t["name"].as_str() == Some(tool_name))
+    if !probed_tools
+        .as_array()
+        .is_some_and(|arr| arr.iter().any(|t| t["name"].as_str() == Some(tool_name)))
     {
         return Err(AppError::bad_request(
             "Requested MCP tool was not discovered during server probe.",

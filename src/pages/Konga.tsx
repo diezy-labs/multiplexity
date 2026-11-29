@@ -7,6 +7,7 @@ import { executeOpsAction, openExternalUrl, requestOpsPreview, type OpsPreviewRe
 import { useCallback, useEffect, useState } from 'react';
 import Select from '@/components/Select';
 import Dialog from '@/components/Dialog';
+import OpsPreviewDialog from '@/components/OpsPreviewDialog';
 import { AppIcon, Button, Card, Checkbox, EmptyState, PanelTabs, Skeleton, useSnackbar } from '@/components/ui';
 type Entity = 'services' | 'routes';
 interface Item { id: string; name?: string; protocol?: string; host?: string; port?: number; path?: string; paths?: string[]; hosts?: string[]; strip_path?: boolean; preserve_host?: boolean; service?: {id:string} }
@@ -100,23 +101,14 @@ export default function KongaPage() {
     {offset && <Button disabled={busy} onClick={()=>void run(async()=>{const data=await read(entity,offset);setItems(previous=>[...previous,...data.data]);setOffset(data.offset);})}>Load more</Button>}
     {editing && <Dialog title={`${id ? 'Edit' : 'Add'} ${entity === 'services' ? 'service' : 'route'}`} onClose={()=>{if(!busy)setEditing(false);}}><form onSubmit={event=>{event.preventDefault();void run(save);}} className="space-y-4"><label className="block text-sm">Name<input aria-label="Gateway name" required value={name} onChange={event=>setName(event.target.value)} className={`${field} mt-1`} /></label>{entity === 'services' ? <label className="block text-sm">Upstream URL<input aria-label="Upstream URL" type="url" required value={upstream} onChange={event=>setUpstream(event.target.value)} className={`${field} mt-1`} placeholder="http://host:port" /></label> : <><label className="block text-sm">Service<Select aria-label="Route service" value={serviceId} onChange={event=>setServiceId(event.target.value)} className={`${field} mt-1`} required><option value="">Select service</option>{services.map(service=><option key={service.id} value={service.id}>{service.name || service.id}</option>)}</Select></label><label className="block text-sm">Paths<textarea aria-label="Route paths" value={paths} onChange={event=>setPaths(event.target.value)} className={`${field} ui-textarea mt-1`} placeholder="/api/example" /></label><label className="block text-sm">Hosts<textarea aria-label="Route hosts" value={hosts} onChange={event=>setHosts(event.target.value)} className={`${field} ui-textarea mt-1`} placeholder="api.example.com" /></label><div className="flex gap-4 text-xs"><Checkbox size="sm" checked={stripPath} onCheckedChange={setStripPath} label="Strip path" /><Checkbox size="sm" checked={preserveHost} onCheckedChange={setPreserveHost} label="Preserve host" /></div></>}{message && <p role="alert" className="text-sm text-[var(--ui-danger-fg)]">{message}</p>}<Button variant="primary" type="submit" disabled={busy}>{busy ? 'Preparing Preview…' : 'Preview Change'}</Button></form></Dialog>}
     {opsPreview && (
-      <Dialog title="Confirm Gateway Mutation" onClose={() => { if (!busy) setOpsPreview(null); }}>
-        <div className="space-y-3 text-xs">
-          <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
-            <div className="font-semibold flex items-center gap-1.5"><AppIcon name="warning" size={14} /> Preview ({opsPreview.preview.kind}: {opsPreview.preview.target})</div>
-            <div>{opsPreview.preview.impact}</div>
-          </div>
-          {opsPreview.preview.diffPreview && (
-            <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">{opsPreview.preview.diffPreview}</pre>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" onClick={() => setOpsPreview(null)} disabled={busy}>Cancel</Button>
-            <Button type="button" variant={opsPreview.request.method === 'DELETE' ? 'danger' : 'primary'} onClick={() => void executePreviewedMutation()} disabled={busy}>
-              {busy ? 'Executing…' : 'Confirm & Execute'}
-            </Button>
-          </div>
-        </div>
-      </Dialog>
+      <OpsPreviewDialog
+        title="Confirm Gateway Mutation"
+        preview={opsPreview.preview}
+        method={opsPreview.request.method}
+        busy={busy}
+        onConfirm={() => void executePreviewedMutation()}
+        onClose={() => setOpsPreview(null)}
+      />
     )}
   </div>;
 }

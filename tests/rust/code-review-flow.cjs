@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
 
 const button = label => "[...document.querySelectorAll('button')].find(el => el.getClientRects().length && el.textContent.trim() === " + JSON.stringify(label) + ')';
 const text = (value, scope = 'document.body') => scope + '?.innerText.includes(' + JSON.stringify(value) + ')';
@@ -132,7 +133,7 @@ async function verifyCodeReview(evaluate, { capture, resize } = {}) {
 
 async function verifyLibrary(evaluate, { capture } = {}) {
   const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
-  const sidebar = id => query('nav[aria-label="Main navigation"] a[title="' + id + '"]');
+  const sidebar = id => query('aside a[title="' + id + '"]');
   await click(evaluate, sidebar('Library'), 'Library nav');
   await waitFor(evaluate, text('Connect apps and choose') + ' && ' + text('Terminal SSH') + ' && ' + text('Confluent'), 'independent apps');
   if (capture) { await evaluate(painted); await capture('apps'); }
@@ -167,6 +168,48 @@ async function verifyLibrary(evaluate, { capture } = {}) {
   await waitFor(evaluate, 'Boolean(document.querySelector("dialog[open]"))', 'skill deletion confirmation');
   await click(evaluate, button('Continue'), 'delete fixture skill');
   await waitFor(evaluate, "location.search === '?section=skills' && !document.querySelector('dialog[open]')", 'skill catalog after deletion');
+
+  // Verify GET /api/mcp aligns with Library MCP app rendering
+  const mcpServer = createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const rpc = raw ? JSON.parse(raw) : {};
+      if (rpc.method === 'initialize') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'mcp-session-id': 'lib-mcp-1' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { protocolVersion: '2025-11-25' } }));
+      } else if (rpc.method === 'notifications/initialized') {
+        res.writeHead(202).end();
+      } else if (rpc.method === 'tools/list') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [{ name: 'smoke_inspect', description: 'Inspect service' }] } }));
+      } else {
+        res.writeHead(400).end('{}');
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    mcpServer.once('error', reject);
+    mcpServer.listen(0, '127.0.0.1', resolve);
+  });
+  let createdMcpId = '';
+  try {
+    const mcpUrl = `http://127.0.0.1:${mcpServer.address().port}/mcp`;
+    const saved = await evaluate(`fetch('/api/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: 'Smoke MCP', transport: 'http', target: ${JSON.stringify(mcpUrl)} }) }).then(r => r.json())`);
+    createdMcpId = saved.server?.id || '';
+    assert.ok(createdMcpId);
+    const probed = await evaluate(`fetch('/api/mcp/' + ${JSON.stringify(createdMcpId)} + '/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json())`);
+    assert.equal(probed.tools?.length, 1);
+    const apiMcp = await evaluate("fetch('/api/mcp').then(r => r.json())");
+    assert.equal(apiMcp.servers?.find(s => s.id === createdMcpId)?.tools?.length, 1);
+    await evaluate("location.assign('/library?app=mcp'); true").catch(() => {});
+    await waitFor(evaluate, "document.body.textContent.includes('Discovered MCP Server Tools (1)') && document.body.textContent.includes('Smoke MCP') && document.body.textContent.includes('1 tools')", 'Library renders /api/mcp servers and tools');
+  } finally {
+    if (createdMcpId) {
+      await evaluate(`fetch('/api/mcp/' + ${JSON.stringify(createdMcpId)}, { method: 'DELETE' })`).catch(() => {});
+    }
+    await new Promise(resolve => mcpServer.close(resolve));
+  }
 }
 
 module.exports = { loginFixture, verifyCodeReview, verifyLibrary, waitFor, painted };

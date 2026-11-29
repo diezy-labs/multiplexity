@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-fn run_git(repo: &Path, args: &[&str]) -> Result<String, AppError> {
+pub(crate) fn run_git(repo: &Path, args: &[&str]) -> Result<String, AppError> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -23,7 +23,7 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<String, AppError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn validate_repo_root(raw_path: &str) -> Result<PathBuf, AppError> {
+pub(crate) fn validate_repo_root(raw_path: &str) -> Result<PathBuf, AppError> {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return Err(AppError::bad_request("Git checkout path is required."));
@@ -241,8 +241,15 @@ pub async fn apply_patch(
         let root = validate_repo_root(&raw)?;
         let (head, files) = validate_patches(&root, &body)?;
         let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(files.len());
-        for (_, full, _) in &files {
+        let mut modified_paths = Vec::new();
+        let mut created_paths = Vec::new();
+        for (rel, full, _) in &files {
             let prev = std::fs::read(full).ok();
+            if prev.is_some() {
+                modified_paths.push(rel.clone());
+            } else {
+                created_paths.push(rel.clone());
+            }
             backups.push((full.clone(), prev));
         }
         for (_, full, content) in &files {
@@ -259,7 +266,7 @@ pub async fn apply_patch(
         }
         let paths: Vec<&str> = files.iter().map(|(rel, _, _)| rel.as_str()).collect();
         let diff = run_git(&root, &["diff", "--"])?;
-        let undo = format!("git checkout -- {}", paths.join(" "));
+        let undo = format_undo_command(&modified_paths, &created_paths);
         Ok(Json(json!({
             "repoPath": root.to_string_lossy(),
             "head": head,
@@ -293,8 +300,13 @@ pub async fn undo_patch(
             let rel = entry
                 .as_str()
                 .ok_or_else(|| AppError::bad_request("Invalid path."))?;
-            let _ = resolve_safe_file(&root, rel)?;
-            let _ = run_git(&root, &["checkout", "--", rel])?;
+            let full = resolve_safe_file(&root, rel)?;
+            if run_git(&root, &["ls-files", "--error-unmatch", rel]).is_ok() {
+                let _ = run_git(&root, &["checkout", "--", rel])?;
+            } else if full.is_file() {
+                std::fs::remove_file(&full)
+                    .map_err(|_| AppError::internal("Failed to remove newly created file."))?;
+            }
             restored.push(rel.to_owned());
         }
         Ok(Json(json!({ "restored": restored })))
@@ -316,13 +328,39 @@ fn rollback_backups(backups: &[(PathBuf, Option<Vec<u8>>)]) {
     }
 }
 
-fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<Vec<String>, AppError> {
+fn clean_diff_path(raw: &str, strip_prefix: bool) -> String {
+    let without_ts = raw.split('\t').next().unwrap_or(raw).trim();
+    let unquoted = if without_ts.starts_with('"') && without_ts.ends_with('"') && without_ts.len() >= 2 {
+        without_ts[1..without_ts.len() - 1]
+            .replace("\\\\", "\\")
+            .replace("\\\"", "\"")
+    } else {
+        without_ts.to_owned()
+    };
+    if strip_prefix {
+        unquoted
+            .strip_prefix("a/")
+            .or_else(|| unquoted.strip_prefix("b/"))
+            .unwrap_or(&unquoted)
+            .to_owned()
+    } else {
+        unquoted
+    }
+}
+
+fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<(Vec<String>, Vec<String>), AppError> {
     if diff_text.trim().is_empty() || diff_text.len() > 2 * 1024 * 1024 {
         return Err(AppError::bad_request("Unified diff is empty or too large."));
     }
     let mut paths = Vec::new();
+    let mut created = Vec::new();
+    let mut prev_dev_null = false;
     for line in diff_text.lines() {
-        if line.starts_with("new file mode 120000") || line.starts_with("index ") && line.contains(" 120000") {
+        if line.starts_with("new file mode 120000")
+            || line.starts_with("new mode 120000")
+            || line.starts_with("old mode 120000")
+            || (line.starts_with("index ") && line.split_whitespace().last() == Some("120000"))
+        {
             return Err(AppError::bad_request("Symlink creation in unified diff is rejected."));
         }
         if let Some(rest) = line
@@ -331,26 +369,42 @@ fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<Vec<String>, AppE
             .or_else(|| line.strip_prefix("copy from "))
             .or_else(|| line.strip_prefix("copy to "))
         {
-            let rel = rest.trim();
-            let _ = resolve_safe_file(root, rel)?;
-            if !paths.iter().any(|p| p == rel) {
-                paths.push(rel.to_owned());
+            prev_dev_null = false;
+            let rel = clean_diff_path(rest, false);
+            let _ = resolve_safe_file(root, &rel)?;
+            if !paths.iter().any(|p| p == &rel) {
+                paths.push(rel);
             }
             continue;
         }
-        if let Some(rest) = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- ")) {
-            let trimmed = rest.trim();
-            if trimmed == "/dev/null" {
+        if let Some(rest) = line.strip_prefix("--- ") {
+            let trimmed = rest.split('\t').next().unwrap_or(rest).trim();
+            prev_dev_null = trimmed == "/dev/null";
+            if prev_dev_null {
                 continue;
             }
-            let rel = trimmed
-                .strip_prefix("a/")
-                .or_else(|| trimmed.strip_prefix("b/"))
-                .unwrap_or(trimmed);
-            let _ = resolve_safe_file(root, rel)?;
-            if !paths.iter().any(|p| p == rel) {
-                paths.push(rel.to_owned());
+            let rel = clean_diff_path(rest, true);
+            let _ = resolve_safe_file(root, &rel)?;
+            if !paths.iter().any(|p| p == &rel) {
+                paths.push(rel);
             }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("+++ ") {
+            let trimmed = rest.split('\t').next().unwrap_or(rest).trim();
+            if trimmed == "/dev/null" {
+                prev_dev_null = false;
+                continue;
+            }
+            let rel = clean_diff_path(rest, true);
+            let _ = resolve_safe_file(root, &rel)?;
+            if prev_dev_null && !created.iter().any(|p| p == &rel) {
+                created.push(rel.clone());
+            }
+            if !paths.iter().any(|p| p == &rel) {
+                paths.push(rel);
+            }
+            prev_dev_null = false;
         }
     }
     if paths.is_empty() {
@@ -358,7 +412,7 @@ fn validate_diff_paths(root: &Path, diff_text: &str) -> Result<Vec<String>, AppE
             "Unified diff does not contain any valid target files.",
         ));
     }
-    Ok(paths)
+    Ok((paths, created))
 }
 
 struct WorktreeGuard {
@@ -373,12 +427,29 @@ impl Drop for WorktreeGuard {
     }
 }
 
-fn format_undo_command(paths: &[String]) -> String {
-    let quoted: Vec<String> = paths
-        .iter()
-        .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
-        .collect();
-    format!("git checkout -- {}", quoted.join(" "))
+fn shell_quote(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
+    {
+        value.to_owned()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+pub(crate) fn format_undo_command(modified: &[String], created: &[String]) -> String {
+    let mut parts = Vec::new();
+    if !modified.is_empty() {
+        let quoted: Vec<String> = modified.iter().map(|p| shell_quote(p)).collect();
+        parts.push(format!("git checkout -- {}", quoted.join(" ")));
+    }
+    if !created.is_empty() {
+        let quoted: Vec<String> = created.iter().map(|p| shell_quote(p)).collect();
+        parts.push(format!("rm -f -- {}", quoted.join(" ")));
+    }
+    parts.join(" && ")
 }
 
 fn run_git_with_stdin(repo: &Path, args: &[&str], stdin_bytes: &[u8]) -> Result<String, AppError> {
@@ -458,7 +529,7 @@ pub async fn worktree_check(
                 format!("Stale patch: current HEAD is {head}, expected {expected_head}."),
             ));
         }
-        let touched = validate_diff_paths(&root, &diff_for_validate)?;
+        let (touched, _) = validate_diff_paths(&root, &diff_for_validate)?;
         let wt_path = std::env::temp_dir().join(format!("multiplexity-wt-{}", uuid::Uuid::new_v4()));
         let wt_str = wt_path.to_string_lossy().to_string();
         run_git(&root, &["worktree", "add", "--detach", &wt_str, "HEAD"])?;
@@ -565,11 +636,16 @@ pub async fn apply_diff(
                 format!("Stale patch: current HEAD is {head}, expected {expected_head}."),
             ));
         }
-        let touched = validate_diff_paths(&root, &diff_text)?;
+        let (touched, created) = validate_diff_paths(&root, &diff_text)?;
         run_git_with_stdin(&root, &["apply", "--check", "-"], diff_text.as_bytes())?;
         run_git_with_stdin(&root, &["apply", "-"], diff_text.as_bytes())?;
         let actual_diff = run_git(&root, &["diff", "--"])?;
-        let undo_cmd = format_undo_command(&touched);
+        let modified: Vec<String> = touched
+            .iter()
+            .filter(|p| !created.contains(p))
+            .cloned()
+            .collect();
+        let undo_cmd = format_undo_command(&modified, &created);
         Ok(Json(json!({
             "repoPath": root.to_string_lossy(),
             "head": head,

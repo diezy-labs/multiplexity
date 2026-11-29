@@ -47,18 +47,36 @@ pub fn load_policy(state: &AppState, user_id: &str) -> Result<Value, AppError> {
     }))
 }
 
-pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
-    let mut output = redact(input);
+pub struct UserRedactor {
+    custom: Vec<Regex>,
+}
+
+impl UserRedactor {
+    pub fn redact(&self, input: &str) -> String {
+        let mut output = redact(input);
+        for re in &self.custom {
+            output = re.replace_all(&output, "[REDACTED]").into_owned();
+        }
+        output
+    }
+}
+
+pub fn redactor(state: &AppState, user_id: &str) -> UserRedactor {
+    let mut custom = Vec::new();
     if let Ok(policy) = load_policy(state, user_id)
         && let Some(patterns) = policy["customRedactionPatterns"].as_array()
     {
         for pat in patterns.iter().filter_map(Value::as_str).take(20) {
             if let Ok(re) = Regex::new(pat) {
-                output = re.replace_all(&output, "[REDACTED]").into_owned();
+                custom.push(re);
             }
         }
     }
-    output
+    UserRedactor { custom }
+}
+
+pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
+    redactor(state, user_id).redact(input)
 }
 
 fn is_blocked_prod_env(env: &str) -> bool {

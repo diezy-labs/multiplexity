@@ -1,10 +1,10 @@
 mod cli;
 pub mod context;
-mod history;
+pub(crate) mod history;
 mod probe;
 mod process;
 use probe::probe_connection;
-mod provider;
+pub(crate) mod provider;
 pub mod settings;
 #[cfg(test)]
 mod tests;
@@ -44,11 +44,19 @@ pub fn router() -> Router<AppState> {
         .route("/api/ai/connect", post(connect))
         .route("/api/ai/models", get(models))
         .route(
+            "/api/ai/projects",
+            get(projects)
+                .post(create_project)
+                .delete(delete_project),
+        )
+        .route(
             "/api/ai/conversations",
             get(conversations)
                 .post(create_conversation)
-                .patch(update_conversation),
+                .patch(update_conversation)
+                .delete(delete_conversation),
         )
+        .route("/api/ai/conversations/fork", post(fork_conversation))
         .route(
             "/api/ai/chat",
             get(chat_history).post(chat).delete(clear_history),
@@ -71,13 +79,13 @@ fn busy(state: &AppState, user: &str) -> Result<bool, AppError> {
         .map_err(|_| AppError::internal("Operation lock unavailable"))?
         .contains_key(&operation_key(state, user)))
 }
-struct Operation {
+pub(crate) struct Operation {
     key: String,
     id: String,
-    cancel: CancellationToken,
+    pub(crate) cancel: CancellationToken,
 }
 impl Operation {
-    fn begin(state: &AppState, user: &str) -> Result<Self, AppError> {
+    pub(crate) fn begin(state: &AppState, user: &str) -> Result<Self, AppError> {
         let mut map = operations()
             .lock()
             .map_err(|_| AppError::internal("Operation lock unavailable"))?;
@@ -99,6 +107,23 @@ impl Operation {
         map.insert(key.clone(), (id.clone(), cancel.clone()));
         Ok(Self { key, id, cancel })
     }
+}
+pub(crate) fn cancel_scope(state: &AppState, scope: &str) -> bool {
+    let key = operation_key(state, scope);
+    if let Ok(map) = operations().lock()
+        && let Some((_, token)) = map.get(&key)
+    {
+        token.cancel();
+        return true;
+    }
+    false
+}
+pub(crate) fn count_scope_prefix(state: &AppState, prefix: &str) -> usize {
+    let full_prefix = operation_key(state, prefix);
+    operations()
+        .lock()
+        .map(|map| map.keys().filter(|k| k.starts_with(&full_prefix)).count())
+        .unwrap_or(0)
 }
 impl Drop for Operation {
     fn drop(&mut self) {
@@ -290,21 +315,115 @@ async fn models(
     });
     Ok(Json(json!({"models":models})))
 }
+async fn projects(State(state): State<AppState>, Extension(user): Extension<User>) -> ApiResult {
+    Ok(Json(json!({
+        "projects": state.db.query(
+            "SELECT id,name,source_type,folder_path,vm_id,created_at,updated_at FROM ai_projects WHERE user_id=? ORDER BY updated_at DESC,rowid DESC",
+            &[json!(user.id)],
+        )?
+    })))
+}
+async fn create_project(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let name = body["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 80)
+        .ok_or_else(|| AppError::bad_request("Invalid project name."))?;
+    let source_type = body["sourceType"].as_str().unwrap_or("local");
+    if !matches!(source_type, "local" | "ssh") {
+        return Err(AppError::bad_request("Invalid source type."));
+    }
+    let folder_path = body["folderPath"].as_str().unwrap_or("").trim();
+    if folder_path.len() > 512
+        || folder_path.contains('\0')
+        || folder_path.split(['/', '\\']).any(|seg| seg == "..")
+        || (source_type == "local" && folder_path.is_empty())
+    {
+        return Err(AppError::bad_request("Invalid source folder path."));
+    }
+    let vm_id = body["vmId"].as_str().unwrap_or("").trim();
+    if source_type == "ssh" {
+        if vm_id.is_empty() {
+            return Err(AppError::bad_request("Select an SSH Terminal host."));
+        }
+        let vm_exists = state.db.one(
+            "SELECT id FROM vms WHERE id=? AND (user_id=? OR user_id='')",
+            &[json!(vm_id), json!(user.id)],
+        )?;
+        if vm_exists.is_none() {
+            return Err(AppError::not_found("SSH host not found."));
+        }
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+    state.db.execute(
+        "INSERT INTO ai_projects(id,user_id,name,source_type,folder_path,vm_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        &[json!(id), json!(user.id), json!(name), json!(source_type), json!(folder_path), json!(vm_id), json!(now), json!(now)],
+    )?;
+    let created = state.db.one(
+        "SELECT id,name,source_type,folder_path,vm_id,created_at,updated_at FROM ai_projects WHERE id=? AND user_id=?",
+        &[json!(id), json!(user.id)],
+    )?;
+    Ok((StatusCode::CREATED, Json(json!({ "project": created }))))
+}
+async fn delete_project(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let id = query
+        .get("id")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad_request("Missing project id."))?;
+    state.db.execute(
+        "UPDATE ai_conversations SET project_id='' WHERE user_id=? AND project_id=?",
+        &[json!(user.id), json!(id)],
+    )?;
+    state.db.execute(
+        "DELETE FROM ai_projects WHERE id=? AND user_id=?",
+        &[json!(id), json!(user.id)],
+    )?;
+    Ok(Json(json!({ "success": true })))
+}
 async fn conversations(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
 ) -> ApiResult {
     Ok(Json(
-        json!({"conversations":state.db.query("SELECT id,title,archived,updated_at FROM ai_conversations WHERE user_id=? ORDER BY updated_at DESC,rowid DESC",&[json!(user.id)])?}),
+        json!({"conversations":state.db.query("SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? ORDER BY pinned DESC,updated_at DESC,rowid DESC",&[json!(user.id)])?}),
     ))
 }
 async fn create_conversation(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
+    body: Option<Json<Value>>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
+    let payload = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    let title = payload["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.chars().count() <= 120)
+        .unwrap_or("New chat");
+    let project_id = payload["projectId"].as_str().unwrap_or("").trim();
+    if !project_id.is_empty()
+        && state
+            .db
+            .one(
+                "SELECT id FROM ai_projects WHERE id=? AND user_id=?",
+                &[json!(project_id), json!(user.id)],
+            )?
+            .is_none()
+    {
+        return Err(AppError::not_found("Project not found."));
+    }
     Ok((
         StatusCode::CREATED,
-        Json(json!({"conversation":history::create(&state,&user.id,"New chat")?})),
+        Json(json!({"conversation":history::create_in_project(&state,&user.id,title,project_id)?})),
     ))
 }
 async fn update_conversation(
@@ -325,13 +444,29 @@ async fn update_conversation(
         v.as_str()
             .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 120)
     }) || body.get("archived").is_some_and(|v| !v.is_boolean())
+        || body.get("pinned").is_some_and(|v| !v.is_boolean())
+        || body
+            .get("projectId")
+            .is_some_and(|v| v.as_str().is_none_or(|s| s.len() > 80))
     {
         return Err(AppError::bad_request("Invalid conversation."));
+    }
+    if let Some(proj) = body.get("projectId").and_then(Value::as_str)
+        && !proj.trim().is_empty()
+        && state
+            .db
+            .one(
+                "SELECT id FROM ai_projects WHERE id=? AND user_id=?",
+                &[json!(proj.trim()), json!(user.id)],
+            )?
+            .is_none()
+    {
+        return Err(AppError::not_found("Project not found."));
     }
     let item = history::conversation(&state, &user.id, Some(id))?
         .ok_or_else(|| AppError::not_found("Conversation not found."))?;
     state.db.execute(
-        "UPDATE ai_conversations SET title=?,archived=?,updated_at=? WHERE id=? AND user_id=?",
+        "UPDATE ai_conversations SET title=?,archived=?,pinned=?,project_id=?,updated_at=? WHERE id=? AND user_id=?",
         &[
             json!(
                 body["title"]
@@ -345,6 +480,18 @@ async fn update_conversation(
                     .map(i64::from)
                     .unwrap_or_else(|| item["archived"].as_i64().unwrap_or(0))
             ),
+            json!(
+                body["pinned"]
+                    .as_bool()
+                    .map(i64::from)
+                    .unwrap_or_else(|| item["pinned"].as_i64().unwrap_or(0))
+            ),
+            json!(
+                body.get("projectId")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or_else(|| text(&item, "project_id"))
+            ),
             json!(chrono::Utc::now().to_rfc3339()),
             json!(id),
             json!(user.id),
@@ -352,6 +499,49 @@ async fn update_conversation(
     )?;
     Ok(Json(
         json!({"conversation":history::conversation(&state,&user.id,Some(id))?}),
+    ))
+}
+async fn delete_conversation(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    if busy(&state, &user.id)? {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "Stop the active response first.",
+        ));
+    }
+    let id = query
+        .get("id")
+        .or_else(|| query.get("conversation"))
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad_request("Missing conversation id."))?;
+    history::conversation(&state, &user.id, Some(id))?
+        .ok_or_else(|| AppError::not_found("Conversation not found."))?;
+    state.db.execute(
+        "DELETE FROM ai_chat_messages WHERE user_id=? AND conversation_id=?",
+        &[json!(user.id), json!(id)],
+    )?;
+    state.db.execute(
+        "DELETE FROM ai_conversations WHERE user_id=? AND id=?",
+        &[json!(user.id), json!(id)],
+    )?;
+    Ok(Json(json!({ "success": true })))
+}
+async fn fork_conversation(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let id = body["id"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::bad_request("Invalid conversation."))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "conversation": history::fork(&state, &user.id, id)? })),
     ))
 }
 async fn chat_history(
@@ -499,10 +689,14 @@ async fn chat(
         history::create(
             &state,
             &user.id,
-            &context::redact(text(&body, "message").trim())
-                .chars()
-                .take(80)
-                .collect::<String>(),
+            &crate::pilot::policies::redact_for_user(
+                &state,
+                &user.id,
+                text(&body, "message").trim(),
+            )
+            .chars()
+            .take(80)
+            .collect::<String>(),
         )?
     };
     let mut regenerated_history = None;
@@ -624,6 +818,7 @@ async fn execute_chat(
         })
         .collect::<Vec<_>>()
         .join("\n\n");
+    let redactor = crate::pilot::policies::redactor(state, user);
     for file in body["attachments"]
         .as_array()
         .into_iter()
@@ -633,7 +828,7 @@ async fn execute_chat(
         supplied.push_str(&format!(
             "\n\n[Attachment: {}]\n{}",
             text(file, "name"),
-            crate::pilot::policies::redact_for_user(state, user, text(file, "content"))
+            redactor.redact(text(file, "content"))
         ));
     }
     let case_id = body["caseId"].as_str().unwrap_or("").trim();
@@ -660,11 +855,7 @@ async fn execute_chat(
                 "SELECT id,source_type,pod_name,source_time,content FROM evidence_items WHERE id=? AND case_id=? AND user_id=?",
                 &[json!(eid), json!(case_id), json!(user)],
             )? {
-                let redacted = crate::pilot::policies::redact_for_user(
-                    state,
-                    user,
-                    item["content"].as_str().unwrap_or(""),
-                );
+                let redacted = redactor.redact(item["content"].as_str().unwrap_or(""));
                 case_block.push_str(&format!(
                     "\n<evidence_item id=\"{}\" type=\"{}\" pod=\"{}\" time=\"{}\">\n{}\n</evidence_item>",
                     item["id"].as_str().unwrap_or(""),
@@ -696,7 +887,7 @@ async fn execute_chat(
             i64::MAX,
         )?
     };
-    let message = crate::pilot::policies::redact_for_user(state, user, text(body, "message").trim());
+    let message = redactor.redact(text(body, "message").trim());
     messages.push(json!({"role":"user","content":message}));
     stage("connecting");
     process::emit(&observer, json!({"type":"status","stage":"connecting"})).await;

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const { createServer } = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { io } = require('socket.io-client');
@@ -65,13 +66,48 @@ async function main() {
     await call('/api/auth/hello', 'POST', {}, 410);
     assert.equal((await call('/api/konga?entity=connection')).connected, false);
     assert.ok(Array.isArray((await call('/api/mcp')).servers));
+    await call('/api/mcp', 'POST', { label: 'Metadata SSRF', transport: 'http', target: 'http://169.254.169.254/latest/meta-data' }, 400);
+    await call('/api/connectors', 'POST', { kind: 'jira', label: 'Metadata SSRF', baseUrl: 'http://169.254.169.254/latest/meta-data', token: 'tok' }, 400);
     await call('/api/external/open', 'POST', { url: 'http://172.18.136.92/' }, 403);
     const smokeCase = await call('/api/cases', 'POST', { title: 'Smoke Case', environment: 'staging', namespaceName: 'orders-stg', workloadName: 'orders-api' });
     await call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 400);
+    const nonExistExec = await call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { clusterId: 'nonexistent-cluster', namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 200);
+    assert.equal(nonExistExec.receipt.status, 'unknown');
+    const actCheck = await call('/api/activity');
+    assert.equal(actCheck.receipts.filter(r => r.status === 'success').length, 0);
     await call('/api/policies', 'PUT', { customRedactionPatterns: ['SMOKE_SECRET_[0-9]+'] });
     const smokeEv = await call(`/api/cases/${smokeCase.case.id}/evidence`, 'POST', { content: 'failed token SMOKE_SECRET_999' });
     const smokePrev = await call('/api/ai/preview', 'POST', { caseId: smokeCase.case.id, evidenceIds: [smokeEv.item.id], message: 'analyze' });
     assert.ok(!smokePrev.redactedPayload.includes('SMOKE_SECRET_999') && smokePrev.redactedPayload.includes('[REDACTED]'));
+    const capturedAiPayloads = [];
+    const mockAiServer = createServer((req, res) => {
+      if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+        let raw = '';
+        req.on('data', chunk => { raw += chunk; });
+        req.on('end', () => {
+          capturedAiPayloads.push(raw);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ choices: [{ message: { content: '## Diagnosis\n\nChecked redacted log.' } }] }));
+        });
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise((resolve, reject) => {
+      mockAiServer.once('error', reject);
+      mockAiServer.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const aiEndpoint = `http://127.0.0.1:${mockAiServer.address().port}/v1`;
+      await call('/api/ai/settings', 'POST', { provider: 'custom', model: 'smoke-model', endpoint: aiEndpoint });
+      const analyzed = await call('/api/ai/analyze', 'POST', { logText: 'failed token SMOKE_SECRET_999', prompt: 'Inspect' });
+      assert.ok(analyzed.analysis.includes('Diagnosis'));
+      assert.equal(capturedAiPayloads.length, 1);
+      assert.ok(!capturedAiPayloads[0].includes('SMOKE_SECRET_999') && capturedAiPayloads[0].includes('[REDACTED]'));
+      await call('/api/ai/settings', 'DELETE', { provider: 'custom' });
+    } finally {
+      await new Promise(resolve => mockAiServer.close(resolve));
+    }
     await call('/api/ai/conversations', 'POST', { title: 'Smoke chat' }, 201);
     await call('/api/ai/chat');
     socket = io(origin, { path: '/api/socketio', transports: ['websocket'], extraHeaders: { Cookie: cookies, Origin: origin }, reconnection: false });

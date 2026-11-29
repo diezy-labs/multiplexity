@@ -473,3 +473,88 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
         );
     }
 }
+
+#[tokio::test]
+async fn custom_redaction_policy_applies_to_analyze_and_chat_before_provider() {
+    use std::sync::Mutex as StdMutex;
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    let captured: Arc<StdMutex<Vec<String>>> = Arc::default();
+    let captured_clone = captured.clone();
+    let remote = Router::new()
+        .route(
+            "/v1/models",
+            get(|| async { Json(json!({"data":[{"id":"fixture","name":"Fixture"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(move |axum::Json(payload): axum::Json<Value>| {
+                let cap = captured_clone.clone();
+                async move {
+                    if let Ok(mut list) = cap.lock() {
+                        list.push(payload.to_string());
+                    }
+                    let events = async_stream::stream! {
+                        yield Ok::<Event, Infallible>(Event::default().data(json!({"choices":[{"delta":{"content":"OK"},"finish_reason":null}]}).to_string()));
+                        yield Ok(Event::default().data(json!({"choices":[{"delta":{},"finish_reason":"stop"}]}).to_string()));
+                        yield Ok(Event::default().data("[DONE]"));
+                    };
+                    Sse::new(events)
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let endpoint = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, remote).await.expect("serve");
+    });
+
+    state
+        .db
+        .execute(
+            "INSERT INTO ai_connections(provider,model,endpoint) VALUES('custom','fixture',?)",
+            &[json!(endpoint)],
+        )
+        .expect("custom connection");
+    state
+        .db
+        .execute(
+            "INSERT INTO ai_settings(id,provider,model) VALUES('default','custom','fixture') ON CONFLICT(id) DO UPDATE SET provider='custom',model='fixture'",
+            &[],
+        )
+        .expect("default settings");
+    state
+        .db
+        .execute(
+            "INSERT INTO user_policies(user_id,custom_redaction_patterns) VALUES(?,?)",
+            &[json!(user().id), json!(json!(["CORP-[0-9]{4}"]).to_string())],
+        )
+        .expect("policy");
+
+    let analyze_req = Request::post("/api/ai/analyze")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"logText":"Error code CORP-9876 occurred"}).to_string()))
+        .expect("analyze req");
+    let analyze_resp = app(state.clone()).oneshot(analyze_req).await.expect("analyze resp");
+    assert_eq!(analyze_resp.status(), StatusCode::OK);
+
+    let mut chat_body = body();
+    chat_body["message"] = json!("Inspect CORP-4321");
+    chat_body["attachments"] = json!([{"name":"note.txt","content":"token=CORP-1111"}]);
+    let chat_req = Request::post("/api/ai/chat")
+        .header("content-type", "application/json")
+        .body(Body::from(chat_body.to_string()))
+        .expect("chat req");
+    let chat_resp = app(state.clone()).oneshot(chat_req).await.expect("chat resp");
+    assert_eq!(chat_resp.status(), StatusCode::OK);
+
+    let payloads = captured.lock().unwrap().clone();
+    assert_eq!(payloads.len(), 2);
+    for p in &payloads {
+        assert!(!p.contains("CORP-9876"));
+        assert!(!p.contains("CORP-4321"));
+        assert!(!p.contains("CORP-1111"));
+        assert!(p.contains("[REDACTED]"));
+    }
+    server.abort();
+}

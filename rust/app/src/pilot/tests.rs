@@ -459,3 +459,319 @@ async fn ticket16_18_20_24_parsers_policies_ops_and_mcp() -> Result<(), AppError
     assert_eq!(st_mcp_call, StatusCode::PRECONDITION_REQUIRED);
     Ok(())
 }
+
+#[tokio::test]
+async fn ssrf_and_direct_receipt_controls_block_metadata_and_audit_mutations() -> Result<(), AppError> {
+    let (state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    for bad_url in [
+        "http://169.254.169.254/latest/meta-data",
+        "http://0.0.0.0:8080",
+        "http://user:pass@internal.local",
+        "https://host.local?token=leak",
+    ] {
+        let (st_conn, _) = call(
+            &router,
+            &alice,
+            Method::POST,
+            "/api/connectors",
+            Some(json!({ "kind": "jira", "label": "bad", "baseUrl": bad_url, "token": "t" })),
+        )
+        .await?;
+        assert_eq!(st_conn, StatusCode::BAD_REQUEST, "connector accepted {bad_url}");
+
+        let (st_mcp, _) = call(
+            &router,
+            &alice,
+            Method::POST,
+            "/api/mcp",
+            Some(json!({ "label": "bad-mcp", "transport": "http", "target": bad_url })),
+        )
+        .await?;
+        assert_eq!(st_mcp, StatusCode::BAD_REQUEST, "mcp accepted {bad_url}");
+    }
+
+    // Mock 500 server -> restart_execute records "unknown" receipt
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::patch};
+        let mock = AxRouter::new().route(
+            "/apis/apps/v1/namespaces/{ns}/deployments/{name}",
+            patch(|| async { (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({"message":"boom"}))) }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+    let tok = state.db.encrypt("mock-ocp-token")?;
+    state.db.execute(
+        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls) VALUES(?,?,?,?,?,?,?,?,?)",
+        &[
+            json!("ocp-err"),
+            json!(alice.id),
+            json!("stg"),
+            json!(format!("http://{addr}")),
+            json!(format!("http://{addr}")),
+            json!(tok.ciphertext),
+            json!(tok.iv),
+            json!(tok.auth_tag),
+            json!(0),
+        ],
+    )?;
+    let (_, created) = call(&router, &alice, Method::POST, "/api/cases", Some(json!({ "title": "Err Case" }))).await?;
+    let cid = created["case"]["id"].as_str().unwrap_or("");
+    let (st_exec, exec_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/restart/execute"),
+        Some(json!({ "clusterId": "ocp-err", "namespace": "orders-stg", "workload": "api", "environment": "staging" })),
+    )
+    .await?;
+    assert_eq!(st_exec, StatusCode::OK);
+    assert_eq!(exec_res["receipt"]["status"], "unknown");
+    let full_router = crate::integrations::router()
+        .merge(super::router())
+        .with_state(state.clone());
+    let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr2 = listener2.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let kong_server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::{get, post}};
+        let mock = AxRouter::new()
+            .route("/", get(|| async { axum::Json(json!({"version":"3.4.0"})) }))
+            .route("/services", post(|| async { axum::Json(json!({"id":"svc-1","name":"orders"})) }));
+        let _ = axum::serve(listener2, mock).await;
+    });
+    let (st_kong_conn, _) = call(
+        &full_router,
+        &alice,
+        Method::PUT,
+        "/api/konga",
+        Some(json!({ "adminUrl": format!("http://{addr2}"), "token": "kong-tok" })),
+    )
+    .await?;
+    assert_eq!(st_kong_conn, StatusCode::OK);
+
+    // Direct mutation with blocked production environment rejected (403) and recorded as denied
+    let (st_kong_prod, _) = call(
+        &full_router,
+        &alice,
+        Method::POST,
+        "/api/konga",
+        Some(json!({ "entity": "services", "environment": "production", "data": { "name": "orders", "url": "https://orders.local" } })),
+    )
+    .await?;
+    assert_eq!(st_kong_prod, StatusCode::FORBIDDEN);
+
+    // Direct mutation on staging succeeds and records OperationReceipt
+    let (st_kong_stg, _) = call(
+        &full_router,
+        &alice,
+        Method::POST,
+        "/api/konga",
+        Some(json!({ "entity": "services", "environment": "staging", "data": { "name": "orders", "url": "https://orders.local" } })),
+    )
+    .await?;
+    assert_eq!(st_kong_stg, StatusCode::OK);
+
+    let (_, act) = call(&full_router, &alice, Method::GET, "/api/activity?target=orders", None).await?;
+    let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(receipts.iter().any(|r| r["action_type"] == "kong_mutate" && r["status"] == "denied"));
+    assert!(receipts.iter().any(|r| r["action_type"] == "kong_mutate" && r["status"] == "success"));
+    kong_server.abort();
+    server.abort();
+    Ok(())
+}
+
+type RecordedMcpCall = (String, Option<String>, Option<String>);
+
+#[tokio::test]
+async fn mcp_streamable_http_handshake_and_probe_guard() -> Result<(), AppError> {
+    use axum::{Router as AxRouter, http::HeaderMap, response::IntoResponse, routing::post};
+    use std::sync::{Arc, Mutex};
+    let seen_headers: Arc<Mutex<Vec<RecordedMcpCall>>> = Arc::default();
+    let seen_clone = seen_headers.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        let mock = AxRouter::new().route(
+            "/mcp",
+            post(move |headers: HeaderMap, axum::Json(payload): axum::Json<Value>| {
+                let seen = seen_clone.clone();
+                async move {
+                    let method = payload["method"].as_str().unwrap_or("").to_owned();
+                    let sid = headers.get("mcp-session-id").and_then(|v| v.to_str().ok()).map(String::from);
+                    let ver = headers.get("mcp-protocol-version").and_then(|v| v.to_str().ok()).map(String::from);
+                    if let Ok(mut list) = seen.lock() {
+                        list.push((method.clone(), sid, ver));
+                    }
+                    match method.as_str() {
+                        "initialize" => (
+                            StatusCode::OK,
+                            [("mcp-session-id", "sess-42"), ("content-type", "application/json")],
+                            json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25"}}).to_string(),
+                        )
+                            .into_response(),
+                        "notifications/initialized" => (StatusCode::ACCEPTED, "").into_response(),
+                        "tools/list" => (
+                            StatusCode::OK,
+                            [("content-type", "application/json")],
+                            json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_issues","description":"List issues"}]}}).to_string(),
+                        )
+                            .into_response(),
+                        "tools/call" => (
+                            StatusCode::OK,
+                            [("content-type", "text/event-stream")],
+                            "data: {\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":\"Bearer top-secret\"}}\n\n".to_owned(),
+                        )
+                            .into_response(),
+                        _ => (StatusCode::BAD_REQUEST, "{}").into_response(),
+                    }
+                }
+            }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    let (_, saved) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/mcp",
+        Some(json!({ "label": "Local MCP", "transport": "http", "target": format!("http://{addr}/mcp") })),
+    )
+    .await?;
+    let mid = saved["server"]["id"].as_str().unwrap_or("");
+
+    // Calling before probe must be rejected
+    let (st_unprobed, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/call"),
+        Some(json!({ "tool": "list_issues", "confirmed": true })),
+    )
+    .await?;
+    assert_eq!(st_unprobed, StatusCode::BAD_REQUEST);
+
+    let (st_probe, probe_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/probe"),
+        Some(json!({})),
+    )
+    .await?;
+    assert_eq!(st_probe, StatusCode::OK);
+    assert_eq!(probe_res["tools"][0]["name"], "list_issues");
+
+    // Calling unknown tool rejected
+    let (st_unknown_tool, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/call"),
+        Some(json!({ "tool": "drop_db", "confirmed": true })),
+    )
+    .await?;
+    assert_eq!(st_unknown_tool, StatusCode::BAD_REQUEST);
+
+    let (st_call, call_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/call"),
+        Some(json!({ "tool": "list_issues", "confirmed": true })),
+    )
+    .await?;
+    assert_eq!(st_call, StatusCode::OK);
+    assert!(call_res["output"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
+
+    let recorded = seen_headers.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(recorded.iter().any(|(m, sid, ver)| m == "tools/call" && sid.as_deref() == Some("sess-42") && ver.as_deref() == Some("2025-11-25")));
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn git_apply_rejects_symlink_and_handles_new_file_undo() -> Result<(), AppError> {
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    let repo_dir = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;
+    let root = repo_dir.path();
+    std::process::Command::new("git").args(["init"]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["config", "user.name", "Tester"]).current_dir(root).output().ok();
+    std::fs::write(root.join("base.txt"), "base\n").ok();
+    std::process::Command::new("git").args(["add", "."]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["commit", "-m", "init"]).current_dir(root).output().ok();
+
+    let symlink_diff = "diff --git a/evil b/evil\nnew file mode 120000\n--- /dev/null\n+++ b/evil\n@@ -0,0 +1 @@\n+/etc/passwd\n";
+    let (st_sym, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/worktree-check",
+        Some(json!({ "repoPath": root.to_string_lossy(), "diffText": symlink_diff })),
+    )
+    .await?;
+    assert_eq!(st_sym, StatusCode::BAD_REQUEST);
+
+    let rename_diff = "diff --git a/base.txt b/../escape.txt\nrename from base.txt\nrename to ../escape.txt\n";
+    let (st_ren, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/worktree-check",
+        Some(json!({ "repoPath": root.to_string_lossy(), "diffText": rename_diff })),
+    )
+    .await?;
+    assert_eq!(st_ren, StatusCode::BAD_REQUEST);
+
+    // apply_patch with both modified and new file produces split undoCommand and undo_patch cleans up new file
+    let (st_apply, applied) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/apply",
+        Some(json!({
+            "repoPath": root.to_string_lossy(),
+            "files": [
+                { "path": "base.txt", "content": "updated\n" },
+                { "path": "created.txt", "content": "hello\n" }
+            ]
+        })),
+    )
+    .await?;
+    assert_eq!(st_apply, StatusCode::OK);
+    let undo_cmd = applied["undoCommand"].as_str().unwrap_or("");
+    assert!(undo_cmd.contains("git checkout -- base.txt"));
+    assert!(undo_cmd.contains("rm -f -- created.txt"));
+    assert!(root.join("created.txt").exists());
+
+    let (st_undo, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/undo",
+        Some(json!({ "repoPath": root.to_string_lossy(), "paths": ["base.txt", "created.txt"] })),
+    )
+    .await?;
+    assert_eq!(st_undo, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(root.join("base.txt"))
+            .unwrap_or_default()
+            .replace("\r\n", "\n"),
+        "base\n"
+    );
+    assert!(!root.join("created.txt").exists());
+    Ok(())
+}

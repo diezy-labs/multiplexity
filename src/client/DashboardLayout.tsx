@@ -54,6 +54,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       '/konga': 'Konga',
       '/openshift': 'OpenShift',
       '/confluent': 'Confluent',
+      '/board': 'Work Board',
       '/settings': 'Settings',
     } as Record<string, string>)[pathname] || 'Multiplexity';
 
@@ -80,7 +81,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <aside
             className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] transition-all lg:static lg:translate-x-0 ${
               open ? 'translate-x-0' : '-translate-x-full'
-            } ${collapsed ? 'lg:w-14' : 'lg:w-64'} w-64 shrink-0`}
+            } ${collapsed ? 'lg:w-14' : 'lg:w-52'} w-52 shrink-0`}
           >
             <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-[var(--ui-border)]">
               {!collapsed && (

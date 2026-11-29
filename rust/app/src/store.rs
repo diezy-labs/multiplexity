@@ -72,6 +72,8 @@ impl Store {
             ),
             ("database_connections", "ssl_mode", "TEXT NOT NULL DEFAULT ''"),
             ("openshift_clusters", "ca_pem", "TEXT NOT NULL DEFAULT ''"),
+            ("ai_conversations", "project_id", "TEXT NOT NULL DEFAULT ''"),
+            ("ai_conversations", "pinned", "INTEGER NOT NULL DEFAULT 0"),
         ] {
             let mut query = connection
                 .prepare(&format!("PRAGMA table_info('{table}')"))
@@ -266,7 +268,96 @@ impl Store {
                 vm_id TEXT PRIMARY KEY REFERENCES vms(id) ON DELETE CASCADE,
                 fingerprint TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS query_history_conn_idx ON query_history(connection_id, executed_at DESC);"
+            CREATE INDEX IF NOT EXISTS query_history_conn_idx ON query_history(connection_id, executed_at DESC);
+            CREATE TABLE IF NOT EXISTS ai_provider_profiles(
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                label TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL DEFAULT '',
+                api_key_encrypted TEXT NOT NULL DEFAULT '',
+                api_key_iv TEXT NOT NULL DEFAULT '',
+                api_key_auth_tag TEXT NOT NULL DEFAULT '',
+                cli_path TEXT NOT NULL DEFAULT '',
+                endpoint TEXT NOT NULL DEFAULT '',
+                profile_json TEXT NOT NULL DEFAULT '{}',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_ai_profiles_user_provider ON ai_provider_profiles(user_id, provider);
+            CREATE TABLE IF NOT EXISTS board_roles(
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                system_prompt TEXT NOT NULL DEFAULT '',
+                skill_ids_json TEXT NOT NULL DEFAULT '[]',
+                provider_profile_id TEXT REFERENCES ai_provider_profiles(id) ON DELETE SET NULL,
+                provider TEXT NOT NULL DEFAULT 'openai',
+                model_override TEXT NOT NULL DEFAULT '',
+                effort TEXT NOT NULL DEFAULT 'default' CHECK(effort IN ('default','low','medium','high')),
+                permission TEXT NOT NULL DEFAULT 'ask' CHECK(permission IN ('read-only','ask','allow-all')),
+                execution_mode TEXT NOT NULL DEFAULT 'api_analyze' CHECK(execution_mode IN ('api_analyze','cli_worktree')),
+                allowed_mcp_json TEXT NOT NULL DEFAULT '[]',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_board_roles_user ON board_roles(user_id, name);
+            CREATE TABLE IF NOT EXISTS boards(
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                project_id TEXT NOT NULL DEFAULT '',
+                repo_path TEXT NOT NULL DEFAULT '',
+                base_branch TEXT NOT NULL DEFAULT 'main',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id, updated_at DESC);
+            CREATE TABLE IF NOT EXISTS board_stages(
+                id TEXT PRIMARY KEY,
+                board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                position INTEGER NOT NULL,
+                role_id TEXT REFERENCES board_roles(id) ON DELETE SET NULL,
+                auto_trigger INTEGER NOT NULL DEFAULT 0 CHECK(auto_trigger IN (0,1)),
+                requires_approval INTEGER NOT NULL DEFAULT 1 CHECK(requires_approval IN (0,1)),
+                handoff_prompt_template TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_board_stages_board_pos ON board_stages(board_id, position);
+            CREATE TABLE IF NOT EXISTS board_cards(
+                id TEXT PRIMARY KEY,
+                board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+                stage_id TEXT NOT NULL REFERENCES board_stages(id) ON DELETE RESTRICT,
+                issue_key TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                priority TEXT NOT NULL DEFAULT 'medium' CHECK(priority IN ('low','medium','high','urgent')),
+                position REAL NOT NULL DEFAULT 0,
+                branch_name TEXT NOT NULL DEFAULT '',
+                worktree_path TEXT NOT NULL DEFAULT '',
+                linked_case_id TEXT NOT NULL DEFAULT '',
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(board_id, issue_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_board_cards_stage_pos ON board_cards(stage_id, position);
+            CREATE TABLE IF NOT EXISTS board_card_runs(
+                id TEXT PRIMARY KEY,
+                card_id TEXT NOT NULL REFERENCES board_cards(id) ON DELETE CASCADE,
+                stage_id TEXT NOT NULL,
+                role_id TEXT,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                status TEXT NOT NULL CHECK(status IN ('queued','running','waiting_approval','completed','failed','cancelled')),
+                prompt_snapshot TEXT NOT NULL,
+                output_markdown TEXT NOT NULL DEFAULT '',
+                diff_patch TEXT NOT NULL DEFAULT '',
+                error_message TEXT NOT NULL DEFAULT '',
+                started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                completed_at DATETIME
+            );
+            CREATE INDEX IF NOT EXISTS idx_board_card_runs_card ON board_card_runs(card_id, started_at DESC);"
         ).map_err(db_error)?;
         connection
             .execute(

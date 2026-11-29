@@ -6,7 +6,7 @@ use axum::{
 };
 use tower::ServiceExt;
 
-fn fixture() -> Result<(AppState, tempfile::TempDir), AppError> {
+pub(crate) fn fixture() -> Result<(AppState, tempfile::TempDir), AppError> {
     let directory =
         tempfile::tempdir().map_err(|_| AppError::internal("Cannot create test directory"))?;
     let state = AppState {
@@ -19,7 +19,7 @@ fn fixture() -> Result<(AppState, tempfile::TempDir), AppError> {
     };
     Ok((state, directory))
 }
-async fn request(
+pub(crate) async fn request(
     app: &Router,
     method: Method,
     path: &str,
@@ -48,7 +48,7 @@ async fn request(
         .await
         .expect("router is infallible")
 }
-async fn value(response: Response) -> Value {
+pub(crate) async fn value(response: Response) -> Value {
     serde_json::from_slice(
         &to_bytes(response.into_body(), 1024 * 1024)
             .await
@@ -68,7 +68,7 @@ fn response_cookie(response: &Response) -> String {
         .expect("cookie value")
         .into()
 }
-async fn sign_in(app: &Router) -> String {
+pub(crate) async fn sign_in(app: &Router) -> String {
     let setup = request(
         app,
         Method::POST,
@@ -458,5 +458,178 @@ async fn library_connection_visibility_and_skill_lifecycle() -> Result<(), AppEr
         StatusCode::OK
     );
     assert!(!core::workspace_file(&state, owner, "skills/diagnose.md")?.exists());
+    Ok(())
+}
+#[tokio::test]
+async fn ai_projects_conversations_pin_and_fork_flow() -> Result<(), AppError> {
+    let (state, _directory) = fixture()?;
+    let app = router(state.clone(), state.data_dir.join("frontend"));
+    let cookies = sign_in(&app).await;
+    let bad_path = request(
+        &app,
+        Method::POST,
+        "/api/ai/projects",
+        &cookies,
+        json!({"name":"Bad","sourceType":"local","folderPath":"../secret"}),
+    )
+    .await;
+    assert_eq!(bad_path.status(), StatusCode::BAD_REQUEST);
+    let missing_vm = request(
+        &app,
+        Method::POST,
+        "/api/ai/projects",
+        &cookies,
+        json!({"name":"Remote","sourceType":"ssh","folderPath":"/srv/app","vmId":"nonexistent"}),
+    )
+    .await;
+    assert_eq!(missing_vm.status(), StatusCode::NOT_FOUND);
+    let local_proj = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/projects",
+            &cookies,
+            json!({"name":"Multiplexity","sourceType":"local","folderPath":"workspaces/multiplexity"}),
+        )
+        .await,
+    )
+    .await;
+    let project_id = local_proj["project"]["id"].as_str().expect("project id").to_owned();
+    assert_eq!(local_proj["project"]["source_type"], "local");
+    let vm = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/vms",
+            &cookies,
+            json!({"label":"Bastion","host":"10.1.1.10","port":22,"username":"ops","authType":"password","password":"test-password-123"}),
+        )
+        .await,
+    )
+    .await;
+    let vm_id = vm["id"].as_str().expect("vm id").to_owned();
+    let ssh_proj = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/projects",
+            &cookies,
+            json!({"name":"Prod Cluster","sourceType":"ssh","folderPath":"/opt/svc","vmId":vm_id}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ssh_proj["project"]["source_type"], "ssh");
+    assert_eq!(ssh_proj["project"]["vm_id"], vm["id"]);
+    let conv = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/conversations",
+            &cookies,
+            json!({"title":"Debug rollout","projectId":project_id}),
+        )
+        .await,
+    )
+    .await;
+    let conv_id = conv["conversation"]["id"]
+        .as_str()
+        .expect("conversation id")
+        .to_owned();
+    assert_eq!(conv["conversation"]["project_id"], local_proj["project"]["id"]);
+    let user_id = state.db.query("SELECT id FROM users LIMIT 1", &[])?[0]["id"]
+        .as_str()
+        .expect("user id")
+        .to_owned();
+    state.db.execute(
+        "INSERT INTO ai_chat_messages (user_id, role, content, created_at, conversation_id, metadata) VALUES (?, 'user', 'Check rollout status', '2026-11-29T10:00:00Z', ?, '{}')",
+        &[user_id.into(), conv_id.clone().into()],
+    )?;
+    let pinned = value(
+        request(
+            &app,
+            Method::PATCH,
+            "/api/ai/conversations",
+            &cookies,
+            json!({"id":conv_id,"pinned":true}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(pinned["conversation"]["pinned"], 1);
+    let forked = value(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/conversations/fork",
+            &cookies,
+            json!({"id":conv_id}),
+        )
+        .await,
+    )
+    .await;
+    let fork_id = forked["conversation"]["id"]
+        .as_str()
+        .expect("fork id")
+        .to_owned();
+    assert_ne!(fork_id, conv_id);
+    let fork_history = value(
+        request(
+            &app,
+            Method::GET,
+            &format!("/api/ai/chat?conversation={fork_id}"),
+            &cookies,
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(fork_history["messages"].as_array().map(|v| v.len()), Some(1));
+    assert!(ai::history::fork(&state, "another-account", &conv_id).is_err());
+    assert_eq!(
+        request(
+            &app,
+            Method::POST,
+            "/api/ai/conversations/fork",
+            "",
+            json!({"id":conv_id}),
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(
+            &app,
+            Method::DELETE,
+            &format!("/api/ai/projects?id={project_id}"),
+            &cookies,
+            Value::Null,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let list = value(
+        request(&app, Method::GET, "/api/ai/conversations", &cookies, Value::Null).await,
+    )
+    .await;
+    let cleared = list["conversations"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == conv_id))
+        .expect("original conversation still exists");
+    assert_eq!(cleared["project_id"], "");
+    assert_eq!(
+        request(
+            &app,
+            Method::DELETE,
+            &format!("/api/ai/conversations?id={fork_id}"),
+            &cookies,
+            Value::Null,
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
     Ok(())
 }
