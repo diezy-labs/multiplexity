@@ -76,7 +76,7 @@
 .library-notice { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; border:1px solid var(--ui-border); border-radius:.65rem; padding:.75rem 1rem; background:var(--ui-hover); }
 
 @media (min-width: 1150px) {
-  .library-shell { grid-template-columns:13rem minmax(0,1fr); }
+  .library-shell { grid-template-columns:11.5rem minmax(0,1fr); }
   .library-nav { flex-direction:column; position:sticky; top:0; }
   .library-nav-installed { display:grid; gap:.2rem; }
 }

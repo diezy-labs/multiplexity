@@ -422,7 +422,24 @@ async fn status(
     };
     Ok(Json(json!({"id":id,"status":status})))
 }
-// Ignore semicolons inside quotes or comments when enforcing single-statement queries.
+// Ignore semicolons inside quotes, identifiers, dollar-quotes, or comments when enforcing single-statement queries.
+fn dollar_tag(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'$') {
+        return None;
+    }
+    let mut j = start + 1;
+    while j < bytes.len() {
+        let c = bytes[j];
+        if c == b'$' {
+            return Some(j + 1);
+        }
+        if !(c.is_ascii_alphanumeric() || c == b'_') {
+            return None;
+        }
+        j += 1;
+    }
+    None
+}
 fn single_statement(sql: &str) -> Result<(), AppError> {
     if sql.trim().is_empty() {
         return Err(AppError::bad_request("SQL query is required"));
@@ -434,6 +451,8 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
     let mut i = 0;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
+    let mut dollar_end: Option<&[u8]> = None;
     let mut in_line_comment = false;
     let mut in_block_comment = false;
     let mut ended_at: Option<usize> = None;
@@ -451,6 +470,15 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
             if b == b'*' && next == Some(b'/') {
                 in_block_comment = false;
                 i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(tag) = dollar_end {
+            if bytes[i..].starts_with(tag) {
+                i += tag.len();
+                dollar_end = None;
             } else {
                 i += 1;
             }
@@ -478,6 +506,17 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
             }
             continue;
         }
+        if in_backtick {
+            if b == b'`' && next == Some(b'`') {
+                i += 2;
+            } else {
+                if b == b'`' {
+                    in_backtick = false;
+                }
+                i += 1;
+            }
+            continue;
+        }
         if ended_at.is_some() && !b.is_ascii_whitespace() {
             if b == b'-' && next == Some(b'-') {
                 in_line_comment = true;
@@ -492,6 +531,13 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
             return Err(AppError::bad_request(
                 "Multiple statements are not allowed in a single execution",
             ));
+        }
+        if b == b'$'
+            && let Some(tag_stop) = dollar_tag(bytes, i)
+        {
+            dollar_end = Some(&bytes[i..tag_stop]);
+            i = tag_stop;
+            continue;
         }
         match b {
             b'-' if next == Some(b'-') => {
@@ -508,6 +554,10 @@ fn single_statement(sql: &str) -> Result<(), AppError> {
             }
             b'"' => {
                 in_double = true;
+                i += 1;
+            }
+            b'`' => {
+                in_backtick = true;
                 i += 1;
             }
             b';' => {
@@ -553,6 +603,22 @@ fn validate_read_only(sql: &str) -> Result<(), AppError> {
             | "CALL"
             | "DO"
             | "SET"
+            | "BEGIN"
+            | "START"
+            | "COMMIT"
+            | "ROLLBACK"
+            | "SAVEPOINT"
+            | "RELEASE"
+            | "COPY"
+            | "EXECUTE"
+            | "PREPARE"
+            | "VACUUM"
+            | "REINDEX"
+            | "CLUSTER"
+            | "COMMENT"
+            | "DISCARD"
+            | "RESET"
+            | "REFRESH"
     ) {
         return Err(AppError::forbidden(
             "Write and DDL statements are blocked in Read-Only mode",
@@ -959,8 +1025,31 @@ mod tests {
     #[test]
     fn statements_are_bounded() {
         assert!(single_statement("SELECT 1;").is_ok());
+        assert!(single_statement("SELECT 'a;b' AS s, \"c;d\" AS d, `e;f` AS b;").is_ok());
+        assert!(single_statement("SELECT $$hello;world$$, $tag$foo;bar$tag$;").is_ok());
+        assert!(single_statement("-- comment;here\nSELECT /* block;semi */ 1; -- tail;").is_ok());
         assert!(single_statement("SELECT 1; DROP TABLE users").is_err());
         assert!(single_statement("").is_err());
+    }
+    #[test]
+    fn read_only_blocks_writes_and_tx_control() {
+        for q in [
+            "SELECT * FROM users",
+            "/* comment */ WITH cte AS (SELECT 1) SELECT * FROM cte",
+            "SHOW TABLES",
+            "EXPLAIN SELECT 1",
+        ] {
+            assert!(validate_read_only(q).is_ok(), "unexpectedly blocked {q}");
+        }
+        for q in [
+            "INSERT INTO t VALUES (1)",
+            "-- lead\nDELETE FROM t",
+            "COPY t TO '/tmp/x'",
+            "COMMIT",
+            "BEGIN",
+        ] {
+            assert!(validate_read_only(q).is_err(), "failed to block {q}");
+        }
     }
     #[test]
     fn identifiers_escape_embedded_backticks() {

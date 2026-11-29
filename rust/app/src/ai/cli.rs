@@ -38,6 +38,38 @@ pub async fn complete(
     observer: Option<Observer>,
 ) -> Result<String, AppError> {
     let cwd = crate::core::workspace_root(state, user)?;
+    complete_in_dir(
+        &cwd,
+        connection,
+        executable,
+        model,
+        effort,
+        permission,
+        prompt,
+        images,
+        cancel,
+        observer,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Allow isolated git worktree execution without rewriting existing CLI contract"
+)]
+pub(crate) async fn complete_in_dir(
+    cwd: &Path,
+    connection: &Connection,
+    executable: &Path,
+    model: &str,
+    effort: &str,
+    permission: &str,
+    prompt: &str,
+    images: &[&Value],
+    cancel: &CancellationToken,
+    observer: Option<Observer>,
+) -> Result<String, AppError> {
+    let cwd = cwd.to_path_buf();
     let provider = connection.provider.as_str();
     let allow = permission == "allow-all";
     let mut temporary = TemporaryFiles(Vec::new());

@@ -7,14 +7,17 @@ import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
 import type { ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
-import { AppIcon, Button, Skeleton } from '@/components/ui';
+import { AppIcon, Button, Card, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type ChatMessage, type LogSource, type ChatAttachment, type Effort, type Permission } from '@/lib/ai/catalog';
+import { formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
 import type { RunningService } from '@/lib/services/service-detector';
 import MarkdownOutput from '@/components/MarkdownOutput';
+import ProviderBrandIcon from './ProviderBrandIcon';
 import ConversationPicker from './ConversationPicker';
+import ChatProjectModal from './ChatProjectModal';
 import RunTimeline,{type RunStep} from './RunTimeline';
 import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
@@ -25,15 +28,28 @@ import { composerContext, parseComposerInput, type ComposerMode, type ComposerMe
 
 interface Message extends ChatMessage { id?:number; sources?:Evidence[]; artifact?:string; provider?:string; model?:string; variantOf?:number;steps?:RunStep[];attachments?:{name:string}[];contextSources?:LogSource[] }
 interface RunRequest {provider:ProviderId;model:string;effort:Effort;permission:Permission;approved:boolean;message:string;sources:LogSource[];attachments:ChatAttachment[];skill:string;diagnostic:string;includeResources:boolean;conversationId?:string;regenerateFrom?:number;historyVersions?:number[]}
-interface VM { id: string; label: string }
+interface VM { id: string; label: string; host?: string; username?: string }
 const smallControl = 'icon-action text-[var(--ui-text-muted)] disabled:opacity-40';
 const field = 'ui-field w-full';
 
 export default function ChatWorkspace({ embedded = false }: { embedded?: boolean }) {
+  const { notify } = useSnackbar();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const conversationId=useRef<string>();
   const [conversationTitle,setConversationTitle]=useState('');
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [projects, setProjects] = useState<AiProject[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(!embedded);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
+  const moreRef = useRef<HTMLDivElement>(null);
   const [failedRequest,setFailedRequest]=useState<RunRequest>();
   const [versionIndex,setVersionIndex]=useState<Record<string,number>>({});
   const [steps,setSteps]=useState<RunStep[]>([]);
@@ -117,9 +133,28 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     setApproval(false);
   }, []);
 
+  const reloadSidebar = useCallback(async () => {
+    try {
+      const [convRes, projRes] = await Promise.all([
+        fetch('/api/ai/conversations').catch(() => null),
+        fetch('/api/ai/projects').catch(() => null),
+      ]);
+      if (convRes?.ok) {
+        const data = await convRes.json();
+        if (Array.isArray(data?.conversations)) setConversations(data.conversations);
+      }
+      if (projRes?.ok) {
+        const data = await projRes.json();
+        if (Array.isArray(data?.projects)) setProjects(data.projects);
+      }
+    } catch {
+      // Optional sidebar metadata failure must not interrupt chat streaming
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    Promise.all([reloadSettings(), fetch('/api/ai/chat').then(async response => {
+    Promise.all([reloadSettings(), reloadSidebar(), fetch('/api/ai/chat').then(async response => {
       if (!response.ok) throw new Error('Unable to load chat history.');
       const data = await response.json(); if (active) {setMessages(data.messages);conversationId.current=data.conversation?.id;setConversationTitle(data.conversation?.title??'');}
     }), fetch('/api/vms').then(async response => {
@@ -134,7 +169,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       setSources([{ vmId: sourceVm, kind, target: sourceTarget, label: sourceTarget }]); setMode('logs');
     }
     return () => { active = false; window.removeEventListener(providerSettingsEvent, updated); controller.current?.abort(); modelController.current?.abort(); };
-  }, [reloadSettings]);
+  }, [reloadSettings, reloadSidebar]);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
@@ -145,6 +180,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   useEffect(() => {
     const abort = new AbortController();
     const refresh = () => {
+      void reloadSidebar();
       const selected=conversationId.current;
       void fetch(conversationId.current?`/api/ai/chat?conversation=${encodeURIComponent(conversationId.current)}`:'/api/ai/chat', { signal: abort.signal }).then(async response => {
         if (response.ok&&selected===conversationId.current) { const data=await response.json();if(selected!==conversationId.current)return;setMessages(data.messages);setConversationTitle(data.conversation?.title??''); }
@@ -152,7 +188,18 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     };
     window.addEventListener('chat-updated', refresh);
     return () => { abort.abort(); window.removeEventListener('chat-updated', refresh); };
-  }, []);
+  }, [reloadSidebar]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreOpen(false); };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('mousedown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, [moreOpen]);
   useEffect(() => {
     if (!vmId || sourceKind !== 'service' || menu !== 'source') return;
     const abort = new AbortController(); setScanning(true); setServices([]); setTarget('');
@@ -241,8 +288,88 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     setLoading(true);
     try { const response=await fetch('/api/ai/chat?conversation='+encodeURIComponent(id));const data=await response.json();
     if(!response.ok)throw new Error(data.error);
-    conversationId.current=id;setConversationTitle(data.conversation?.title??'');setMessages(data.messages);setDraft('');setSources([]);setAttachments([]);setSkill('');setMode(null);setApproval(false);setError('');setFailedRequest(undefined);setMenu(null);setSelection(undefined);
+    conversationId.current=id;setConversationTitle(data.conversation?.title??'');setMessages(data.messages);setDraft('');setSources([]);setAttachments([]);setSkill('');setMode(null);setApproval(false);setError('');setFailedRequest(undefined);setMenu(null);setSelection(undefined);setMoreOpen(false);setRenaming(false);
     }finally{setLoading(false);}
+  }
+
+  async function createNewChat(projectId = selectedProjectId) {
+    if (busy) return;
+    try {
+      const response = await fetch('/api/ai/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(projectId ? { projectId } : {}),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.conversation) throw new Error(data.error || 'Unable to create chat.');
+      await selectConversation(data.conversation.id);
+      await reloadSidebar();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create chat.');
+    }
+  }
+
+  async function patchActiveConversation(patch: { title?: string; archived?: boolean; pinned?: boolean; projectId?: string }) {
+    const id = conversationId.current;
+    if (!id) return;
+    try {
+      const response = await fetch('/api/ai/conversations', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Unable to update conversation.');
+      if (patch.title) setConversationTitle(patch.title);
+      await reloadSidebar();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update conversation.');
+    }
+  }
+
+  async function forkActiveConversation() {
+    const id = conversationId.current;
+    if (!id || busy) return;
+    try {
+      const response = await fetch('/api/ai/conversations/fork', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.conversation) throw new Error(data.error || 'Unable to fork chat.');
+      setMoreOpen(false);
+      await selectConversation(data.conversation.id);
+      await reloadSidebar();
+      notify({ message: 'Forked conversation', tone: 'success' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to fork chat.');
+    }
+  }
+
+  async function deleteActiveConversation() {
+    const id = conversationId.current;
+    if (!id || busy) return;
+    const response = await fetch(`/api/ai/conversations?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Unable to delete conversation.');
+    setMoreOpen(false);
+    const nextList = conversations.filter(item => item.id !== id);
+    await reloadSidebar();
+    if (nextList[0]) await selectConversation(nextList[0].id);
+    else {
+      conversationId.current = undefined;
+      setConversationTitle('');
+      setMessages([]);
+    }
+  }
+
+  function copyTranscript() {
+    const markdown = messages.map(m => `### ${m.role === 'user' ? 'User' : 'Assistant'}\n\n${m.content}`).join('\n\n---\n\n');
+    void navigator.clipboard.writeText(markdown)
+      .then(() => notify({ message: 'Transcript copied', tone: 'success' }))
+      .catch(() => setError('Clipboard unavailable.'));
+    setMoreOpen(false);
   }
   async function runChat(body:RunRequest) {
     if(busy)return;
@@ -320,30 +447,363 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   }
 
   const visibleMessages=messages.filter(message=>!message.variantOf||!messages.some(root=>root.id===message.variantOf));
-  return <div className="h-full min-h-0 flex flex-col text-[var(--ui-text)]" data-testid="chat-page">
-    {confirmation&&<ConfirmDialog confirmation={confirmation} onClose={()=>setConfirmation(undefined)}/>}
-    <PageActions inline={embedded}><div className="flex flex-wrap items-center gap-2"><ConversationPicker activeId={conversationId.current} disabled={busy||loading} onSelect={selectConversation} /><button type="button" aria-label="Summary" title="Summary" disabled={busy || !messages.length} onClick={()=>{changeDraft('/summarize Summarize this conversation, key decisions, and next steps.'); inputRef.current?.focus();}} className={smallControl}><ActionIcon name="summary" /></button><button type="button" onClick={()=>setConfirmation({title:"Clear messages",target:conversationTitle,description:"Delete all messages in this conversation? Saved artifacts will remain.",action:clear})} disabled={busy || !messages.length} aria-label="Clear history" title="Clear history" className={smallControl}><ActionIcon name="trash" /></button></div></PageActions>
-    <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
-      <div className="max-w-3xl mx-auto py-6 space-y-6">{conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
-        {loading && <Skeleton variant="card" label="Loading…" />}
-        {!loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">What would you like to inspect?</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
-        {visibleMessages.map((root,index) => { const variants=[root,...messages.filter(item=>item.variantOf===root.id&&root.id!==undefined)];const selected=versionIndex[root.id??index]??variants.length-1;const message=variants[Math.min(selected,variants.length-1)];const selectedText=selection?.key===String(root.id??index)?selection.text:'';return <article key={root.id??index} onMouseUp={event=>{const range=window.getSelection();const text=range?.toString().slice(0,4000);if(text&&range?.anchorNode&&event.currentTarget.contains(range.anchorNode))setSelection({key:String(root.id??index),text});}} aria-label={message.role === 'user' ? 'Your message' : 'AI response'} className={message.role === 'user' ? 'chat-user-bubble group ml-auto max-w-[85%] rounded-2xl px-4 py-3' : 'max-w-full'}>
-          {message.role === 'assistant' ? <MarkdownOutput content={message.content} timestamp={message.created_at} /> : <div className="whitespace-pre-wrap break-words text-sm leading-7">{message.content}</div>}
-          {message.role === 'user' && <div className="flex gap-2 mt-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"><button type="button" aria-label="Copy message" title="Copy" onClick={()=>void navigator.clipboard.writeText(message.content).catch(()=>setError('Clipboard unavailable.'))} className={smallControl}><ActionIcon name="copy" /></button><button type="button" aria-label="Edit message" title="Edit as a new message" disabled={busy} onClick={()=>{setDraft(message.content);inputRef.current?.focus();}} className={smallControl}><ActionIcon name="edit" /></button>{message.created_at && <span title={new Date(message.created_at).toLocaleString()} className="flex items-center gap-1 text-xs text-[var(--ui-text-muted)]"><ActionIcon name="clock" />{new Date(message.created_at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span>}</div>}
-          {message.role==='assistant'&&<div className="flex flex-wrap items-center gap-2 mt-2">{variants.length>1&&<><button type="button" className="ui-button" aria-label="Previous version" disabled={selected===0} onClick={()=>setVersionIndex(previous=>({...previous,[root.id??index]:selected-1}))}><AppIcon name="caret-left" size={14} /></button><span className="text-xs">{selected+1}/{variants.length}</span><button type="button" className="ui-button" aria-label="Next version" disabled={selected>=variants.length-1} onClick={()=>setVersionIndex(previous=>({...previous,[root.id??index]:selected+1}))}><AppIcon name="caret-right" size={14} /></button></>}{message.id&&<button type="button" className="ui-button" disabled={busy||!!message.attachments?.length} title="Generate a new response; log sources will be re-read. Attached files need re-attaching." onClick={()=>void send(false,'Regenerate',message.id)}>Regenerate</button>}<button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/summarize Summarize the following excerpt:\n'+(selectedText||message.content).slice(0,8000));inputRef.current?.focus();}}>Summarize</button>{selectedText&&<button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}>Explain selection</button>}</div>}
-          <RunTimeline steps={message.steps??[]}/>
-          {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
-          {message.artifact&&<a className="ui-button mt-2" href={'/artifacts?name='+encodeURIComponent(message.artifact)}>Open output <AppIcon name="arrow-up-right" size={13} /></a>}
-          {message.role==='assistant'&&message.provider&&<p className="text-xs text-[var(--ui-text-muted)] mt-2">{message.provider} · {message.model||'Default model'}</p>}
-        </article>;})}
-        {busy && <article aria-label="AI response streaming" className="streaming-answer"><AIRunPanel text={reveal.text} busy stage={stage} steps={steps}/></article>}
-      </div>
-    </div>
-    <div className={`shrink-0 pb-4 ${embedded ? 'px-2' : 'px-4 md:px-8'}`}><div className="max-w-3xl mx-auto relative">
+  const activeConversation = conversations.find(item => item.id === conversationId.current);
+  const activeProject = projects.find(p => p.id === (activeConversation?.project_id || selectedProjectId)) ?? null;
+  const searchLower = sidebarSearch.trim().toLowerCase();
+  const filteredConversations = useMemo(
+    () => conversations.filter(c => {
+      if (!showArchived && c.archived) return false;
+      if (searchLower && !c.title.toLowerCase().includes(searchLower)) return false;
+      return true;
+    }),
+    [conversations, showArchived, searchLower],
+  );
+  const recentConversations = filteredConversations.filter(c => !selectedProjectId || c.project_id === selectedProjectId);
+
+  const summaryOutputs = useMemo(() => {
+    const out: string[] = [];
+    for (const msg of messages) {
+      if (msg.artifact && !out.includes(msg.artifact)) out.push(msg.artifact);
+    }
+    return out;
+  }, [messages]);
+  const summarySteps = useMemo(() => {
+    const list: RunStep[] = [];
+    for (const msg of messages) {
+      if (msg.steps?.length) list.push(...msg.steps);
+    }
+    return list;
+  }, [messages]);
+  const summarySources = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { label: string; meta: string }[] = [];
+    for (const msg of messages) {
+      for (const s of msg.sources ?? []) {
+        const key = `${s.kind ?? ''}:${s.label}`;
+        if (!seen.has(key)) { seen.add(key); list.push({ label: s.label, meta: s.kind ?? 'evidence' }); }
+      }
+      for (const a of msg.attachments ?? []) {
+        const key = `file:${a.name}`;
+        if (!seen.has(key)) { seen.add(key); list.push({ label: a.name, meta: 'attachment' }); }
+      }
+    }
+    for (const s of sources) {
+      const key = `${s.kind}:${s.label}`;
+      if (!seen.has(key)) { seen.add(key); list.push({ label: s.label, meta: s.kind }); }
+    }
+    return list;
+  }, [messages, sources]);
+
+  const chatMain = (
+    <div className="h-full min-h-0 flex flex-1 flex-col text-[var(--ui-text)]" data-testid="chat-page">
+      {confirmation&&<ConfirmDialog confirmation={confirmation} onClose={()=>setConfirmation(undefined)}/>}
+      <ChatProjectModal
+        open={projectModalOpen}
+        vms={vms}
+        onClose={() => setProjectModalOpen(false)}
+        onCreated={project => {
+          setProjects(prev => [project, ...prev]);
+          setSelectedProjectId(project.id);
+          if (conversationId.current) {
+            void patchActiveConversation({ projectId: project.id });
+          }
+          notify({ message: `Created project ${project.name}`, tone: 'success' });
+        }}
+      />
+      <PageActions inline={embedded}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!embedded && (
+            <span className="ui-tip-wrap" data-tooltip={sidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'}>
+              <button
+                type="button"
+                aria-label="Toggle chat sidebar"
+                aria-pressed={sidebarOpen}
+                onClick={() => setSidebarOpen(v => !v)}
+                className={smallControl}
+              >
+                <AppIcon name="sidebar" size={16} />
+              </button>
+            </span>
+          )}
+          {embedded && <ConversationPicker activeId={conversationId.current} disabled={busy||loading} onSelect={selectConversation} />}
+          {activeProject && (
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-[var(--ui-border)] px-2 py-0.5 text-xs text-[var(--ui-text-muted)]">
+              <AppIcon name={activeProject.source_type === 'ssh' ? 'command-line' : 'folder'} size={12} />
+              <span className="truncate max-w-[8rem]">{activeProject.name}</span>
+            </span>
+          )}
+          {renaming && conversationId.current ? (
+            <form
+              className="flex items-center gap-1"
+              onSubmit={e => {
+                e.preventDefault();
+                if (renameDraft.trim()) void patchActiveConversation({ title: renameDraft.trim() });
+                setRenaming(false);
+              }}
+            >
+              <input
+                aria-label="Rename conversation"
+                className="ui-field ui-field-sm max-w-[13rem]"
+                value={renameDraft}
+                autoFocus
+                onChange={e => setRenameDraft(e.target.value)}
+                onBlur={() => setRenaming(false)}
+              />
+            </form>
+          ) : null}
+
+          <span className="ui-tip-wrap" data-tooltip="Summary">
+            <button
+              type="button"
+              aria-label="Summary"
+              aria-pressed={summaryOpen}
+              onClick={() => setSummaryOpen(v => !v)}
+              className={`${smallControl} ${summaryOpen ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] border border-[var(--ui-border)] rounded-lg' : ''}`}
+            >
+              <ActionIcon name="summary" />
+            </button>
+          </span>
+
+          <span className="ui-tip-wrap" data-tooltip="Clear history">
+            <button
+              type="button"
+              onClick={() => setConfirmation({ title: 'Clear messages', target: conversationTitle, description: 'Delete all messages in this conversation? Saved artifacts will remain.', action: clear })}
+              disabled={busy || !messages.length}
+              aria-label="Clear history"
+              className={smallControl}
+            >
+              <ActionIcon name="trash" />
+            </button>
+          </span>
+
+          <div ref={moreRef} className="relative">
+            <span className="ui-tip-wrap" data-tooltip="More">
+              <button
+                type="button"
+                aria-label="Conversation actions"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen(v => !v)}
+                className={smallControl}
+              >
+                <AppIcon name="dots-horizontal" size={16} />
+              </button>
+            </span>
+            {moreOpen && (
+              <div role="menu" aria-label="Conversation actions menu" className="chat-topbar-menu space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!conversationId.current || busy}
+                  onClick={() => { setRenameDraft(conversationTitle || 'New conversation'); setRenaming(true); setMoreOpen(false); }}
+                  className="composer-menu-item"
+                >
+                  <AppIcon name="edit" size={14} />
+                  <span>Rename</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!conversationId.current || busy}
+                  onClick={() => { void patchActiveConversation({ pinned: !activeConversation?.pinned }); setMoreOpen(false); }}
+                  className="composer-menu-item"
+                >
+                  <AppIcon name={activeConversation?.pinned ? 'star-filled' : 'star'} size={14} />
+                  <span>{activeConversation?.pinned ? 'Unpin chat' : 'Pin chat'}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!conversationId.current || busy}
+                  onClick={() => void forkActiveConversation()}
+                  className="composer-menu-item"
+                >
+                  <AppIcon name="branch" size={14} />
+                  <span>Fork chat</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!messages.length}
+                  onClick={copyTranscript}
+                  className="composer-menu-item"
+                >
+                  <AppIcon name="copy" size={14} />
+                  <span>Copy transcript</span>
+                </button>
+                <SpaLink
+                  role="menuitem"
+                  to="/artifacts"
+                  className="composer-menu-item"
+                >
+                  <AppIcon name="arrow-out-square" size={14} />
+                  <span>Open workspace</span>
+                </SpaLink>
+                {projects.length > 0 && conversationId.current && (
+                  <div className="border-t border-[var(--ui-border)] my-1 pt-1">
+                    <span className="block px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">Move to project</span>
+                    {projects.map(proj => (
+                      <button
+                        key={proj.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onClick={() => { void patchActiveConversation({ projectId: proj.id }); setMoreOpen(false); }}
+                        className="composer-menu-item justify-between"
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0">
+                          <AppIcon name="folder" size={13} />
+                          <span className="truncate">{proj.name}</span>
+                        </span>
+                        {activeConversation?.project_id === proj.id && <AppIcon name="check" size={13} />}
+                      </button>
+                    ))}
+                    {activeConversation?.project_id && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onClick={() => { void patchActiveConversation({ projectId: '' }); setMoreOpen(false); }}
+                        className="composer-menu-item text-xs text-[var(--ui-text-muted)]"
+                      >
+                        <AppIcon name="x-small" size={13} />
+                        <span>Remove from project</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="border-t border-[var(--ui-border)] my-1 pt-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!conversationId.current || busy}
+                    onClick={() => { void patchActiveConversation({ archived: !activeConversation?.archived }); setMoreOpen(false); }}
+                    className="composer-menu-item"
+                  >
+                    <AppIcon name="archive" size={14} />
+                    <span>{activeConversation?.archived ? 'Unarchive' : 'Archive'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!conversationId.current || busy}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setConfirmation({
+                        title: 'Delete conversation',
+                        target: conversationTitle || 'Conversation',
+                        description: 'Permanently delete this conversation and its messages?',
+                        action: deleteActiveConversation,
+                      });
+                    }}
+                    className="composer-menu-item text-[var(--ui-danger-fg)]"
+                  >
+                    <AppIcon name="trash" size={14} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </PageActions>
+
+      <div className="flex-1 min-h-0 flex">
+        <div className="flex-1 min-w-0 flex flex-col">
+          <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
+            <div className="max-w-3xl mx-auto py-6 space-y-6">{conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
+              {loading && <Skeleton variant="card" label="Loading…" />}
+              {!loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
+              {visibleMessages.map((root,index) => {
+                const variants=[root,...messages.filter(item=>item.variantOf===root.id&&root.id!==undefined)];
+                const selected=versionIndex[root.id??index]??variants.length-1;
+                const message=variants[Math.min(selected,variants.length-1)];
+                const selectedText=selection?.key===String(root.id??index)?selection.text:'';
+                if (message.role === 'user') {
+                  const userTime = formatMessageTimestamp(message.created_at);
+                  return (
+                    <div key={root.id ?? index} className="chat-user-wrap ml-auto max-w-[85%]">
+                      <article
+                        onMouseUp={event=>{const range=window.getSelection();const text=range?.toString().slice(0,4000);if(text&&range?.anchorNode&&event.currentTarget.contains(range.anchorNode))setSelection({key:String(root.id??index),text});}}
+                        aria-label="Your message"
+                        className="chat-user-bubble w-full rounded-2xl px-4 py-3"
+                      >
+                        <div className="whitespace-pre-wrap break-words text-sm leading-7">{message.content}</div>
+                      </article>
+                      <div className="chat-user-meta">
+                        {userTime && (
+                          <span title={new Date(message.created_at!).toLocaleString()} className="inline-flex items-center gap-1">
+                            <AppIcon name="clock" size={12} />
+                            <span>{userTime}</span>
+                          </span>
+                        )}
+                        <span className="ui-tip-wrap" data-tooltip="Copy">
+                          <button
+                            type="button"
+                            aria-label="Copy message"
+                            onClick={() => void navigator.clipboard.writeText(message.content).catch(() => setError('Clipboard unavailable.'))}
+                            className="chat-msg-icon-btn"
+                          >
+                            <AppIcon name="copy" size={13} />
+                          </button>
+                        </span>
+                        <span className="ui-tip-wrap" data-tooltip="Edit message">
+                          <button
+                            type="button"
+                            aria-label="Edit message"
+                            disabled={busy}
+                            onClick={() => { setDraft(message.content); inputRef.current?.focus(); }}
+                            className="chat-msg-icon-btn"
+                          >
+                            <AppIcon name="edit" size={13} />
+                          </button>
+                        </span>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <article key={root.id??index} onMouseUp={event=>{const range=window.getSelection();const text=range?.toString().slice(0,4000);if(text&&range?.anchorNode&&event.currentTarget.contains(range.anchorNode))setSelection({key:String(root.id??index),text});}} aria-label="AI response" className="chat-assistant-wrap max-w-full">
+                    <MarkdownOutput content={message.content} timestamp={message.created_at} />
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                      {variants.length>1&&(
+                        <>
+                          <span className="ui-tip-wrap" data-tooltip="Previous version">
+                            <button type="button" className="chat-msg-icon-btn" aria-label="Previous version" disabled={selected===0} onClick={()=>setVersionIndex(previous=>({...previous,[root.id??index]:selected-1}))}><AppIcon name="caret-left" size={13} /></button>
+                          </span>
+                          <span className="text-xs text-[var(--ui-text-muted)]">{selected+1}/{variants.length}</span>
+                          <span className="ui-tip-wrap" data-tooltip="Next version">
+                            <button type="button" className="chat-msg-icon-btn" aria-label="Next version" disabled={selected>=variants.length-1} onClick={()=>setVersionIndex(previous=>({...previous,[root.id??index]:selected+1}))}><AppIcon name="caret-right" size={13} /></button>
+                          </span>
+                        </>
+                      )}
+                      {message.id&&(
+                        <span className="ui-tip-wrap" data-tooltip="Regenerate response">
+                          <button type="button" className="ui-button" disabled={busy||!!message.attachments?.length} onClick={()=>void send(false,'Regenerate',message.id)}>Regenerate</button>
+                        </span>
+                      )}
+                      <span className="ui-tip-wrap" data-tooltip="Summarize response">
+                        <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/summarize Summarize the following excerpt:\n'+(selectedText||message.content).slice(0,8000));inputRef.current?.focus();}}>Summarize</button>
+                      </span>
+                      {selectedText&&(
+                        <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}>Explain selection</button>
+                      )}
+                    </div>
+                    <RunTimeline steps={message.steps??[]}/>
+                    {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
+                    {message.artifact&&<SpaLink className="ui-button mt-2" to={'/artifacts?name='+encodeURIComponent(message.artifact)}>Open output <AppIcon name="arrow-up-right" size={13} /></SpaLink>}
+                    {message.role==='assistant'&&message.provider&&<p className="text-xs text-[var(--ui-text-muted)] mt-2">{message.provider} · {message.model||'Default model'}</p>}
+                  </article>
+                );
+              })}
+              {busy && <article aria-label="AI response streaming" className="streaming-answer"><AIRunPanel text={reveal.text} busy stage={stage} steps={steps}/></article>}
+            </div>
+          </div>
+          <div className={`shrink-0 pb-4 ${embedded ? 'px-2' : 'px-4 md:px-8'}`}><div className="max-w-3xl mx-auto relative">
       {error&&<div role="alert" className="mb-2 text-xs text-[var(--ui-danger-fg)]">{failureKind&&failedRequest&&<strong>{failureKind}: </strong>}{error}{failedRequest&&<button type="button" disabled={busy} className="ui-button ml-2" onClick={()=>{if(failedRequest.permission==='ask'&&failedRequest.sources.length)setApproval(true);else void runChat(failedRequest);}}>Retry</button>}</div>}
       {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true});else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
       <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
-        provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission}
+        provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission} activeProject={activeProject}
         busy={busy} loading={loading} attaching={attaching} stopping={stopping} loadingModels={loadingModels} modelMessage={modelMessage} status={composerStatus} inputRef={inputRef}
         onDraft={changeDraft} onMode={chooseMode} onMenu={setMenu} onProvider={selectProvider}
         onModel={value=>{setModel(value);setEffort('default');setApproval(false);}} onEffort={value=>{setEffort(value);setApproval(false);}} onPermission={value=>{setPermission(value);setApproval(false);}}
@@ -362,6 +822,198 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           {menu==='skills'&&!skills.length&&<p className="p-2 text-sm">{skillCatalogError ? 'Unable to load skill catalog.' : 'No enabled skills.'}</p>}
           {menu==='skills'&&skills.map(item=><button type="button" key={item.id} onClick={()=>{setSkill(item.id);setApproval(false);setDraft(value=>value.replace(/(^|\s)\/[^\s]*$/,'$1'));setMenu(null);inputRef.current?.focus();}} className="composer-menu-item" aria-pressed={skill===item.id}><span className="min-w-0 break-all">/{item.id}</span>{skill===item.id&&<AppIcon name="check" size={14} />}</button>)}
         </>}/>
-    </div></div>
-  </div>;
+          </div></div>
+        </div>
+
+        {summaryOpen && (
+          <aside aria-label="Conversation summary" className="chat-summary-drawer">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">Summary</span>
+              <button type="button" aria-label="Close summary" onClick={() => setSummaryOpen(false)} className="chat-msg-icon-btn">
+                <AppIcon name="x-small" size={14} />
+              </button>
+            </div>
+            <Card className="p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Outputs</span>
+                <SpaLink to="/artifacts" aria-label="Open outputs workspace" className="chat-msg-icon-btn">
+                  <AppIcon name="add-small" size={14} />
+                </SpaLink>
+              </div>
+              {summaryOutputs.length > 0 ? (
+                <div className="space-y-1">
+                  {summaryOutputs.map(name => (
+                    <SpaLink key={name} to={`/artifacts?name=${encodeURIComponent(name)}`} className="composer-menu-item text-xs">
+                      <AppIcon name="file" size={13} />
+                      <span className="truncate">{name}</span>
+                    </SpaLink>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--ui-text-muted)]">No outputs generated yet.</p>
+              )}
+            </Card>
+            <Card className="p-3 space-y-2">
+              <span className="block text-xs font-semibold">Run Steps &amp; Agent</span>
+              <div className="flex items-center gap-2 text-xs text-[var(--ui-text-muted)]">
+                <ProviderBrandIcon provider={provider} size={15} />
+                <span>{summarySteps.length ? `${summarySteps.length} steps completed` : `${provider} · ${model || 'Default model'}`}</span>
+              </div>
+            </Card>
+            <Card className="p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold">Sources</span>
+                <button
+                  type="button"
+                  aria-label="Add source"
+                  onClick={() => setMenu('source')}
+                  className="chat-msg-icon-btn"
+                >
+                  <AppIcon name="add-small" size={14} />
+                </button>
+              </div>
+              {summarySources.length > 0 ? (
+                <div className="space-y-1">
+                  {summarySources.map((src, idx) => (
+                    <div key={`${src.label}-${idx}`} className="flex items-center gap-2 text-xs py-0.5 text-[var(--ui-text-muted)]">
+                      <AppIcon name="link" size={12} className="flex-none" />
+                      <span className="truncate flex-1 text-[var(--ui-text)]">{src.label}</span>
+                      <span className="text-[10px] uppercase">{src.meta}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--ui-text-muted)]">No log sources or attachments linked.</p>
+              )}
+            </Card>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+
+  if (embedded || !sidebarOpen) {
+    return chatMain;
+  }
+
+  return (
+    <SecondaryShell
+      width="chat"
+      className="text-[var(--ui-text)]"
+      sidebar={(
+        <SecondarySidebar
+          ariaLabel="Chat history"
+          header={(
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => void createNewChat()}
+                disabled={busy}
+                className="secondary-nav-item font-medium"
+              >
+                <AppIcon name="chat-add" size={15} />
+                <span>New chat</span>
+              </button>
+              <label className="flex items-center gap-2 rounded-lg border border-[var(--ui-border)] px-2.5 py-1.5 text-xs focus-within:border-[var(--custom-focus,#4682D5)]">
+                <AppIcon name="search" size={13} className="text-[var(--ui-text-muted)] flex-none" />
+                <input
+                  aria-label="Search conversations"
+                  placeholder="Search conversations…"
+                  value={sidebarSearch}
+                  onChange={e => setSidebarSearch(e.target.value)}
+                  className="w-full min-w-0 bg-transparent text-xs focus:outline-none"
+                />
+              </label>
+            </div>
+          )}
+          footer={(
+            <button
+              type="button"
+              onClick={() => setShowArchived(v => !v)}
+              className="secondary-nav-item text-xs text-[var(--ui-text-muted)]"
+            >
+              <AppIcon name="archive" size={14} />
+              <span>{showArchived ? 'Hide archived' : 'Show archived'}</span>
+            </button>
+          )}
+        >
+          <div className="space-y-1">
+            <div className="secondary-nav-heading">
+              <span>Projects</span>
+              <span className="ui-tip-wrap" data-tooltip="Add project">
+                <button
+                  type="button"
+                  aria-label="Add project"
+                  onClick={() => setProjectModalOpen(true)}
+                  className="chat-msg-icon-btn"
+                >
+                  <AppIcon name="folder-plus" size={14} />
+                </button>
+              </span>
+            </div>
+            {projects.length === 0 ? (
+              <p className="px-3 py-1 text-xs text-[var(--ui-text-muted)]">No projects yet.</p>
+            ) : (
+              projects.map(project => {
+                const isSelected = selectedProjectId === project.id;
+                const projectChats = filteredConversations.filter(c => c.project_id === project.id);
+                return (
+                  <div key={project.id} className="space-y-0.5">
+                    <button
+                      type="button"
+                      data-selected={isSelected ? 'true' : undefined}
+                      onClick={() => setSelectedProjectId(prev => prev === project.id ? '' : project.id)}
+                      className="secondary-nav-item"
+                    >
+                      <AppIcon name={project.source_type === 'ssh' ? 'command-line' : 'folder'} size={14} />
+                      <span className="min-w-0 flex-1 truncate text-sm">{project.name}</span>
+                      {projectChats.length > 0 && <span className="secondary-nav-badge">{projectChats.length}</span>}
+                    </button>
+                    {isSelected && projectChats.map(conv => (
+                      <button
+                        key={conv.id}
+                        type="button"
+                        data-selected={conv.id === conversationId.current ? 'true' : undefined}
+                        onClick={() => void selectConversation(conv.id)}
+                        className="secondary-nav-item pl-7 text-xs"
+                      >
+                        {Boolean(conv.pinned) && <AppIcon name="star-filled" size={12} className="flex-none text-[#D97757]" />}
+                        <span className="min-w-0 flex-1 truncate">{conv.title || 'New conversation'}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="space-y-1 mt-2">
+            <div className="secondary-nav-heading">
+              <span>Recents</span>
+            </div>
+            {recentConversations.length === 0 ? (
+              <p className="px-3 py-1 text-xs text-[var(--ui-text-muted)]">No recent chats.</p>
+            ) : (
+              recentConversations.map(conv => (
+                <button
+                  key={conv.id}
+                  type="button"
+                  data-selected={conv.id === conversationId.current ? 'true' : undefined}
+                  onClick={() => void selectConversation(conv.id)}
+                  className="secondary-nav-item"
+                >
+                  {conv.pinned ? (
+                    <AppIcon name="star-filled" size={13} className="flex-none text-[#D97757]" />
+                  ) : null}
+                  <span className="min-w-0 flex-1 truncate text-sm">{conv.title || 'New conversation'}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </SecondarySidebar>
+      )}
+    >
+      {chatMain}
+    </SecondaryShell>
+  );
 }

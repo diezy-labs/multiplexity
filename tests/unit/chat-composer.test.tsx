@@ -57,9 +57,10 @@ it('synchronizes diagnostic and skill shortcuts, preserves skill across mode swi
   expect(screen.getByTestId('composer-mode').textContent).toContain('Host resources');
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'/summarize Investigate'}});
   mode('Service status');expect(screen.getByLabelText('Remove skill summarize')).toBeTruthy();
-  fireEvent.click(screen.getByLabelText('AI Settings'));expect(screen.getAllByRole('dialog')).toHaveLength(1);
-  fireEvent.keyDown(screen.getByLabelText('Permission'),{key:'Escape'});await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
-  await waitFor(()=>expect(document.activeElement).toBe(screen.getByLabelText('AI Settings')));
+  const permBtn = screen.getByLabelText('Permission');
+  fireEvent.click(permBtn);expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  fireEvent.keyDown(screen.getByLabelText('Ask for approval'),{key:'Escape'});await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(()=>expect(document.activeElement).toBe(permBtn));
 });
 it('supports keyboard menu navigation and source-free send with ordinary punctuation',async()=>{
   await mount();const add=screen.getByLabelText('Add to chat');fireEvent.click(add);
@@ -70,9 +71,9 @@ it('supports keyboard menu navigation and source-free send with ordinary punctua
   fireEvent.keyDown(screen.getByLabelText('Chat message'),{key:'Enter'});await waitFor(()=>expect(bodies).toHaveLength(1));expect(bodies[0].sources).toEqual([]);
 });
 it('invalidates approval after provider, model, permission, and mode changes; Retry retains its snapshot',async()=>{
-  await mount(true);fireEvent.click(screen.getByLabelText('AI Settings'));fireEvent.change(screen.getByLabelText('Permission'),{target:{value:'ask'}});fireEvent.click(screen.getByLabelText('Close menu'));
+  await mount(true);fireEvent.click(screen.getByLabelText('Permission'));fireEvent.click(screen.getByLabelText('Ask for approval'));
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Original'}});fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();expect(bodies).toHaveLength(0);
-  fireEvent.change(screen.getByLabelText('AI provider'),{target:{value:'openai'}});expect(screen.queryByLabelText('Log read permission')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Select model'));fireEvent.change(screen.getByLabelText('AI provider'),{target:{value:'openai'}});fireEvent.click(screen.getByLabelText('Close menu'));expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();
   mode('Service status');expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));fireEvent.click(screen.getByText('Allow'));await waitFor(()=>expect(bodies).toHaveLength(1));expect(bodies[0]).toMatchObject({permission:'ask',approved:true,provider:'openai',diagnostic:'status'});
@@ -87,7 +88,18 @@ it('handles backend approvalRequired and asks again with the failed request snap
 });
 it('keeps the narrow composer context collapsed and rejects unsupported images without clearing text',async()=>{
   await mount(true,true);expect(screen.getByText(/Context · 1 source/).closest('details')?.open).toBe(false);
-  fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Keep text'}});fireEvent.change(screen.getByLabelText('AI provider'),{target:{value:'kiro'}});
+  fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Keep text'}});
+  fireEvent.click(screen.getByLabelText('Select model'));fireEvent.change(screen.getByLabelText('AI provider'),{target:{value:'kiro'}});fireEvent.click(screen.getByLabelText('Close menu'));
   fireEvent.change(screen.getByLabelText('Attachment file'),{target:{files:[new File(['fixture'],'image.png',{type:'image/png'})]}});
   expect(await screen.findByText('This provider adapter does not support image inputs.')).toBeTruthy();expect((screen.getByLabelText('Chat message') as HTMLTextAreaElement).value).toBe('Keep text');
+});
+it('exposes Configure AI Provider link directly when no enabled provider is available',async()=>{
+  const original=fetch;
+  vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
+    if(url==='/api/ai/settings')return new Response(JSON.stringify({provider:'codex',model:'',connections:[{provider:'codex',model:'',configured:true,cliPath:'',apiKeyHint:'',profile:{label:'',description:'',color:'',enabled:false,verified:false,version:'',models:[],disabledModels:[]}}]}),{headers:{'Content-Type':'application/json'}});
+    return original(url,options);
+  }));
+  await mount();
+  const link=await screen.findByRole('link',{name:'Configure AI Provider'});
+  expect(link.getAttribute('href')).toBe('/settings?section=ai');
 });

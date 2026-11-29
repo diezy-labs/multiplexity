@@ -9,7 +9,7 @@ import { parse } from 'jsonc-parser';
 import AIProviderSettings from '@/components/AIProviderSettings';
 import IntegrationsSettings from '@/components/IntegrationsSettings';
 import PoliciesSettings from '@/components/PoliciesSettings';
-import { AppIcon, Button, Card, useSnackbar, type McpIconName } from '@/components/ui';
+import { Button, Card, SecondaryShell, SecondarySidebar, useSnackbar, type McpIconName } from '@/components/ui';
 import { FONT_OPTIONS, THEME_KEYS, defaultAppearance, type Appearance } from '@/lib/appearance';
 import { applyAppearance } from '@/components/AppearanceProvider';
 import { themePresets, selectedPreset } from '@/lib/themes';
@@ -92,21 +92,22 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="library-shell mx-auto max-w-6xl text-[var(--ui-text)]">
-      <nav aria-label="Settings sections" className="library-nav">
-        {SETTINGS_SECTIONS.map(item => (
-          <Link
-            key={item.id}
-            to={'/settings?' + new URLSearchParams({ section: item.id.toLowerCase() })}
-            aria-current={section === item.id ? 'page' : undefined}
-            onClick={() => setMessage('')}
-          >
-            <AppIcon name={item.icon} size={16} />
-            <span className="truncate">{item.label}</span>
-          </Link>
-        ))}
-      </nav>
-
+    <SecondaryShell
+      className="max-w-6xl text-[var(--ui-text)]"
+      sidebar={(
+        <SecondarySidebar
+          ariaLabel="Settings sections"
+          items={SETTINGS_SECTIONS.map(item => ({
+            id: item.id,
+            label: item.label,
+            icon: item.icon,
+            to: '/settings?' + new URLSearchParams({ section: item.id.toLowerCase() }),
+            active: section === item.id,
+            onClick: () => setMessage(''),
+          }))}
+        />
+      )}
+    >
       <section className="library-surface space-y-5" aria-label={activeMeta.label}>
         <div className="library-heading" style={{ marginBottom: '0.25rem' }}>
           <div>
@@ -216,6 +217,6 @@ export default function SettingsPage() {
           {message && <p role="status" className="text-sm text-[var(--ui-text-muted)]">{message}</p>}
         </div>
       </section>
-    </div>
+    </SecondaryShell>
   );
 }

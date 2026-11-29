@@ -21,6 +21,7 @@ export const LIBRARY_APPS: readonly {
   { id: 'jira', name: 'Jira', description: 'Manage follow-up issue drafts for Evidence Cases.', category: 'Developer Tools', icon: 'checklist', connectors: ['jira'] },
   { id: 'checkmarx', name: 'Checkmarx', description: 'Manage SCA connections and security finding evidence.', category: 'Developer Tools', icon: 'evals', connectors: ['checkmarx'] },
   { id: 'mcp', name: 'MCP', description: 'Configure MCP server connections, probes, and available tools.', category: 'Developer Tools', icon: 'tool', connectors: [] },
+  { id: 'work-board', name: 'Work Board', description: 'Board-driven multi-role Kanban workflow with per-role AI providers and isolated git worktrees.', category: 'Developer Tools', icon: 'checklist', href: '/board' },
 ];
 
 export type LibraryApp = (typeof LIBRARY_APPS)[number];
@@ -222,6 +223,18 @@ export const APP_METADATA: Record<string, AppDetailMeta> = {
       { id: 'mcp-exec', group: 'write', name: 'Invoke MCP tool calls in agent runs', description: 'Runtime invocations respect composer tool selection & safety policies.', state: 'ask' },
     ],
     skillIds: ['debugger', 'diagnose', 'explain', 'summarize'],
+  },
+  'work-board': {
+    adapter: 'Native Workspace',
+    overview: [
+      'Organize engineering work on a board-driven Kanban workflow where each column maps to a dedicated Role.',
+      'Bind each Role to its own AI Provider, model override, system prompt, and isolated git worktree execution mode.',
+    ],
+    permissions: [
+      { id: 'board-read', group: 'read', name: 'Read boards, cards & role run outputs', description: 'Inspect Kanban stages, card history, AI role outputs, and captured diffs.', state: 'allow' },
+      { id: 'board-exec', group: 'write', name: 'Execute role agents & git worktrees', description: 'Stage runs obey per-role permissions and approval gates before transitions.', state: 'ask' },
+    ],
+    skillIds: ['debugger', 'linux-admin', 'explain', 'summarize'],
   },
 };
 

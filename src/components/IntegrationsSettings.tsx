@@ -259,6 +259,12 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
         </label>
         {editing?.hasCa && <Checkbox size="sm" checked={removeCa} onCheckedChange={setRemoveCa} label="Remove custom CA" />}
         {!scm && <Checkbox size="sm" checked={insecureTls} onCheckedChange={setInsecureTls} label="Allow lab/internal TLS certificates" />}
+        {!scm && insecureTls && (
+          <p role="note" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] px-3 py-2 flex items-center gap-2">
+            <AppIcon name="warning" size={14} className="flex-none" />
+            <span>TLS verification bypassed: use only in isolated non-production networks; prefer Enterprise CA (PEM) above.</span>
+          </p>
+        )}
         <div className="flex gap-2">
           <button type="submit" className="ui-button" disabled={busy}>{editing ? 'Save Changes' : 'Save Connector'}</button>
           {editing && <button type="button" className="ui-button" onClick={resetConnector}>Cancel</button>}
@@ -324,6 +330,12 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
           <textarea className="ui-field ui-textarea w-full mt-1 font-mono" rows={2} maxLength={32768} value={mcpCaPem} onChange={(e) => setMcpCaPem(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" />
         </label>
         <Checkbox size="sm" checked={mcpInsecureTls} onCheckedChange={setMcpInsecureTls} label="Allow lab/internal TLS certificates (MCP HTTP)" />
+        {mcpInsecureTls && (
+          <p role="note" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] px-3 py-2 flex items-center gap-2">
+            <AppIcon name="warning" size={14} className="flex-none" />
+            <span>MCP HTTP TLS verification bypassed: attach Enterprise CA (PEM) for trusted corporate endpoints.</span>
+          </p>
+        )}
         <button type="submit" className="ui-button" disabled={busy}>Add MCP</button>
       </form>}
 

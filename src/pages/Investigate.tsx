@@ -84,6 +84,7 @@ export default function InvestigatePage() {
   const [connectors, setConnectors] = useState<ConnectorSummary[]>([]);
   const [clusters, setClusters] = useState<{ id: string; label: string }[]>([]);
   const [restartClusterId, setRestartClusterId] = useState('');
+  const [restartOutcome, setRestartOutcome] = useState<string>('');
   const [aiProviders, setAiProviders] = useState<{ provider: string; model: string; configured?: boolean; profile?: { label?: string; enabled?: boolean } }[]>([]);
   const [jiraDrafts, setJiraDrafts] = useState<{ id: string; project_key: string; summary: string; body: string; acceptance_criteria: string; status: string; issue_key?: string }[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -526,8 +527,10 @@ export default function InvestigatePage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Restart failed.');
+      const outcome = String(data.receipt?.status || 'recorded');
+      setRestartOutcome(outcome);
       setRestartPreview(null);
-      setStatusMessage(`Receipt recorded (${data.receipt?.status || 'recorded'}).`);
+      setStatusMessage(`Receipt recorded (${outcome}).`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Restart failed.');
     } finally {
@@ -578,8 +581,20 @@ export default function InvestigatePage() {
       </div>
 
       {statusMessage && (
-        <div role="status" className="ui-card px-3 py-2 text-xs">
-          {statusMessage}
+        <div role="status" className="ui-card px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {restartOutcome && (
+              <Badge tone={restartOutcome === 'success' ? 'success' : restartOutcome === 'denied' ? 'danger' : 'warning'}>
+                {restartOutcome}
+              </Badge>
+            )}
+            <span>{statusMessage}</span>
+          </div>
+          {restartOutcome && (
+            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--custom-focus,#4682D5)]">
+              View receipt in Activity →
+            </Link>
+          )}
         </div>
       )}
 
@@ -893,9 +908,19 @@ export default function InvestigatePage() {
       {restartPreview && (
         <Dialog title="Confirm Non-Production Restart" onClose={() => setRestartPreview(null)}>
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
-              <div className="flex items-center gap-1.5 font-semibold"><AppIcon name="warning" size={14} /> Preview</div>
-              <div>{restartPreview.namespace} / {restartPreview.kind}/{restartPreview.workload} ({restartPreview.environment})</div>
+            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold"><AppIcon name="warning" size={14} /> Preview</span>
+                <div className="flex items-center gap-1.5">
+                  <Badge tone={/^(prod|production)$/i.test(restartPreview.environment) ? 'danger' : 'accent'}>
+                    {restartPreview.environment}
+                  </Badge>
+                  <Badge tone={/^(prod|production)$/i.test(restartPreview.environment) ? 'danger' : 'success'}>
+                    {/^(prod|production)$/i.test(restartPreview.environment) ? 'Policy: Blocked (prod)' : 'Policy: Allowed'}
+                  </Badge>
+                </div>
+              </div>
+              <div>{restartPreview.namespace} / {restartPreview.kind}/{restartPreview.workload}</div>
               <div className="opacity-90">{restartPreview.impact}</div>
             </div>
             {clusters.length > 0 ? (
@@ -909,12 +934,18 @@ export default function InvestigatePage() {
               </label>
             ) : (
               <p className="text-[var(--ui-danger-fg)]">
-                No OpenShift cluster connected. <Link to="/openshift" className="underline">Connect a cluster first</Link>.
+                No OpenShift cluster connected. <Link to="/openshift?connect=1" className="underline">Connect a cluster first</Link>.
               </p>
             )}
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setRestartPreview(null)}>Cancel</Button>
-              <Button type="button" variant="primary" leadingIcon={<AppIcon name="branch" size={13} />} onClick={() => void executeRestart()} disabled={busy || !restartClusterId}>
+              <Button
+                type="button"
+                variant="primary"
+                leadingIcon={<AppIcon name="branch" size={13} />}
+                onClick={() => void executeRestart()}
+                disabled={busy || !restartClusterId || /^(prod|production)$/i.test(restartPreview.environment)}
+              >
                 Execute &amp; Record Receipt
               </Button>
             </div>

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MarkdownOutput from '@/components/MarkdownOutput';
+import PrettifyModal from '@/components/PrettifyModal';
 import SnippetPanel from '@/components/SnippetPanel';
 import AIAnalyzeModal from '@/components/AIAnalyzeModal';
 import { themePresets } from '@/lib/themes';
@@ -41,4 +42,9 @@ it('uses the same Markdown renderer for service AI analysis',async()=>{
   fireEvent.click(await screen.findByText('Send to Provider'));
   expect(await screen.findByRole('heading',{name:'Diagnosis'})).toBeTruthy();
   expect((await screen.findByText('Synthetic evidence')).tagName).toBe('STRONG');
+});
+it('highlights JSON in PrettifyModal without injecting raw HTML elements',()=>{
+  const {container}=render(<PrettifyModal isOpen onClose={()=>{}} rawText={'{"msg":"<img src=x onerror=alert(1)>","ok":true,"count":2}'} />);
+  expect(container.querySelector('img,script')).toBeNull();
+  expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
 });

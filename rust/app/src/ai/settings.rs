@@ -30,7 +30,7 @@ pub fn needs_key(provider: &str) -> bool {
     !is_cli(provider) && !matches!(provider, "ollama" | "custom")
 }
 
-fn default_endpoint(provider: &str) -> &'static str {
+pub(crate) fn default_endpoint(provider: &str) -> &'static str {
     match provider {
         "openai" => "https://api.openai.com/v1",
         "claude" => "https://api.anthropic.com/v1",
@@ -152,6 +152,48 @@ pub fn connection(state: &AppState, provider: &str) -> Result<Connection, AppErr
         saved: row.is_some(),
         profile: serde_json::from_str(text(value, "profile_json")).unwrap_or_default(),
     })
+}
+
+pub(crate) fn connection_from_profile(
+    state: &AppState,
+    user_id: &str,
+    profile_id: &str,
+) -> Result<Option<Connection>, AppError> {
+    let row = state.db.one(
+        "SELECT * FROM ai_provider_profiles WHERE id=? AND user_id=?",
+        &[json!(profile_id), json!(user_id)],
+    )?;
+    let Some(value) = row else {
+        return Ok(None);
+    };
+    let provider = text(&value, "provider");
+    if !PROVIDERS.contains(&provider) {
+        return Err(AppError::bad_request("Invalid provider in profile."));
+    }
+    let key = if text(&value, "api_key_encrypted").is_empty() {
+        String::new()
+    } else {
+        state.db.decrypt(
+            text(&value, "api_key_encrypted"),
+            text(&value, "api_key_iv"),
+            text(&value, "api_key_auth_tag"),
+        )?
+    };
+    let endpoint = text(&value, "endpoint");
+    let endpoint = if !matches!(provider, "gemini" | "ollama" | "custom") || endpoint.is_empty() {
+        default_endpoint(provider)
+    } else {
+        endpoint
+    };
+    Ok(Some(Connection {
+        provider: provider.to_owned(),
+        model: text(&value, "model").to_owned(),
+        key,
+        cli_path: text(&value, "cli_path").to_owned(),
+        endpoint: endpoint.to_owned(),
+        saved: true,
+        profile: serde_json::from_str(text(&value, "profile_json")).unwrap_or_default(),
+    }))
 }
 
 pub fn active(state: &AppState) -> Result<String, AppError> {

@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod auth;
+pub mod board;
 pub mod core;
 pub mod databases;
 pub mod integrations;
@@ -192,6 +193,7 @@ pub fn router(state: AppState, frontend_dir: PathBuf) -> Router {
         .merge(integrations::router())
         .merge(pilot::router())
         .merge(scm::router())
+        .merge(board::router())
         .merge(library::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

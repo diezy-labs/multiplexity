@@ -383,8 +383,40 @@ pub async fn complete(
 ) -> Result<String, AppError> {
     let provider = text(body, "provider");
     let connection = settings::connection(state, provider)?;
+    complete_with_connection(
+        state,
+        user,
+        connection,
+        body,
+        messages,
+        context,
+        None,
+        None,
+        cancel,
+        observer,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Board orchestrator passes role-scoped connection, prompt, and worktree cwd explicitly"
+)]
+pub(crate) async fn complete_with_connection(
+    state: &AppState,
+    user: &str,
+    connection: settings::Connection,
+    body: &Value,
+    messages: Vec<Value>,
+    context: &str,
+    role_system_prompt: Option<&str>,
+    cwd_override: Option<&std::path::Path>,
+    cancel: &CancellationToken,
+    observer: Option<Observer>,
+) -> Result<String, AppError> {
+    let provider = connection.provider.as_str();
     let model = if text(body, "model").is_empty() {
-        &connection.model
+        connection.model.as_str()
     } else {
         text(body, "model")
     };
@@ -412,8 +444,13 @@ pub async fn complete(
             ));
         }
     }
+    let role_block = role_system_prompt
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("\nRole instructions:\n{s}"))
+        .unwrap_or_default();
     let system = format!(
-        "{SYSTEM}\nPermission: {permission}.\nShared workspace instructions:\n{}",
+        "{SYSTEM}{role_block}\nPermission: {permission}.\nShared workspace instructions:\n{}",
         instructions.chars().take(40000).collect::<String>()
     );
     let mut input = messages;
@@ -450,6 +487,21 @@ pub async fn complete(
                 .collect::<Vec<_>>()
                 .join("\n\n")
         );
+        if let Some(cwd) = cwd_override {
+            return super::cli::complete_in_dir(
+                cwd,
+                &connection,
+                &executable,
+                model,
+                effort,
+                permission,
+                &prompt,
+                &images,
+                cancel,
+                observer,
+            )
+            .await;
+        }
         return super::cli::complete(
             state,
             user,

@@ -363,7 +363,45 @@ async fn kong_delete(
 ) -> ApiResult {
     kong_mutate(s, u, b, Method::DELETE).await
 }
-pub(crate) async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -> ApiResult {
+async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -> ApiResult {
+    let env = string(&body, "environment").trim().to_owned();
+    let entity = string(&body, "entity").to_owned();
+    let target = if method == Method::POST {
+        string(&body["data"], "name").trim().to_owned()
+    } else {
+        string(&body, "id").to_owned()
+    };
+    let target_label = if target.is_empty() { entity.clone() } else { target };
+    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
+    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+        let _ = crate::pilot::ops::record_receipt(
+            &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
+            "denied", "Target rejected by non-production policy.", "No changes made.",
+        );
+        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
+    }
+    match kong_mutate_inner(state.clone(), user.clone(), body, method.clone()).await {
+        Ok(val) => {
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
+                "success", &format!("Kong {method} mutation on {target_label} succeeded."), "Inspect the Kong service/route list.",
+            );
+            Ok(Json(val))
+        }
+        Err(err) => {
+            let (status, summary, post) = crate::pilot::ops::classify_op_error(
+                AppError::new(err.status, err.message.clone()),
+                "Kong Admin API mutation failed.",
+            );
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
+                status, &summary, &post,
+            );
+            Err(err)
+        }
+    }
+}
+pub(crate) async fn kong_mutate_inner(state: AppState, user: User, body: Value, method: Method) -> Result<Value, AppError> {
     if body.to_string().len() > 16000 {
         return Err(bad("Payload is too large."));
     }
@@ -390,19 +428,17 @@ pub(crate) async fn kong_mutate(state: AppState, user: User, body: Value, method
             format!("/{id}")
         }
     );
-    Ok(Json(
-        remote_json(
-            string(&row, "admin_url"),
-            &token(&state, &row)?,
-            &endpoint,
-            method,
-            data.as_ref(),
-            true,
-            false,
-            "application/json",
-        )
-        .await?,
-    ))
+    remote_json(
+        string(&row, "admin_url"),
+        &token(&state, &row)?,
+        &endpoint,
+        method,
+        data.as_ref(),
+        true,
+        false,
+        "application/json",
+    )
+    .await
 }
 fn public_cluster(row: &Value) -> Value {
     json!({"id":row["id"],"label":row["label"],"apiUrl":row["api_url"],"consoleUrl":row["console_url"],"authType":row["auth_type"],"idp":row["idp"],"username":row["username"],"insecureTls":row["insecure_tls"]==1,"hasToken":!string(row,"token_encrypted").is_empty(),"hasCa":!string(row,"ca_pem").is_empty()})
@@ -985,6 +1021,21 @@ async fn ocp_action(
     Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
+    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("");
+    let env = string(&body, "environment").trim();
+    let env_label = if env.is_empty() { "unscoped" } else { env };
+    let action = string(&body, "action");
+    let op_type = if action == "save-configmap" { "ocp_configmap" } else { "ocp_rollout" };
+    let project_raw = string(&body, "project");
+    let name_raw = string(&body, "name");
+    let kind_raw = if action == "save-configmap" { "ConfigMap" } else { string(&body, "kind") };
+    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, env) {
+        let _ = crate::pilot::ops::record_receipt(
+            &state, &user, None, op_type, cluster_id, op_type, project_raw, name_raw, kind_raw, env_label,
+            "denied", "Target rejected by non-production policy.", "No changes made.",
+        );
+        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
+    }
     let row = connection(
         &state,
         &user,
@@ -997,9 +1048,9 @@ async fn ocp_action(
             "Connect OpenShift API first.",
         )
     })?;
-    let project = k8s_name(string(&body, "project"))?;
-    let name = k8s_name(string(&body, "name"))?;
-    let (endpoint, method, data, content_type) = match string(&body, "action") {
+    let project = k8s_name(project_raw)?;
+    let name = k8s_name(name_raw)?;
+    let (endpoint, method, data, content_type) = match action {
         "rollout-restart" if string(&body, "kind") == "DeploymentConfig" => (
             format!(
                 "/apis/apps.openshift.io/v1/namespaces/{project}/deploymentconfigs/{name}/instantiate"
@@ -1037,7 +1088,9 @@ async fn ocp_action(
         }
         _ => return Err(bad("Unknown action.")),
     };
-    let result = remote_json_ca(
+    let cluster_label = string(&row, "label");
+    let resolved_cid = string(&row, "id");
+    match remote_json_ca(
         string(&row, "api_url"),
         &token(&state, &row)?,
         &endpoint,
@@ -1048,12 +1101,32 @@ async fn ocp_action(
         string(&row, "ca_pem"),
         content_type,
     )
-    .await?;
-    Ok(Json(if string(&body, "action") == "save-configmap" {
-        json!({"success":true,"item":result})
-    } else {
-        json!({"success":true,"result":result})
-    }))
+    .await
+    {
+        Ok(result) => {
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, op_type, resolved_cid, cluster_label, project, name, kind_raw, env_label,
+                "success", &format!("Direct OpenShift {action} on {name} ({project}) succeeded."),
+                "Verify OpenShift resource status.",
+            );
+            Ok(Json(if action == "save-configmap" {
+                json!({"success":true,"item":result})
+            } else {
+                json!({"success":true,"result":result})
+            }))
+        }
+        Err(err) => {
+            let (status, summary, post) = crate::pilot::ops::classify_op_error(
+                AppError::new(err.status, err.message.clone()),
+                "OpenShift operation failed.",
+            );
+            let _ = crate::pilot::ops::record_receipt(
+                &state, &user, None, op_type, resolved_cid, cluster_label, project, name, kind_raw, env_label,
+                status, &summary, &post,
+            );
+            Err(err)
+        }
+    }
 }
 
 #[derive(Default)]

@@ -30,6 +30,10 @@ export default function DatabaseManagementPage() {
   // Connection state
   const [connections, setConnections] = useState<ConnectionItem[]>([]);
   const [activeConnectionId, setActiveConnectionId] = useState<string | null>(null);
+  const activeConnection = useMemo(
+    () => connections.find((c) => c.id === activeConnectionId) ?? null,
+    [connections, activeConnectionId],
+  );
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
 
   // Connection form state
@@ -857,7 +861,17 @@ export default function DatabaseManagementPage() {
 
         {/* Main content area */}
         <div className="flex-1 flex flex-col gap-2 min-w-0 min-h-0">
-          <div className="flex items-center justify-between text-xs px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+            <div className="flex items-center gap-2">
+              <Badge
+                dot
+                tone={activeConnection && activeConnection.status === 'connected' ? 'success' : 'neutral'}
+              >
+                {activeConnection
+                  ? `${activeConnection.status === 'connected' ? 'Connected' : activeConnection.status} · ${activeConnection.label || activeConnection.host} (${activeConnection.dbType})`
+                  : 'Disconnected'}
+              </Badge>
+            </div>
             <label className="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"

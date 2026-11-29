@@ -189,6 +189,14 @@ async fn list(State(state): State<AppState>, Extension(user): Extension<User>) -
     Ok(Json(json!({"skills":skills})))
 }
 
+pub(crate) fn read_skill_text(state: &AppState, user: &str, id: &str) -> Result<String, AppError> {
+    let (content, enabled) = lookup(state, user, id)?;
+    if !enabled {
+        return Err(AppError::bad_request("Skill is disabled."));
+    }
+    Ok(content)
+}
+
 fn skill_detail(state: &AppState, user: &str, id: &str) -> ApiResult {
     let (content, enabled) = lookup(state, user, id)?;
     Ok(Json(

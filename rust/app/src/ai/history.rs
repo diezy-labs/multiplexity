@@ -10,26 +10,62 @@ pub fn conversation(
 ) -> Result<Option<Value>, AppError> {
     if let Some(id) = id {
         state.db.one(
-            "SELECT id,title,archived,updated_at FROM ai_conversations WHERE user_id=? AND id=?",
+            "SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? AND id=?",
             &[json!(user), json!(id)],
         )
     } else {
-        state.db.one("SELECT id,title,archived,updated_at FROM ai_conversations WHERE user_id=? AND archived=0 ORDER BY updated_at DESC,rowid DESC LIMIT 1",&[json!(user)])
+        state.db.one("SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? AND archived=0 ORDER BY pinned DESC,updated_at DESC,rowid DESC LIMIT 1",&[json!(user)])
     }
 }
 pub fn create(state: &AppState, user: &str, title: &str) -> Result<Value, AppError> {
+    create_in_project(state, user, title, "")
+}
+pub fn create_in_project(
+    state: &AppState,
+    user: &str,
+    title: &str,
+    project_id: &str,
+) -> Result<Value, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
     state.db.execute(
-        "INSERT INTO ai_conversations(id,user_id,title,updated_at) VALUES(?,?,?,?)",
+        "INSERT INTO ai_conversations(id,user_id,title,project_id,pinned,updated_at) VALUES(?,?,?,?,0,?)",
         &[
             json!(id),
             json!(user),
             json!(title),
+            json!(project_id),
             json!(chrono::Utc::now().to_rfc3339()),
         ],
     )?;
     conversation(state, user, Some(&id))?
         .ok_or_else(|| AppError::internal("Failed to create conversation."))
+}
+pub fn fork(state: &AppState, user: &str, id: &str) -> Result<Value, AppError> {
+    let source = conversation(state, user, Some(id))?
+        .ok_or_else(|| AppError::not_found("Conversation not found."))?;
+    let base_title = text(&source, "title");
+    let fork_title: String = format!("{base_title} (Fork)").chars().take(120).collect();
+    let project_id = text(&source, "project_id");
+    let created = create_in_project(state, user, &fork_title, project_id)?;
+    let new_id = text(&created, "id").to_owned();
+    let rows = state.db.query(
+        "SELECT role,content,created_at,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id ASC",
+        &[json!(user), json!(id)],
+    )?;
+    for row in rows {
+        state.db.execute(
+            "INSERT INTO ai_chat_messages(user_id,role,content,created_at,conversation_id,metadata) VALUES(?,?,?,?,?,?)",
+            &[
+                json!(user),
+                row["role"].clone(),
+                row["content"].clone(),
+                row["created_at"].clone(),
+                json!(new_id),
+                row["metadata"].clone(),
+            ],
+        )?;
+    }
+    Ok(created)
 }
 pub fn messages(state: &AppState, user: &str, id: &str) -> Result<Vec<Value>, AppError> {
     let rows=state.db.query("SELECT id,role,content,created_at,metadata FROM (SELECT * FROM ai_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id DESC LIMIT 100) ORDER BY id",&[json!(user),json!(id)])?;

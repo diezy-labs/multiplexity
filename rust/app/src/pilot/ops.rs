@@ -145,7 +145,7 @@ pub async fn restart_execute(
     Ok(Json(json!({ "receipt": receipt })))
 }
 
-fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static str, String, String) {
+pub(crate) fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static str, String, String) {
     let lower = err.message.to_ascii_lowercase();
     if err.status == StatusCode::FORBIDDEN
         || err.status == StatusCode::UNAUTHORIZED
@@ -228,15 +228,8 @@ pub async fn ops_execute(
     let (status, summary, post_check) = match op_type {
         "vm_service" => {
             let vm_id = body.get("vmId").and_then(Value::as_str).unwrap_or("").to_owned();
-            match crate::machines::service_action(
-                State(state.clone()),
-                Extension(user.clone()),
-                Path(vm_id),
-                Json(body.get("payload").cloned().unwrap_or_else(|| json!({}))),
-            )
-            .await
-            {
-                Ok(Json(val)) => {
+            match crate::machines::service_action_inner(&state, &user, &vm_id, body.get("payload").cloned().unwrap_or_else(|| json!({}))).await {
+                Ok(val) => {
                     payload_result = val;
                     (
                         "success",
@@ -249,15 +242,8 @@ pub async fn ops_execute(
         }
         "vm_config" => {
             let vm_id = body.get("vmId").and_then(Value::as_str).unwrap_or("").to_owned();
-            match crate::machines::save_file(
-                State(state.clone()),
-                Extension(user.clone()),
-                Path(vm_id),
-                Json(body.get("payload").cloned().unwrap_or_else(|| json!({}))),
-            )
-            .await
-            {
-                Ok(Json(val)) => {
+            match crate::machines::save_file_inner(&state, &user, &vm_id, body.get("payload").cloned().unwrap_or_else(|| json!({}))).await {
+                Ok(val) => {
                     payload_result = val;
                     (
                         "success",
@@ -275,7 +261,7 @@ pub async fn ops_execute(
                 "DELETE" => axum::http::Method::DELETE,
                 _ => axum::http::Method::PATCH,
             };
-            match crate::integrations::kong_mutate(
+            match crate::integrations::kong_mutate_inner(
                 state.clone(),
                 user.clone(),
                 body.get("payload").cloned().unwrap_or_else(|| json!({})),
@@ -283,7 +269,7 @@ pub async fn ops_execute(
             )
             .await
             {
-                Ok(Json(val)) => {
+                Ok(val) => {
                     payload_result = val;
                     (
                         "success",
@@ -372,7 +358,7 @@ pub async fn ops_execute(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_receipt(
+pub(crate) fn record_receipt(
     state: &AppState,
     user: &User,
     case_id: Option<&str>,

@@ -6,6 +6,7 @@ import Select from '@/components/Select';
 import Dialog from '@/components/Dialog';
 import ConfirmDialog, { type Confirmation } from '@/components/ConfirmDialog';
 import OpenshiftLogsModal from '@/components/OpenshiftLogsModal';
+import OpsPreviewDialog from '@/components/OpsPreviewDialog';
 import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs, useSnackbar, type BadgeTone } from '@/components/ui';
 import { executeOpsAction, openExternalUrl, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
@@ -154,6 +155,8 @@ export default function OpenshiftPage() {
   const [kind, setKind] = useState<ResourceKind>('pods');
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [search, setSearch] = useState('');
+  const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'Warning' | 'Normal'>('all');
+  const [savingEventName, setSavingEventName] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -444,16 +447,74 @@ export default function OpenshiftPage() {
     }
   }
 
-  const filteredItems = items.filter(item =>
-    JSON.stringify([
+  async function saveEventToCase(item: ResourceItem) {
+    const eventName = item.metadata?.name || `${item.reason || 'event'}-${Date.now()}`;
+    const targetObj = [item.involvedObject?.kind, item.involvedObject?.name].filter(Boolean).join('/');
+    setSavingEventName(eventName);
+    try {
+      const created = await fetch('/api/cases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `Event ${item.reason || eventName}`,
+          serviceName: item.involvedObject?.name || eventName,
+          environment: project || 'default',
+          namespace: project || item.metadata?.namespace || 'default',
+          workload: item.involvedObject?.name || eventName,
+        }),
+      });
+      const caseData = (await created.json().catch(() => ({}))) as { case?: { id: string }; error?: string };
+      if (!created.ok || !caseData.case?.id) {
+        throw new Error(caseData.error || 'Failed to create Evidence Case.');
+      }
+      const evidenceRes = await fetch(`/api/cases/${encodeURIComponent(caseData.case.id)}/evidence`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceType: 'openshift_event',
+          clusterLabel: activeCluster?.label || activeClusterId || 'default',
+          namespace: project || item.metadata?.namespace || 'default',
+          pod: item.involvedObject?.name || eventName,
+          source: `/openshift/${project || 'default'}/events/${eventName}`,
+          sourceTime: new Date().toISOString(),
+          content: `[${item.type || 'Normal'}] ${item.reason || '-'} (${targetObj || '-'}): ${item.message || '-'}`,
+        }),
+      });
+      if (!evidenceRes.ok) {
+        throw new Error('Failed to attach OpenShift event evidence.');
+      }
+      notify({
+        message: `Event saved to Evidence Case ${caseData.case.id}`,
+        tone: 'success',
+      });
+    } catch (error) {
+      notify({
+        message: error instanceof Error ? error.message : 'Failed to save event to case.',
+        tone: 'danger',
+      });
+    } finally {
+      setSavingEventName('');
+    }
+  }
+
+  const filteredItems = items.filter(item => {
+    if (kind === 'events' && eventTypeFilter !== 'all') {
+      const itemType = item.type === 'Warning' ? 'Warning' : 'Normal';
+      if (itemType !== eventTypeFilter) return false;
+    }
+    return JSON.stringify([
       item.metadata?.name,
       item.spec?.host,
       item.status?.phase,
       item.spec?.clusterIP,
+      item.type,
+      item.reason,
+      item.message,
+      item.involvedObject?.name,
     ])
       .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+      .includes(search.toLowerCase());
+  });
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -644,6 +705,14 @@ export default function OpenshiftPage() {
               />
               Allow lab/internal TLS certificates (development/nonprod only)
             </label>
+            {insecureTls && (
+              <div
+                role="note"
+                className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] px-3 py-2 text-xs text-[var(--ui-text)]"
+              >
+                Warning: TLS verification is disabled for this OpenShift cluster. Use only for development or non-production labs.
+              </div>
+            )}
 
             <Button variant="primary" type="submit" disabled={busy} className="justify-self-start">
               {busy ? 'Connecting…' : 'Connect'}
@@ -652,10 +721,9 @@ export default function OpenshiftPage() {
         </Card>
       )}
 
-      <div className="flex flex-wrap gap-3 items-center">
+      <div className="flex flex-wrap xl:flex-nowrap gap-2.5 items-center">
         {clusters.length > 0 && (
-          <div className="w-52 flex items-center gap-2">
-            <AppIcon name="capacity" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
+          <div className="w-40 sm:w-44 shrink-0">
             <Select
               aria-label="OpenShift Cluster"
               value={activeClusterId}
@@ -672,7 +740,7 @@ export default function OpenshiftPage() {
           </div>
         )}
 
-        <div className="w-52">
+        <div className="w-40 sm:w-44 shrink-0">
           <Select
             aria-label="OpenShift Project"
             value={project}
@@ -689,24 +757,47 @@ export default function OpenshiftPage() {
           </Select>
         </div>
 
-        <PanelTabs
-          ariaLabel="OpenShift Resources"
-          size="sm"
-          value={kind}
-          onChange={next => {
-            setKind(next);
-            setSearch('');
-          }}
-          tabs={RESOURCE_TABS}
-        />
+        <div className="min-w-0 shrink">
+          <PanelTabs
+            ariaLabel="OpenShift Resources"
+            size="sm"
+            value={kind}
+            onChange={next => {
+              setKind(next);
+              setSearch('');
+            }}
+            tabs={RESOURCE_TABS}
+          />
+        </div>
 
-        <input
-          aria-label="Search OpenShift resources"
-          value={search}
-          onChange={event => setSearch(event.target.value)}
-          placeholder="Search…"
-          className={`${field} max-w-xs ml-auto`}
-        />
+        <div className="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+          {kind === 'events' && (
+            <div className="flex items-center gap-1" role="group" aria-label="Filter OpenShift events by severity">
+              {(['all', 'Warning', 'Normal'] as const).map(filterOption => (
+                <button
+                  key={filterOption}
+                  type="button"
+                  onClick={() => setEventTypeFilter(filterOption)}
+                  aria-pressed={eventTypeFilter === filterOption}
+                  className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                    eventTypeFilter === filterOption
+                      ? 'border-[var(--ui-accent)] bg-[var(--ui-hover)] text-[var(--ui-text)]'
+                      : 'border-[var(--ui-border)] bg-transparent text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]'
+                  }`}
+                >
+                  {filterOption === 'all' ? 'All' : filterOption}
+                </button>
+              ))}
+            </div>
+          )}
+          <input
+            aria-label="Search OpenShift resources"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            placeholder="Search…"
+            className={`${field} ui-field-sm w-44 xl:w-52 shrink-0`}
+          />
+        </div>
       </div>
 
       {message || busy ? (
@@ -803,6 +894,16 @@ export default function OpenshiftPage() {
                   onClick={() => requestRolloutRestart(item)}
                 >
                   Restart Rollout
+                </Button>
+              )}
+              {kind === 'events' && (
+                <Button
+                  size="sm"
+                  disabled={savingEventName === name}
+                  leadingIcon={<AppIcon name="file" size={13} />}
+                  onClick={() => void saveEventToCase(item)}
+                >
+                  {savingEventName === name ? 'Saving…' : 'Save to Case'}
                 </Button>
               )}
               <Button
@@ -1037,29 +1138,15 @@ export default function OpenshiftPage() {
         </Dialog>
       )}
       {opsPreview && (
-        <Dialog
+        <OpsPreviewDialog
           title={`Preview & Confirm ${opsPreview.request.kind}`}
-          onClose={() => { if (!busy && !cmSaving) setOpsPreview(null); }}
-        >
-          <div className="space-y-3 text-xs">
-            <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <AppIcon name="warning" size={14} />
-                <span>{opsPreview.preview.clusterLabel || activeCluster?.label || 'OpenShift'} · {opsPreview.preview.namespace} / {opsPreview.preview.target}</span>
-              </div>
-              <div>{opsPreview.preview.impact}</div>
-            </div>
-            {opsPreview.preview.diffPreview && (
-              <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2.5 font-mono whitespace-pre-wrap">{opsPreview.preview.diffPreview}</pre>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setOpsPreview(null)} disabled={busy || cmSaving}>Cancel</Button>
-              <Button type="button" variant="primary" onClick={() => void executePreviewedOcpMutation()} disabled={busy || cmSaving}>
-                {busy || cmSaving ? 'Executing…' : 'Confirm & Execute'}
-              </Button>
-            </div>
-          </div>
-        </Dialog>
+          preview={opsPreview.preview}
+          targetLabel={`${opsPreview.preview.clusterLabel || activeCluster?.label || 'OpenShift'} · ${opsPreview.preview.namespace ? `${opsPreview.preview.namespace} / ` : ''}${opsPreview.preview.target}`}
+          method={opsPreview.request.method}
+          busy={busy || cmSaving}
+          onConfirm={() => void executePreviewedOcpMutation()}
+          onClose={() => setOpsPreview(null)}
+        />
       )}
     </div>
   );

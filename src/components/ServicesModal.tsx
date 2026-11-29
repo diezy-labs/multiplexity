@@ -5,12 +5,12 @@ import { Link } from 'react-router-dom';
 import type { RunningService, ServiceScanResult } from '@/lib/services/service-detector';
 import type { GitRepoInfo } from '@/lib/services/git-manager';
 import { AppIcon, Badge, Button, IconButton } from '@/components/ui';
-import ConfirmDialog from './ConfirmDialog';
+import OpsPreviewDialog from './OpsPreviewDialog';
 import VMResourceBar from './VMResourceBar';
 import ServiceLogsModal from './ServiceLogsModal';
 import FileEditorModal from './FileEditorModal';
 import { useCardOrder } from '@/hooks/useCardOrder';
-import { executeOpsAction, requestOpsPreview } from '@/lib/ops-preview';
+import { executeOpsAction, requestOpsPreview, type OpsPreviewResponse } from '@/lib/ops-preview';
 
 interface ServicesModalProps {
   vmId: string;
@@ -536,7 +536,11 @@ export default function ServicesModal({
   const [expandedFolderId, setExpandedFolderId] = useState<string | null>(null);
 
   const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [actionConfirm, setActionConfirm] = useState<{ serviceName: string; action: 'restart' | 'stop' | 'start'; impact?: string } | null>(null);
+  const [opsPreview, setOpsPreview] = useState<{
+    serviceName: string;
+    action: 'restart' | 'stop' | 'start';
+    preview: OpsPreviewResponse['preview'];
+  } | null>(null);
   const [actionMessage, setActionMessage] = useState<{ text: string; success: boolean } | null>(null);
 
   const openServiceActionPreview = async (serviceName: string, action: 'restart' | 'stop' | 'start') => {
@@ -553,7 +557,7 @@ export default function ServicesModal({
         summary: `Run systemctl ${action} on ${serviceName}`,
         payload: { serviceName, action },
       });
-      setActionConfirm({ serviceName, action, impact: preview.impact });
+      setOpsPreview({ serviceName, action, preview });
     } catch (err: unknown) {
       setActionMessage({ text: err instanceof Error ? err.message : 'Preview blocked by policy', success: false });
     }
@@ -597,7 +601,7 @@ export default function ServicesModal({
 
   const handleServiceAction = async (serviceName: string, action: 'restart' | 'stop' | 'start') => {
     setActionLoading(`${serviceName}:${action}`);
-    setActionConfirm(null);
+    setOpsPreview(null);
     setActionMessage(null);
     try {
       const res = await executeOpsAction({
@@ -1116,15 +1120,14 @@ export default function ServicesModal({
         </div>
       </div>
 
-      {actionConfirm && (
-        <ConfirmDialog
-          confirmation={{
-            title: `Preview & Confirm ${actionConfirm.action.toUpperCase()}`,
-            target: `${vmLabel} · ${actionConfirm.serviceName}`,
-            description: actionConfirm.impact || `Run systemctl ${actionConfirm.action} on this service?`,
-            action: () => handleServiceAction(actionConfirm.serviceName, actionConfirm.action),
-          }}
-          onClose={() => setActionConfirm(null)}
+      {opsPreview && (
+        <OpsPreviewDialog
+          title={`Preview & Confirm ${opsPreview.action.toUpperCase()}`}
+          preview={opsPreview.preview}
+          targetLabel={`${vmLabel} · ${opsPreview.serviceName}`}
+          busy={Boolean(actionLoading)}
+          onConfirm={() => void handleServiceAction(opsPreview.serviceName, opsPreview.action)}
+          onClose={() => setOpsPreview(null)}
         />
       )}
 

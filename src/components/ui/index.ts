@@ -16,6 +16,14 @@ export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from './IconButton';
 export { InlineCarousel, type InlineCarouselProps } from './InlineCarousel';
 export { PanelTabs, type PanelTabItem, type PanelTabsProps } from './PanelTabs';
+export {
+  SecondaryShell,
+  SecondarySidebar,
+  type SecondaryNavItem,
+  type SecondaryShellProps,
+  type SecondarySidebarProps,
+} from './SecondarySidebar';
+export { SpaLink, type SpaLinkProps } from './SpaLink';
 export { ProviderLogo, type ProviderLogoProps } from './ProviderLogo';
 export { Radio, type RadioProps } from './Radio';
 export { Skeleton, type SkeletonProps } from './Skeleton';

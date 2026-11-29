@@ -80,11 +80,25 @@ CREATE TABLE IF NOT EXISTS kong_connections (
   token_auth_tag TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS ai_projects (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK(source_type IN ('local', 'ssh')),
+  folder_path TEXT NOT NULL DEFAULT '',
+  vm_id TEXT NOT NULL DEFAULT '',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ai_projects_user_idx ON ai_projects(user_id, updated_at DESC);
+
 CREATE TABLE IF NOT EXISTS ai_conversations (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT 'Chat baru',
   archived INTEGER NOT NULL DEFAULT 0,
+  project_id TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
