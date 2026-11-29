@@ -93,7 +93,7 @@ export default function SettingsPage() {
 
   return (
     <SecondaryShell
-      className="max-w-6xl text-[var(--ui-text)]"
+      className="text-[var(--ui-text)]"
       sidebar={(
         <SecondarySidebar
           ariaLabel="Settings sections"

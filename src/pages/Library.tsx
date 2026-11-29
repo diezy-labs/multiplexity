@@ -756,7 +756,6 @@ export default function LibraryPage() {
 
   return (
     <SecondaryShell
-      className="max-w-6xl"
       sidebar={(
         <SecondarySidebar
           ariaLabel="Library sections"
