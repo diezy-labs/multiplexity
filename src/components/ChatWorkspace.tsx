@@ -1,5 +1,5 @@
 'use client';
-import { PageActions } from '@/components/PageHeader';
+import { PageActions, PageTitleExtra } from '@/components/PageHeader';
 import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import { useChatReveal } from '@/hooks/useChatReveal';
 import AIRunPanel from './AIRunPanel';
@@ -7,7 +7,7 @@ import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
 import type { ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
-import { AppIcon, Button, Card, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, useSnackbar } from '@/components/ui';
+import { AppIcon, Button, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -510,21 +510,23 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           notify({ message: `Created project ${project.name}`, tone: 'success' });
         }}
       />
+      {!embedded && (
+        <PageTitleExtra>
+          <span className="ui-tip-wrap" data-tip-pos="bottom" data-tooltip={sidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'}>
+            <button
+              type="button"
+              aria-label="Toggle chat sidebar"
+              aria-pressed={sidebarOpen}
+              onClick={() => setSidebarOpen(v => !v)}
+              className="icon-action !h-7 !w-7 text-[var(--ui-text-muted)]"
+            >
+              <AppIcon name="sidebar" size={16} />
+            </button>
+          </span>
+        </PageTitleExtra>
+      )}
       <PageActions inline={embedded}>
         <div className="flex flex-wrap items-center gap-1.5">
-          {!embedded && (
-            <span className="ui-tip-wrap" data-tooltip={sidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'}>
-              <button
-                type="button"
-                aria-label="Toggle chat sidebar"
-                aria-pressed={sidebarOpen}
-                onClick={() => setSidebarOpen(v => !v)}
-                className={smallControl}
-              >
-                <AppIcon name="sidebar" size={16} />
-              </button>
-            </span>
-          )}
           {embedded && <ConversationPicker activeId={conversationId.current} disabled={busy||loading} onSelect={selectConversation} />}
           {activeProject && (
             <span className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-[var(--ui-border)] px-2 py-0.5 text-xs text-[var(--ui-text-muted)]">
@@ -708,7 +710,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         </div>
       </PageActions>
 
-      <div className="flex-1 min-h-0 flex">
+      <div className="flex-1 min-h-0 flex relative">
         <div className="flex-1 min-w-0 flex flex-col">
           <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
             <div className="max-w-3xl mx-auto py-6 space-y-6">{conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
@@ -828,41 +830,40 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         {summaryOpen && (
           <aside aria-label="Conversation summary" className="chat-summary-drawer">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">Summary</span>
-              <button type="button" aria-label="Close summary" onClick={() => setSummaryOpen(false)} className="chat-msg-icon-btn">
-                <AppIcon name="x-small" size={14} />
-              </button>
-            </div>
-            <Card className="p-3 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold">Outputs</span>
+              <span className="text-xs font-medium text-[var(--ui-text-muted)]">Outputs</span>
+              <div className="flex items-center gap-1">
                 <SpaLink to="/artifacts" aria-label="Open outputs workspace" className="chat-msg-icon-btn">
                   <AppIcon name="add-small" size={14} />
                 </SpaLink>
+                <button type="button" aria-label="Close summary" onClick={() => setSummaryOpen(false)} className="chat-msg-icon-btn">
+                  <AppIcon name="x-small" size={14} />
+                </button>
               </div>
-              {summaryOutputs.length > 0 ? (
-                <div className="space-y-1">
-                  {summaryOutputs.map(name => (
-                    <SpaLink key={name} to={`/artifacts?name=${encodeURIComponent(name)}`} className="composer-menu-item text-xs">
-                      <AppIcon name="file" size={13} />
-                      <span className="truncate">{name}</span>
-                    </SpaLink>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-[var(--ui-text-muted)]">No outputs generated yet.</p>
-              )}
-            </Card>
-            <Card className="p-3 space-y-2">
-              <span className="block text-xs font-semibold">Run Steps &amp; Agent</span>
-              <div className="flex items-center gap-2 text-xs text-[var(--ui-text-muted)]">
+            </div>
+            {summaryOutputs.length > 0 ? (
+              <div className="space-y-1">
+                {summaryOutputs.map(name => (
+                  <SpaLink key={name} to={`/artifacts?name=${encodeURIComponent(name)}`} className="composer-menu-item text-xs">
+                    <AppIcon name="file" size={13} />
+                    <span className="truncate">{name}</span>
+                  </SpaLink>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--ui-text-muted)]">No outputs generated yet.</p>
+            )}
+
+            <div className="border-t border-[var(--ui-border)] pt-2.5 space-y-1.5">
+              <span className="block text-xs font-medium text-[var(--ui-text-muted)]">Run Steps &amp; Agent</span>
+              <div className="flex items-center gap-2 text-xs text-[var(--ui-text)]">
                 <ProviderBrandIcon provider={provider} size={15} />
                 <span>{summarySteps.length ? `${summarySteps.length} steps completed` : `${provider} · ${model || 'Default model'}`}</span>
               </div>
-            </Card>
-            <Card className="p-3 space-y-2">
+            </div>
+
+            <div className="border-t border-[var(--ui-border)] pt-2.5 space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold">Sources</span>
+                <span className="text-xs font-medium text-[var(--ui-text-muted)]">Sources</span>
                 <button
                   type="button"
                   aria-label="Add source"
@@ -885,7 +886,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               ) : (
                 <p className="text-xs text-[var(--ui-text-muted)]">No log sources or attachments linked.</p>
               )}
-            </Card>
+            </div>
           </aside>
         )}
       </div>

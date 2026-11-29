@@ -464,8 +464,8 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
 }
 
 /* Shared 2nd-level Sidebar & Shell (Library, Settings, Chat) */
-.secondary-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-inline: auto; padding: 1.5rem 1rem 3rem; }
-.secondary-shell-chat { height: 100%; padding: 0; gap: 0; align-items: stretch; }
+.secondary-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; margin-inline: 0; width: 100%; max-width: 82rem; padding: 0 0 2rem; }
+.secondary-shell-chat { height: 100%; max-width: none; padding: 0; gap: 0; align-items: stretch; }
 .secondary-nav { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
 .secondary-nav-header { display: flex; flex-direction: column; gap: .45rem; }
 .secondary-nav-list { display: flex; gap: .35rem; flex-wrap: wrap; align-items: stretch; }
@@ -511,6 +511,18 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+.page-header .ui-tip-wrap[data-tooltip]::after,
+.ui-tip-wrap[data-tip-pos="bottom"][data-tooltip]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+  transform: translateX(-50%) translateY(-2px);
+}
+.page-header .ui-tip-wrap[data-tooltip]:hover::after,
+.page-header .ui-tip-wrap[data-tooltip]:focus-within::after,
+.ui-tip-wrap[data-tip-pos="bottom"][data-tooltip]:hover::after,
+.ui-tip-wrap[data-tip-pos="bottom"][data-tooltip]:focus-within::after {
+  transform: translateX(-50%) translateY(0);
+}
 
 /* User & Assistant Hover Timestamp + Action Row (below bubble, <= 13px) */
 .chat-user-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
@@ -527,9 +539,57 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
 .composer-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 8px; border-radius: 8px; border: 1px solid transparent; background: transparent; font-size: 12px; font-weight: 500; color: var(--ui-text-muted); transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; cursor: pointer; }
 .composer-pill:hover, .composer-pill[aria-expanded="true"] { background: var(--ui-hover); border-color: var(--ui-border); color: var(--ui-text); }
 .composer-pill[data-tone="full"] { color: #D97757; }
-.composer-effort-slider { width: 100%; accent-color: var(--custom-focus, var(--ui-accent)); cursor: pointer; }
+.composer-effort-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--ui-accent, #C6613F) 0%,
+    var(--ui-accent, #C6613F) var(--effort-pct, 0%),
+    var(--ui-border-strong) var(--effort-pct, 0%),
+    var(--ui-border-strong) 100%
+  );
+  cursor: pointer;
+}
+.composer-effort-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--ui-accent, #C6613F);
+  border: 2px solid var(--ui-surface-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+}
+.composer-effort-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--ui-accent, #C6613F);
+  border: 2px solid var(--ui-surface-elevated);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  cursor: pointer;
+}
 .chat-topbar-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; width: 224px; border: 1px solid var(--ui-border-strong); border-radius: 12px; background: var(--ui-surface-elevated); padding: 6px; box-shadow: 0 18px 40px rgb(0 0 0 / 0.35); }
-.chat-summary-drawer { width: 100%; border-inline-start: 1px solid var(--ui-border); background: color-mix(in srgb, var(--ui-surface) 70%, transparent); padding: .85rem; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; }
-@media (min-width: 960px) {
-  .chat-summary-drawer { width: 19rem; flex: none; }
+.chat-summary-drawer {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 40;
+  width: min(17.5rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 1.5rem);
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--ui-border-strong);
+  background: color-mix(in srgb, var(--ui-canvas) 78%, transparent);
+  backdrop-filter: blur(14px);
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.28);
 }

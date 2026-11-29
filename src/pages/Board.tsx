@@ -311,7 +311,7 @@ export default function BoardPage() {
             + New Board
           </Button>
           {detail && (
-            <Button type="button" size="sm" onClick={() => setShowCreateCard(true)}>
+            <Button type="button" size="sm" variant="primary" onClick={() => setShowCreateCard(true)}>
               + New Card
             </Button>
           )}
@@ -328,9 +328,9 @@ export default function BoardPage() {
         <EmptyState
           icon={<AppIcon name="checklist" size={24} />}
           title="No Work Board yet"
-          description="Create a board to assign different Roles and AI Providers to each Kanban stage."
+          description="Create a board to assign Roles and AI Providers to each stage."
           action={
-            <Button type="button" size="sm" onClick={() => setShowCreateBoard(true)}>
+            <Button type="button" size="sm" variant="primary" onClick={() => setShowCreateBoard(true)}>
               Create First Board
             </Button>
           }
@@ -490,20 +490,20 @@ export default function BoardPage() {
                 {editingCard && (
                   <div className="space-y-2 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-canvas)] p-3 text-xs">
                     <label className="block space-y-1">
-                      <span className="text-[var(--ui-text-muted)]">Title</span>
+                      <span className="font-medium text-[var(--ui-text-muted)]">Title</span>
                       <input
                         aria-label="Edit Card Title"
-                        className="ui-input w-full"
+                        className="ui-field w-full"
                         value={editTitle}
                         onChange={e => setEditTitle(e.target.value)}
                       />
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-[var(--ui-text-muted)]">Description</span>
+                      <span className="font-medium text-[var(--ui-text-muted)]">Description</span>
                       <textarea
                         aria-label="Edit Card Description"
                         rows={3}
-                        className="ui-input w-full"
+                        className="ui-field ui-textarea w-full"
                         value={editDesc}
                         onChange={e => setEditDesc(e.target.value)}
                       />
@@ -542,7 +542,7 @@ export default function BoardPage() {
                       <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setEditingCard(false)}>
                         Cancel
                       </Button>
-                      <Button type="button" size="sm" disabled={busy || !editTitle.trim()} onClick={() => void handleSaveCardEdit()}>
+                      <Button type="button" size="sm" variant="primary" disabled={busy || !editTitle.trim()} onClick={() => void handleSaveCardEdit()}>
                         Save Card
                       </Button>
                     </div>
@@ -571,11 +571,11 @@ export default function BoardPage() {
                   </label>
 
                   <label className="block space-y-1 text-xs">
-                    <span className="text-[var(--ui-text-muted)]">Stage Run Instruction (Optional)</span>
+                    <span className="font-medium text-[var(--ui-text-muted)]">Run Instruction</span>
                     <textarea
                       rows={2}
-                      className="ui-input w-full text-xs"
-                      placeholder="Focus on security edge cases or unit tests..."
+                      className="ui-field ui-textarea w-full text-xs"
+                      placeholder="Optional stage instructions..."
                       value={runInstruction}
                       onChange={e => setRunInstruction(e.target.value)}
                     />
@@ -583,6 +583,7 @@ export default function BoardPage() {
                   <Button
                     type="button"
                     size="sm"
+                    variant="primary"
                     className="w-full"
                     disabled={busy}
                     onClick={() => void handleRunCard(selectedCard.id)}
@@ -701,38 +702,39 @@ export default function BoardPage() {
 
       {showCreateBoard && (
         <Dialog title="Create Work Board" onClose={() => setShowCreateBoard(false)}>
-          <div className="space-y-3 text-xs">
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Board Name</span>
+          <div className="space-y-4 text-xs">
+            <label className="block space-y-1.5">
+              <span className="block font-medium text-[var(--ui-text-muted)]">Board Name</span>
               <input
-                className="ui-input w-full"
+                className="ui-field w-full"
                 placeholder="e.g. Core API Delivery"
                 value={newBoardName}
                 onChange={e => setNewBoardName(e.target.value)}
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Git Repository Path (Optional, for CLI Worktree roles)</span>
+            <label className="block space-y-1.5">
+              <span className="block font-medium text-[var(--ui-text-muted)]">Git Repository Path</span>
               <input
-                className="ui-input w-full font-mono"
-                placeholder="C:\Users\...\Github\my-service"
+                className="ui-field w-full font-mono"
+                placeholder="C:\Users\...\Github\my-service (optional)"
                 value={newBoardRepo}
                 onChange={e => setNewBoardRepo(e.target.value)}
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Base Branch</span>
+            <label className="block space-y-1.5">
+              <span className="block font-medium text-[var(--ui-text-muted)]">Base Branch</span>
               <input
-                className="ui-input w-full font-mono"
+                className="ui-field w-full font-mono"
+                placeholder="main"
                 value={newBoardBranch}
                 onChange={e => setNewBoardBranch(e.target.value)}
               />
             </label>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 border-t border-[var(--ui-border)] pt-3">
               <Button type="button" size="sm" variant="secondary" onClick={() => setShowCreateBoard(false)}>
                 Cancel
               </Button>
-              <Button type="button" size="sm" disabled={busy || !newBoardName.trim()} onClick={() => void handleCreateBoard()}>
+              <Button type="button" size="sm" variant="primary" disabled={busy || !newBoardName.trim()} onClick={() => void handleCreateBoard()}>
                 Create Board
               </Button>
             </div>
@@ -742,28 +744,29 @@ export default function BoardPage() {
 
       {showCreateCard && (
         <Dialog title="New Work Card" onClose={() => setShowCreateCard(false)}>
-          <div className="space-y-3 text-xs">
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Title</span>
+          <div className="space-y-4 text-xs">
+            <label className="block space-y-1.5">
+              <span className="block font-medium text-[var(--ui-text-muted)]">Title</span>
               <input
-                className="ui-input w-full"
+                className="ui-field w-full"
                 placeholder="e.g. Fix OAuth token refresh race"
                 value={newCardTitle}
                 onChange={e => setNewCardTitle(e.target.value)}
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[var(--ui-text-muted)]">Description / Acceptance Criteria</span>
+            <label className="block space-y-1.5">
+              <span className="block font-medium text-[var(--ui-text-muted)]">Description</span>
               <textarea
                 rows={4}
-                className="ui-input w-full"
+                className="ui-field ui-textarea w-full"
+                placeholder="Acceptance criteria and context..."
                 value={newCardDesc}
                 onChange={e => setNewCardDesc(e.target.value)}
               />
             </label>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block space-y-1">
-                <span className="text-[var(--ui-text-muted)]">Priority</span>
+              <label className="block space-y-1.5">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Priority</span>
                 <Select value={newCardPriority} onChange={e => setNewCardPriority(e.target.value as CardPriority)}>
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
@@ -771,8 +774,8 @@ export default function BoardPage() {
                   <option value="urgent">Urgent</option>
                 </Select>
               </label>
-              <label className="block space-y-1">
-                <span className="text-[var(--ui-text-muted)]">Linked Evidence Case (Optional)</span>
+              <label className="block space-y-1.5">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Evidence Case</span>
                 <Select value={newCardCaseId} onChange={e => setNewCardCaseId(e.target.value)}>
                   <option value="">None</option>
                   {evidenceCases.map(c => (
@@ -783,11 +786,11 @@ export default function BoardPage() {
                 </Select>
               </label>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex justify-end gap-2 border-t border-[var(--ui-border)] pt-3">
               <Button type="button" size="sm" variant="secondary" onClick={() => setShowCreateCard(false)}>
                 Cancel
               </Button>
-              <Button type="button" size="sm" disabled={busy || !newCardTitle.trim()} onClick={() => void handleCreateCard()}>
+              <Button type="button" size="sm" variant="primary" disabled={busy || !newCardTitle.trim()} onClick={() => void handleCreateCard()}>
                 Create Card
               </Button>
             </div>

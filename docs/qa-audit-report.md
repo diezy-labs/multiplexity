@@ -1,10 +1,11 @@
 # Laporan Analisa Arsitektur, Audit Keamanan & QA — Multiplexity (`v0.3.0`)
 
 - **Repository:** `multiplexity`
-- **Branch / Commit Diaudit:** `main` @ `5a7b26a` (*catatan: local `main` tertinggal 3 commit dari `origin/main`; working tree bersih*)
+- **Baseline Historis:** `main` @ `5a7b26a` (`NO-GO` — lihat Bagian 1–5)
+- **Update Audit Track D (Terbaru):** `feat/work-board` @ `cc3032d` (termasuk remediasi `0f4f183`, `78e0a06`, `cc3032d`) — **CONDITIONAL GO (Debug/Dev Verified; Release Bundle & Visual/A11y Pending — lihat Bagian 6)**
 - **Tanggal Audit:** 2026-11-29
 - **Standar Acuan:** `skills-qa-master` (Modern Testing Pyramid, Bug Triage `S0`–`S3`, OWASP API Top 10 / ASVS, Visual & Accessibility Gate, UAT Go/No-Go)
-- **Keputusan Release Gate:** **NO-GO** (terdapat 2 temuan `S1 Critical`, 4 temuan `S2 Major`, dan gate frontend/E2E yang belum hijau)
+- **Keputusan Release Gate (Baseline `main @ 5a7b26a`):** **NO-GO** → **Track D `feat/work-board @ cc3032d`:** **CONDITIONAL GO**
 
 ---
 
@@ -178,3 +179,34 @@ Dilakukan terhadap `multiplexity-server.exe` pada direktori temp terisolasi dan 
 | **Frontend Build & Test** | **NO-GO** | `vite build` lulus, tetapi `presentation.test.tsx`, `typecheck`, `lint`, dan `rust:browser:test` gagal. |
 | **Security (SAST/DAST/OWASP)** | **NO-GO** | Terbuka 2 `S1` (SSRF & HTML injection) dan 2 `S2` (Git diff guard & receipt spoofing). |
 | **Visual, A11y (WCAG 2.2 AA) & Live Remote** | **PENDING** | Audit visual lintas viewport/tema, `@axe-core/playwright`, serta uji koneksi real SSH/DB/OCP/AI CLI belum dijalankan. |
+
+---
+
+## 6. Audit Lanjutan & Verifikasi Track D (`feat/work-board` @ `cc3032d`)
+
+Seluruh temuan pemblokir (`S1`/`S2`) pada baseline `main @ 5a7b26a` telah diremediasi melalui rangkaian commit di `feat/work-board` (`0f4f183`, `78e0a06`, `cc3032d`):
+
+### A. Status Remediasi Baseline
+1. **`S1-1` SSRF Connectors & MCP (`RESOLVED`):** `POST /api/mcp` dan `POST /api/connectors` kini menolak URL metadata `http://169.254.169.254/latest/meta-data` dengan `400` (teruji di `tests/rust/smoke.cjs` dan `cargo test`).
+2. **`S1-2` HTML Injection `PrettifyModal` (`RESOLVED`):** `src/components/PrettifyModal.tsx` merender token JSON melalui JSX murni tanpa `dangerouslySetInnerHTML`, terkunci unit test regresi di `tests/unit/presentation.test.tsx`.
+3. **`S2-2` & `S2-3` Guard `git_apply.rs`, `ops.rs`, dan Redaksi AI (`RESOLVED`):** Symlink/rename traversal ditolak, `simulatedOutcome` pada `POST /api/cases/{id}/restart/execute` diabaikan pada runtime standar (`receipt.status === "unknown"` pada cluster invalid), dan redaksi custom pattern `customRedactionPatterns` di `POST /api/ai/analyze` terverifikasi live via mock server OpenAI-compatible di `tests/rust/smoke.cjs`.
+4. **`S2-4` Dependensi & Tooling (`RESOLVED`):** Kode Node/Electron legacy dan paket tak sinkron dibersihkan; `npm run typecheck`, `npm run lint`, dan `Vitest` berjalan bersih.
+5. **Temuan Baru Saat Desktop E2E — `ChatComposer.tsx` Provider Onboarding (`RESOLVED` di `cc3032d`):** Saat tidak ada provider AI aktif (`availableProviders.length === 0`), tombol `Select model` sebelumnya berstatus `disabled` sehingga link `Configure AI Provider` (`/settings?section=ai`) tidak terjangkau dari `/chat` (`tests/rust/ai-provider-flow.cjs` gagal timeout). Perbaikan merender `<SpaLink to="/settings?section=ai">Configure AI Provider</SpaLink>` langsung saat `!availableProviders.length` serta membuka `Select model` selama `!locked`, dengan unit test regresi di `tests/unit/chat-composer.test.tsx` dan E2E WebView2 di `tests/rust/desktop-smoke.cjs --debug`.
+6. **Hardening Track D pada `board/mod.rs` (`RESOLVED` di `cc3032d`):** Penambahan validasi `save_profile` (tolak API key Codex CLI, panjang minimum API key, wajib endpoint untuk `custom`), guard penghapusan stage (`409 Conflict` jika masih berisi card), verifikasi kepemilikan `linkedCaseId` (BOLA `404`), penomoran `WRK-{N}` berbasis `MAX` (bukan `COUNT`), serta suite test BOLA/isolasi di `rust/app/src/board/tests.rs`.
+
+### B. Ringkasan Gate Terverifikasi pada `feat/work-board`
+
+| Gate | Perintah | Hasil Terobservasi |
+| :--- | :--- | :--- |
+| **TypeScript Typecheck** | `npm run typecheck` | **PASS (`0`)** |
+| **ESLint** | `npm run lint` | **PASS (`0`)** |
+| **Vite Production Build** | `npm run build:web` | **PASS (`0`)** (`525 modules`) |
+| **Vitest Unit Suite** | `npm test -- --maxWorkers=4` | **PASS (`0`)** — **34 files passed (34), 410 passed (410)** (termasuk `presentation.test.tsx`, `library-teardown.test.tsx`, `board-page.test.tsx`, `chat-composer.test.tsx`) |
+| **Rust Unit & Integration** | `cargo test --manifest-path rust/Cargo.toml` (`CARGO_TARGET_DIR=.../rust/target/agent`) | **PASS (`0`)** — **53 passed, 0 failed, 0 ignored** |
+| **Cargo Clippy (Backend & Tauri)** | `cargo clippy --all-targets -- -D warnings` (`rust/Cargo.toml` & `src-tauri/Cargo.toml`) | **PASS (`0`)** (catatan: build `--bin` non-test masih memunculkan 2 `dead_code` warning untuk helper `cancel_scope` & `count_scope_prefix` di `rust/app/src/ai.rs`) |
+| **Rust HTTP + Socket.IO Smoke** | `MULTIPLEXITY_SMOKE_SERVER=.../rust/target/agent/debug/multiplexity-server.exe node tests/rust/smoke.cjs` | **PASS (`0`)** — `RUST_HTTP_SOCKET_SMOKE_OK` |
+| **Tauri WebView2 E2E (Debug)** | `cargo build --manifest-path src-tauri/Cargo.toml` + `node tests/rust/desktop-smoke.cjs --debug` | **PASS (`0`)** — `TAURI_WEBVIEW_LIBRARY_OK`, `TAURI_WEBVIEW_CODE_REVIEW_OK`, `TAURI_WEBVIEW_AI_PROVIDERS_OK`, `TAURI_RUST_DESKTOP_SMOKE_OK` |
+
+### C. Catatan Kondisi Tersisa (`Conditional Go`)
+1. **Release Desktop Artifact Belum Direbuild:** `rust/target/release/multiplexity-desktop.exe` masih bertanggal `2026-11-26` (sebelum perubahan `feat/work-board`), sehingga gate release penuh memerlukan `npm run desktop:build` + `npm run desktop:smoke` (tanpa `--debug`). Di host saat ini, `rust/target/debug/multiplexity-server.exe` juga sedang aktif berjalan sehingga rebuild ke `rust/target/debug` untuk binary server akan terkena lock Windows (`os error 5`) kecuali menggunakan `CARGO_TARGET_DIR` terpisah (`rust/target/agent`).
+2. **Gate Luar Otomasi Lokal (`PENDING`):** Audit visual/WCAG 2.2 AA (`@axe-core/playwright` lintas viewport `375px`/`768px`/`1440px`), isolasi `user_id` pada `ai_connections`/`ai_settings`, serta pengujian live ke infrastruktur staging nyata (SSH/DB/OCP/Jira/AI CLI) belum dijalankan pada sesi ini.

@@ -50,7 +50,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
     setRoleEffort(role.effort);
     setRolePerm(role.permission);
     setRoleMode(role.executionMode);
-    setRoleSkills(role.skillIds);
+    setRoleSkills(role.skillIds ?? []);
   }, []);
 
   const selectRole = useCallback((role: BoardRole) => {
@@ -197,24 +197,24 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
               </Button>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Role Name</span>
-                  <input className="ui-input w-full" value={roleName} onChange={e => setRoleName(e.target.value)} />
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">Role Name</span>
+                  <input className="ui-field w-full" value={roleName} onChange={e => setRoleName(e.target.value)} />
                 </label>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Execution Mode</span>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">Execution Mode</span>
                   <Select value={roleMode} onChange={e => setRoleMode(e.target.value as ExecutionMode)}>
-                    <option value="api_analyze">API / Analyze (No Worktree)</option>
-                    <option value="cli_worktree">CLI Coding Agent (Isolated Git Worktree)</option>
+                    <option value="api_analyze">API / Analyze</option>
+                    <option value="cli_worktree">CLI Worktree</option>
                   </Select>
                 </label>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">AI Provider</span>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">AI Provider</span>
                   <Select
                     aria-label="AI Provider"
                     value={roleProvider}
@@ -228,15 +228,15 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                   >
                     {PROVIDERS.map(p => (
                       <option key={p.id} value={p.id}>
-                        {p.name} ({p.mode.toUpperCase()})
+                        {p.name}
                       </option>
                     ))}
                   </Select>
                 </label>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Custom Profile (Optional)</span>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">Custom Profile</span>
                   <Select value={roleProfileId} onChange={e => setRoleProfileId(e.target.value)}>
-                    <option value="">Default AI Provider Settings</option>
+                    <option value="">Default Provider Settings</option>
                     {profiles
                       .filter(p => p.provider === roleProvider)
                       .map(p => (
@@ -246,20 +246,21 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                       ))}
                   </Select>
                 </label>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Model Override</span>
-                  <input
-                    className="ui-input w-full"
-                    placeholder="e.g. claude-sonnet-4-20250514"
-                    value={roleModel}
-                    onChange={e => setRoleModel(e.target.value)}
-                  />
-                </label>
               </div>
 
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Model Override</span>
+                <input
+                  className="ui-field w-full font-mono"
+                  placeholder="e.g. claude-sonnet-4-20250514"
+                  value={roleModel}
+                  onChange={e => setRoleModel(e.target.value)}
+                />
+              </label>
+
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Reasoning Effort</span>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">Reasoning Effort</span>
                   <Select value={roleEffort} onChange={e => setRoleEffort(e.target.value as Effort)}>
                     <option value="default">Default</option>
                     <option value="low">Low</option>
@@ -267,28 +268,28 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                     <option value="high">High</option>
                   </Select>
                 </label>
-                <label className="block space-y-1 text-xs">
-                  <span className="text-[var(--ui-text-muted)]">Permission Policy</span>
+                <label className="block space-y-1.5 text-xs">
+                  <span className="block font-medium text-[var(--ui-text-muted)]">Permission Policy</span>
                   <Select value={rolePerm} onChange={e => setRolePerm(e.target.value as Permission)}>
                     <option value="read-only">Read-Only</option>
                     <option value="ask">Ask Approval</option>
-                    <option value="allow-all">Allow All (Worktree)</option>
+                    <option value="allow-all">Allow All</option>
                   </Select>
                 </label>
               </div>
 
-              <label className="block space-y-1 text-xs">
-                <span className="text-[var(--ui-text-muted)]">System Prompt / Role Instructions</span>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Role Instructions</span>
                 <textarea
                   rows={3}
-                  className="ui-input w-full font-mono text-xs"
+                  className="ui-field ui-textarea w-full font-mono text-xs"
                   value={rolePrompt}
                   onChange={e => setRolePrompt(e.target.value)}
                 />
               </label>
 
-              <div className="space-y-1 text-xs">
-                <span className="text-[var(--ui-text-muted)]">Attached Built-in Skills</span>
+              <div className="space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Built-in Skills</span>
                 <div className="flex flex-wrap gap-1.5">
                   {SKILLS.map(skill => {
                     const active = roleSkills.includes(skill.id);
@@ -314,12 +315,12 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--ui-border)] pt-3">
                 {!creatingNew && selectedRole && roles.length > 1 && (
                   <Button
                     type="button"
                     size="sm"
-                    variant="secondary"
+                    variant="danger"
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
@@ -342,6 +343,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                 <Button
                   type="button"
                   size="sm"
+                  variant="primary"
                   disabled={busy}
                   onClick={() => void handleSaveRole(creatingNew || !selectedRoleId)}
                 >
@@ -353,51 +355,69 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
         ) : (
           <div className="space-y-4">
             <p className="text-xs text-[var(--ui-text-muted)]">
-              Add separate encrypted credentials or model profiles per user so multiple Roles can use distinct keys or endpoints.
+              Scoped credentials and endpoints per role.
             </p>
-            <div className="grid gap-2 sm:grid-cols-3">
-              <input
-                className="ui-input text-xs"
-                placeholder="Profile Label (e.g. Claude Reviewer)"
-                value={profLabel}
-                onChange={e => setProfLabel(e.target.value)}
-              />
-              <Select value={profProvider} onChange={e => setProfProvider(e.target.value as ProviderId)}>
-                {PROVIDERS.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </Select>
-              <input
-                className="ui-input text-xs"
-                placeholder="Model (e.g. gpt-4o-mini)"
-                value={profModel}
-                onChange={e => setProfModel(e.target.value)}
-              />
-              <input
-                className="ui-input text-xs"
-                type="password"
-                placeholder="API Key (stored AES-256 encrypted)"
-                value={profKey}
-                onChange={e => setProfKey(e.target.value)}
-              />
-              <input
-                className="ui-input text-xs"
-                placeholder="Custom Endpoint (Ollama/Custom/Gemini)"
-                value={profEndpoint}
-                onChange={e => setProfEndpoint(e.target.value)}
-              />
-              <input
-                className="ui-input text-xs"
-                placeholder="CLI Path override (optional)"
-                value={profCliPath}
-                onChange={e => setProfCliPath(e.target.value)}
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Profile Label</span>
+                <input
+                  className="ui-field w-full"
+                  placeholder="e.g. Claude Reviewer"
+                  value={profLabel}
+                  onChange={e => setProfLabel(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">AI Provider</span>
+                <Select aria-label="Profile AI Provider" value={profProvider} onChange={e => setProfProvider(e.target.value as ProviderId)}>
+                  {PROVIDERS.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Model</span>
+                <input
+                  className="ui-field w-full font-mono"
+                  placeholder="e.g. gpt-4o-mini"
+                  value={profModel}
+                  onChange={e => setProfModel(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">API Key / Token</span>
+                <input
+                  className="ui-field w-full font-mono"
+                  type="password"
+                  placeholder="Encrypted credential"
+                  value={profKey}
+                  onChange={e => setProfKey(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">Custom Endpoint</span>
+                <input
+                  className="ui-field w-full font-mono"
+                  placeholder="https://... (optional)"
+                  value={profEndpoint}
+                  onChange={e => setProfEndpoint(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1.5 text-xs">
+                <span className="block font-medium text-[var(--ui-text-muted)]">CLI Path Override</span>
+                <input
+                  className="ui-field w-full font-mono"
+                  placeholder="Optional binary path"
+                  value={profCliPath}
+                  onChange={e => setProfCliPath(e.target.value)}
+                />
+              </label>
             </div>
-            <div className="flex justify-end">
-              <Button type="button" size="sm" disabled={busy || !profLabel.trim()} onClick={() => void handleSaveProfile()}>
-                Save Encrypted Profile
+            <div className="flex justify-end border-t border-[var(--ui-border)] pt-3">
+              <Button type="button" size="sm" variant="primary" disabled={busy || !profLabel.trim()} onClick={() => void handleSaveProfile()}>
+                Save Profile
               </Button>
             </div>
             <div className="space-y-2 border-t border-[var(--ui-border)] pt-3">
@@ -419,7 +439,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                   <Button
                     type="button"
                     size="sm"
-                    variant="secondary"
+                    variant="danger"
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
@@ -437,7 +457,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
               ))}
               {profiles.length === 0 && (
                 <p className="text-xs text-[var(--ui-text-muted)]">
-                  No custom profiles yet. Roles will fall back to your main AI Providers settings.
+                  No custom profiles yet.
                 </p>
               )}
             </div>
