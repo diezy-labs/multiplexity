@@ -9,7 +9,7 @@ import { useLibraryApps } from '@/components/LibraryProvider';
 import { LIBRARY_APPS, launchUrl } from '@/lib/library';
 import { signOut } from '@/client/auth';
 import AppearanceProvider from '@/components/AppearanceProvider';
-import PageHeader, { PageActionsContext } from '@/components/PageHeader';
+import PageHeader, { PageActionsContext, PageTitleExtraContext } from '@/components/PageHeader';
 import BrandMark from '@/components/BrandMark';
 
 const ChatWorkspace = lazy(() => import('@/components/ChatWorkspace'));
@@ -39,6 +39,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [collapsed, setCollapsed] = useState(false);
   const [dock, setDock] = useState<'snippets' | 'chat' | null>(null);
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
+  const [titleExtraTarget, setTitleExtraTarget] = useState<HTMLDivElement | null>(null);
 
   const title =
     ({
@@ -68,6 +69,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <SnackbarProvider>
       <PageActionsContext.Provider value={actionsTarget}>
+        <PageTitleExtraContext.Provider value={titleExtraTarget}>
         <div className="h-dvh flex overflow-hidden bg-[var(--ui-canvas)] text-[var(--ui-text)] app-shell">
           <AppearanceProvider />
           {open && (
@@ -190,7 +192,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </aside>
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <PageHeader title={title} actionsRef={setActionsTarget} onMenu={() => setOpen(true)} />
+            <PageHeader title={title} actionsRef={setActionsTarget} titleExtraRef={setTitleExtraTarget} onMenu={() => setOpen(true)} />
             <div className="flex-1 min-h-0 flex relative overflow-hidden">
               <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
                 {children}
@@ -250,6 +252,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
         </div>
+        </PageTitleExtraContext.Provider>
       </PageActionsContext.Provider>
     </SnackbarProvider>
   );

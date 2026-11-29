@@ -60,27 +60,27 @@ export function BoardSettingsModal({ board, onClose, onUpdated }: BoardSettingsP
             {error}
           </div>
         )}
-        <label className="block space-y-1">
-          <span className="text-[var(--ui-text-muted)]">Board Name</span>
-          <input className="ui-input w-full" value={name} onChange={e => setName(e.target.value)} />
+        <label className="block space-y-1.5">
+          <span className="block font-medium text-[var(--ui-text-muted)]">Board Name</span>
+          <input className="ui-field w-full" value={name} onChange={e => setName(e.target.value)} />
         </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--ui-text-muted)]">Git Repository Path (for Worktree Roles)</span>
-          <input className="ui-input w-full font-mono" value={repoPath} onChange={e => setRepoPath(e.target.value)} />
+        <label className="block space-y-1.5">
+          <span className="block font-medium text-[var(--ui-text-muted)]">Git Repository Path</span>
+          <input className="ui-field w-full font-mono" value={repoPath} onChange={e => setRepoPath(e.target.value)} />
         </label>
-        <label className="block space-y-1">
-          <span className="text-[var(--ui-text-muted)]">Base Branch</span>
-          <input className="ui-input w-full font-mono" value={baseBranch} onChange={e => setBaseBranch(e.target.value)} />
+        <label className="block space-y-1.5">
+          <span className="block font-medium text-[var(--ui-text-muted)]">Base Branch</span>
+          <input className="ui-field w-full font-mono" value={baseBranch} onChange={e => setBaseBranch(e.target.value)} />
         </label>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ui-border)] pt-3">
           {!confirmDelete ? (
-            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmDelete(true)}>
+            <Button type="button" size="sm" variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
               Delete Board
             </Button>
           ) : (
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void handleDelete()}>
+              <Button type="button" size="sm" variant="danger" disabled={busy} onClick={() => void handleDelete()}>
                 Confirm Delete
               </Button>
               <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>
@@ -92,7 +92,7 @@ export function BoardSettingsModal({ board, onClose, onUpdated }: BoardSettingsP
             <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" size="sm" disabled={busy || !name.trim()} onClick={() => void handleSave()}>
+            <Button type="button" size="sm" variant="primary" disabled={busy || !name.trim()} onClick={() => void handleSave()}>
               Save Board
             </Button>
           </div>
@@ -214,10 +214,10 @@ export function StageSettingsModal({ boardId, stages, cards, roles, onClose, onU
 
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="block space-y-1">
-                    <span className="text-[var(--ui-text-muted)]">Stage Name</span>
+                    <span className="font-medium text-[var(--ui-text-muted)]">Stage Name</span>
                     <input
                       aria-label={`Stage ${idx + 1} Name`}
-                      className="ui-input w-full"
+                      className="ui-field w-full"
                       value={stage.name}
                       onChange={e => updateStage(idx, { name: e.target.value })}
                     />
@@ -259,11 +259,11 @@ export function StageSettingsModal({ boardId, stages, cards, roles, onClose, onU
                 </div>
 
                 <label className="block space-y-1">
-                  <span className="text-[var(--ui-text-muted)]">Handoff Prompt Template (Optional)</span>
+                  <span className="font-medium text-[var(--ui-text-muted)]">Handoff Instructions</span>
                   <textarea
                     rows={2}
-                    className="ui-input w-full font-mono text-xs"
-                    placeholder="Instructions injected when a card enters this stage..."
+                    className="ui-field ui-textarea w-full font-mono text-xs"
+                    placeholder="Instructions injected on stage entry..."
                     value={stage.handoffPromptTemplate}
                     onChange={e => updateStage(idx, { handoffPromptTemplate: e.target.value })}
                   />
@@ -281,7 +281,7 @@ export function StageSettingsModal({ boardId, stages, cards, roles, onClose, onU
             <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" size="sm" disabled={busy} onClick={() => void handleSave()}>
+            <Button type="button" size="sm" variant="primary" disabled={busy} onClick={() => void handleSave()}>
               Save Pipeline
             </Button>
           </div>
