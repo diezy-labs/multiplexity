@@ -3,8 +3,8 @@
 > **Owner Role:** UI/UX Designer & Design System Lead  
 > **Handoff & A11y Audit Spec:** [`docs/design/handoff-specs-0.3.0.md`](handoff-specs-0.3.0.md)  
 > **Design Artifacts Audited:**  
-> - [`docs/product/multiplexity-pages-complete.figcraft`](../product/multiplexity-pages-complete.figcraft) (`16` pages — updated for `DES-TECH-01..04`)  
-> - [`docs/product/multiplexity-uiux-redesign.figcraft`](../product/multiplexity-uiux-redesign.figcraft) (`13` pages)  
+> - [`docs/design/multiplexity-pages-complete.figcraft`](multiplexity-pages-complete.figcraft) (`16` pages — updated for `DES-TECH-01..04`)  
+> - [`docs/design/multiplexity-uiux-redesign.figcraft`](multiplexity-uiux-redesign.figcraft) (`13` pages)  
 > **Codebase Tokens & Primitives:** [`src/styles/globals.css`](../../src/styles/globals.css), [`src/components/ui/`](../../src/components/ui/index.ts), [`src/client/DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx)
 
 ---

@@ -2,7 +2,7 @@
 
 > **Owner Role:** UI/UX Designer & Design System Lead  
 > **Scope:** `DES-TECH-01`, `DES-TECH-02`, `DES-TECH-03`, `DES-TECH-04`  
-> **Updated Design Artifact:** [`docs/product/multiplexity-pages-complete.figcraft`](../product/multiplexity-pages-complete.figcraft)  
+> **Updated Design Artifact:** [`docs/design/multiplexity-pages-complete.figcraft`](multiplexity-pages-complete.figcraft)  
 > **Contract References:** [`docs/technical/api-contract.md`](../technical/api-contract.md), [`docs/technical/frd.md`](../technical/frd.md), [`docs/technical/tasks-frontend.md`](../technical/tasks-frontend.md)
 
 ---

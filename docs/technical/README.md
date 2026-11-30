@@ -7,7 +7,7 @@
 > - [`enterprise-integration-research.md`](../product/enterprise-integration-research.md)  
 > - [`plugin-and-toolbox-research.md`](../product/plugin-and-toolbox-research.md)  
 > - [`ai-provider-research.md`](../product/ai-provider-research.md)  
-> - [`multiplexity-pages-complete.figcraft`](../product/multiplexity-pages-complete.figcraft) (`16` pages) & [`multiplexity-uiux-redesign.figcraft`](../product/multiplexity-uiux-redesign.figcraft) (`13` pages)  
+> - [`multiplexity-pages-complete.figcraft`](../design/multiplexity-pages-complete.figcraft) (`16` pages) & [`multiplexity-uiux-redesign.figcraft`](../design/multiplexity-uiux-redesign.figcraft) (`13` pages)  
 > **Codebase Verified:** `feat/work-board` @ `cc3032d` (PR #3 -> `main`) & [`docs/qa-audit-report.md`](../qa-audit-report.md)
 
 ---
