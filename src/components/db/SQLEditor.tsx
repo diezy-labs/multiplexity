@@ -138,6 +138,7 @@ export default function SQLEditor({
 
     const extensions = [
       basicSetup,
+      EditorView.contentAttributes.of({ 'aria-label': 'SQL query editor' }),
       sqlCompartment.current.of(sql({ dialect: MySQL, schema: schema || undefined })),
       runQueryKeymap,
       dark ? darkTheme : lightTheme,

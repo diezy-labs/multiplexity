@@ -42,6 +42,21 @@ pub(crate) fn validate_repo_root(raw_path: &str) -> Result<PathBuf, AppError> {
     Ok(canonical)
 }
 
+pub(crate) fn validate_repo_root_for_user(
+    state: &AppState,
+    user_id: &str,
+    raw_path: &str,
+) -> Result<PathBuf, AppError> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::bad_request("Git checkout path is required."));
+    }
+    super::policies::check_repo_root_allowed(state, user_id, trimmed)?;
+    let canonical = validate_repo_root(trimmed)?;
+    super::policies::check_repo_root_allowed(state, user_id, &canonical.to_string_lossy())?;
+    Ok(canonical)
+}
+
 fn resolve_safe_file(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
     let rel = Path::new(relative.trim());
     if relative.trim().is_empty() || rel.is_absolute() {
@@ -142,8 +157,8 @@ fn validate_patches(root: &Path, body: &Value) -> Result<(String, Vec<ValidatedP
 }
 
 pub async fn inspect_repo(
-    State(_state): State<AppState>,
-    Extension(_user): Extension<User>,
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let raw = body
@@ -152,7 +167,7 @@ pub async fn inspect_repo(
         .unwrap_or("")
         .to_owned();
     tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&state, &user.id, &raw)?;
         let branch = run_git(&root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
         let head = run_git(&root, &["rev-parse", "HEAD"])?;
         let status = run_git(&root, &["status", "--porcelain"])?;
@@ -198,8 +213,8 @@ pub(crate) async fn verify_review_checkout(raw: String, expected_remote: String,
 }
 
 pub async fn preview_patch(
-    State(_state): State<AppState>,
-    Extension(_user): Extension<User>,
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let raw = body
@@ -208,7 +223,7 @@ pub async fn preview_patch(
         .unwrap_or("")
         .to_owned();
     tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&state, &user.id, &raw)?;
         let (head, files) = validate_patches(&root, &body)?;
         let items: Vec<Value> = files
             .iter()
@@ -228,8 +243,8 @@ pub async fn preview_patch(
 }
 
 pub async fn apply_patch(
-    State(_state): State<AppState>,
-    Extension(_user): Extension<User>,
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let raw = body
@@ -238,7 +253,7 @@ pub async fn apply_patch(
         .unwrap_or("")
         .to_owned();
     tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&state, &user.id, &raw)?;
         let (head, files) = validate_patches(&root, &body)?;
         let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(files.len());
         let mut modified_paths = Vec::new();
@@ -280,8 +295,8 @@ pub async fn apply_patch(
 }
 
 pub async fn undo_patch(
-    State(_state): State<AppState>,
-    Extension(_user): Extension<User>,
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let raw = body
@@ -290,7 +305,7 @@ pub async fn undo_patch(
         .unwrap_or("")
         .to_owned();
     tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&state, &user.id, &raw)?;
         let paths_val = body
             .get("paths")
             .and_then(Value::as_array)
@@ -520,8 +535,10 @@ pub async fn worktree_check(
     }
 
     let diff_for_validate = diff_text.clone();
+    let policy_state = state.clone();
+    let policy_uid = user.id.clone();
     let (root, head, touched, wt_path) = tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&policy_state, &policy_uid, &raw)?;
         let head = run_git(&root, &["rev-parse", "HEAD"])?;
         if !expected_head.is_empty() && expected_head != head {
             return Err(AppError::new(
@@ -607,8 +624,8 @@ pub async fn worktree_check(
 }
 
 pub async fn apply_diff(
-    State(_state): State<AppState>,
-    Extension(_user): Extension<User>,
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let raw = body
@@ -628,7 +645,7 @@ pub async fn apply_diff(
         .trim()
         .to_owned();
     tokio::task::spawn_blocking(move || {
-        let root = validate_repo_root(&raw)?;
+        let root = validate_repo_root_for_user(&state, &user.id, &raw)?;
         let head = run_git(&root, &["rev-parse", "HEAD"])?;
         if !expected_head.is_empty() && expected_head != head {
             return Err(AppError::new(

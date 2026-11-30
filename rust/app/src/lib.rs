@@ -214,7 +214,7 @@ pub fn router(state: AppState, frontend_dir: PathBuf) -> Router {
         )
         .fallback_service(
             ServeDir::new(&frontend_dir)
-                .not_found_service(ServeFile::new(frontend_dir.join("index.html"))),
+                .fallback(ServeFile::new(frontend_dir.join("index.html"))),
         )
         .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024))
         .layer(socket_layer)

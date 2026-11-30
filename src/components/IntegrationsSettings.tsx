@@ -4,17 +4,38 @@ import Select from '@/components/Select';
 import { AppIcon, Checkbox } from '@/components/ui';
 
 type ConnectorKind = 'bamboo' | 'sonarqube' | 'jira' | 'bitbucket' | 'ghes' | 'checkmarx' | 'confluent';
+type CheckmarxEdition = 'cxone' | 'cxsast' | 'sca';
+type CheckmarxAuthFlow = 'bearer' | 'oauth_client';
+type ConfluentMode = 'cloud' | 'platform';
+type ConfluentAuthType = 'basic' | 'bearer';
 
 interface Connector {
   id: string;
   kind: ConnectorKind;
   label: string;
   baseUrl: string;
+  authType?: string;
+  configJson?: Record<string, unknown> | string | null;
   enabled: boolean;
   hasToken: boolean;
   hasCa: boolean;
   lastStatus: string;
   lastVersion: string;
+}
+
+function parseConfigJson(raw: Connector['configJson']): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
 }
 
 interface McpServer {
@@ -37,6 +58,19 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
   const [editing, setEditing] = useState<Connector | null>(null);
   const [caPem, setCaPem] = useState('');
   const [removeCa, setRemoveCa] = useState(false);
+
+  // Checkmarx configuration fields (FE-TECH-03)
+  const [cxEdition, setCxEdition] = useState<CheckmarxEdition>('cxone');
+  const [cxAuthFlow, setCxAuthFlow] = useState<CheckmarxAuthFlow>('bearer');
+  const [cxProjectId, setCxProjectId] = useState('');
+  const [cxIamTokenUrl, setCxIamTokenUrl] = useState('');
+
+  // Confluent configuration fields (FE-TECH-02)
+  const [cfMode, setCfMode] = useState<ConfluentMode>('cloud');
+  const [cfAuthType, setCfAuthType] = useState<ConfluentAuthType>('basic');
+  const [cfClusterId, setCfClusterId] = useState('');
+  const [cfSchemaRegistryUrl, setCfSchemaRegistryUrl] = useState('');
+  const [cfConsoleUrl, setCfConsoleUrl] = useState('');
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [mcpLabel, setMcpLabel] = useState('');
@@ -70,11 +104,40 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
     setBusy(true);
     setMessage('');
     try {
+      let authType: string | undefined;
+      let configJson: Record<string, unknown> | undefined;
+      if (kind === 'checkmarx') {
+        authType = 'bearer';
+        configJson = {
+          edition: cxEdition,
+          authFlow: cxAuthFlow,
+          ...(cxProjectId.trim() ? { projectId: cxProjectId.trim() } : {}),
+          ...(cxAuthFlow === 'oauth_client' && cxIamTokenUrl.trim()
+            ? { iamTokenUrl: cxIamTokenUrl.trim() }
+            : {}),
+        };
+      } else if (kind === 'confluent') {
+        authType = cfAuthType;
+        configJson = {
+          mode: cfMode,
+          ...(cfClusterId.trim() ? { clusterId: cfClusterId.trim() } : {}),
+          ...(cfSchemaRegistryUrl.trim() ? { schemaRegistryUrl: cfSchemaRegistryUrl.trim() } : {}),
+          ...(cfConsoleUrl.trim() ? { consoleUrl: cfConsoleUrl.trim() } : {}),
+        };
+      }
+
       const res = await fetch('/api/connectors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: editing?.id, kind, label, baseUrl, token, insecureTls,
+          id: editing?.id,
+          kind,
+          label,
+          baseUrl,
+          token,
+          insecureTls,
+          ...(authType ? { authType } : {}),
+          ...(configJson ? { configJson } : {}),
           caPem: removeCa || caPem.trim() ? (removeCa ? '' : caPem) : undefined,
         }),
       });
@@ -98,6 +161,15 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
     setToken('');
     setCaPem('');
     setRemoveCa(false);
+    setCxEdition('cxone');
+    setCxAuthFlow('bearer');
+    setCxProjectId('');
+    setCxIamTokenUrl('');
+    setCfMode('cloud');
+    setCfAuthType('basic');
+    setCfClusterId('');
+    setCfSchemaRegistryUrl('');
+    setCfConsoleUrl('');
   }
 
   function editScm(connector: Connector) {
@@ -106,6 +178,22 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
     setEditing(connector);
     setLabel(connector.label);
     setBaseUrl(connector.baseUrl);
+    const cfg = parseConfigJson(connector.configJson);
+    if (connector.kind === 'checkmarx') {
+      const edition = cfg.edition;
+      if (edition === 'cxone' || edition === 'cxsast' || edition === 'sca') setCxEdition(edition);
+      const authFlow = cfg.authFlow;
+      if (authFlow === 'bearer' || authFlow === 'oauth_client') setCxAuthFlow(authFlow);
+      if (typeof cfg.projectId === 'string') setCxProjectId(cfg.projectId);
+      if (typeof cfg.iamTokenUrl === 'string') setCxIamTokenUrl(cfg.iamTokenUrl);
+    } else if (connector.kind === 'confluent') {
+      const mode = cfg.mode;
+      if (mode === 'cloud' || mode === 'platform') setCfMode(mode);
+      if (connector.authType === 'bearer' || connector.authType === 'basic') setCfAuthType(connector.authType);
+      if (typeof cfg.clusterId === 'string') setCfClusterId(cfg.clusterId);
+      if (typeof cfg.schemaRegistryUrl === 'string') setCfSchemaRegistryUrl(cfg.schemaRegistryUrl);
+      if (typeof cfg.consoleUrl === 'string') setCfConsoleUrl(cfg.consoleUrl);
+    }
     document.getElementById('enterprise-connector-form')?.scrollIntoView({ block: 'nearest' });
     document.getElementById('enterprise-connector-label')?.focus({ preventScroll: true });
   }
@@ -222,7 +310,11 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
   return (
     <div className="space-y-5 text-xs">
       {!onlyMcp && <form id="enterprise-connector-form" onSubmit={(e) => void saveConnector(e)} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2.5">
-        <div className="font-semibold">{editing ? 'Edit ' + (kind === 'ghes' ? 'GitHub Enterprise' : 'Bitbucket Data Center') + ' profile' : 'Enterprise Connectors (Encrypted Local Tokens)'}</div>
+        <div className="font-semibold">
+          {editing
+            ? `Edit ${kind === 'ghes' ? 'GitHub Enterprise' : kind === 'bitbucket' ? 'Bitbucket Data Center' : kind === 'checkmarx' ? 'Checkmarx / SCA' : kind === 'confluent' ? 'Confluent Metadata' : kind} profile`
+            : 'Enterprise Connectors (Encrypted Local Tokens)'}
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <label className="block">
             Type
@@ -246,9 +338,85 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
           <input className="ui-field w-full mt-1 font-mono" required value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={kind === 'bitbucket' ? 'https://git.internal/bitbucket' : 'https://host.internal'} />
         </label>
         <label className="block">
-          {kind === 'bitbucket' ? 'Personal HTTP access token (PAT)' : 'Access Token'}
+          {kind === 'bitbucket'
+            ? 'Personal HTTP access token (PAT)'
+            : kind === 'checkmarx' && cxAuthFlow === 'oauth_client'
+              ? 'OAuth Client Credentials (client_id:client_secret)'
+              : kind === 'confluent' && cfAuthType === 'basic'
+                ? 'API Key : Secret (key:secret)'
+                : 'Access Token'}
           <input className="ui-field w-full mt-1 font-mono" type="password" autoComplete="new-password" required={!editing || editing.baseUrl !== baseUrl.trim()} value={token} onChange={(e) => setToken(e.target.value)} placeholder={editing ? 'Leave blank to keep token' : undefined} />
         </label>
+        {kind === 'checkmarx' && (
+          <div className="rounded-lg border border-[var(--ui-border)] p-2.5 space-y-2">
+            <div className="font-semibold">Checkmarx Configuration</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                Checkmarx Edition
+                <Select value={cxEdition} onChange={(e) => setCxEdition(e.target.value as CheckmarxEdition)} aria-label="Checkmarx Edition">
+                  <option value="cxone">Checkmarx One</option>
+                  <option value="cxsast">CxSAST Self-Managed</option>
+                  <option value="sca">SCA Standalone</option>
+                </Select>
+              </label>
+              <label className="block">
+                Auth Flow
+                <Select value={cxAuthFlow} onChange={(e) => setCxAuthFlow(e.target.value as CheckmarxAuthFlow)} aria-label="Checkmarx Auth Flow">
+                  <option value="bearer">Bearer / PAT</option>
+                  <option value="oauth_client">OAuth Client</option>
+                </Select>
+              </label>
+            </div>
+            <label className="block">
+              Project ID (optional)
+              <input className="ui-field w-full mt-1 font-mono" value={cxProjectId} onChange={(e) => setCxProjectId(e.target.value)} placeholder="optional-project-uuid" />
+            </label>
+            {cxAuthFlow === 'oauth_client' && (
+              <label className="block">
+                IAM Token URL
+                <input
+                  className="ui-field w-full mt-1 font-mono"
+                  value={cxIamTokenUrl}
+                  onChange={(e) => setCxIamTokenUrl(e.target.value)}
+                  placeholder="https://sng.iam.checkmarx.net/auth/realms/<tenant>/protocol/openid-connect/token"
+                />
+              </label>
+            )}
+          </div>
+        )}
+        {kind === 'confluent' && (
+          <div className="rounded-lg border border-[var(--ui-border)] p-2.5 space-y-2">
+            <div className="font-semibold">Confluent Cluster &amp; Schema Registry</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                Cluster Mode
+                <Select value={cfMode} onChange={(e) => setCfMode(e.target.value as ConfluentMode)} aria-label="Confluent Cluster Mode">
+                  <option value="cloud">Confluent Cloud</option>
+                  <option value="platform">Self-Managed Platform</option>
+                </Select>
+              </label>
+              <label className="block">
+                Auth Type
+                <Select value={cfAuthType} onChange={(e) => setCfAuthType(e.target.value as ConfluentAuthType)} aria-label="Confluent Auth Type">
+                  <option value="basic">Basic (API Key : Secret)</option>
+                  <option value="bearer">Bearer Token</option>
+                </Select>
+              </label>
+            </div>
+            <label className="block">
+              Cluster ID (optional)
+              <input className="ui-field w-full mt-1 font-mono" value={cfClusterId} onChange={(e) => setCfClusterId(e.target.value)} placeholder="lkc-12345" />
+            </label>
+            <label className="block">
+              Schema Registry URL (optional)
+              <input className="ui-field w-full mt-1 font-mono" value={cfSchemaRegistryUrl} onChange={(e) => setCfSchemaRegistryUrl(e.target.value)} placeholder="https://psrc-xxxx.ap-southeast-1.aws.confluent.cloud" />
+            </label>
+            <label className="block">
+              Control Center URL (optional)
+              <input className="ui-field w-full mt-1 font-mono" value={cfConsoleUrl} onChange={(e) => setCfConsoleUrl(e.target.value)} placeholder="https://confluent.cloud/environments/..." />
+            </label>
+          </div>
+        )}
         {scm && (
           <p className="text-[var(--ui-text-muted)]">{kind === 'bitbucket' ? 'Use the Bitbucket HTTPS base URL (including install path) and a personal PAT with Repository read permission. Enable one Bitbucket profile for Code Review.' : 'Use an HTTPS origin and token with read permission for Pull requests, Checks, and Commit statuses on reviewed repositories.'}</p>
         )}

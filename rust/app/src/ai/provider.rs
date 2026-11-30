@@ -382,7 +382,7 @@ pub async fn complete(
     observer: Option<Observer>,
 ) -> Result<String, AppError> {
     let provider = text(body, "provider");
-    let connection = settings::connection(state, provider)?;
+    let connection = settings::connection(state, user, provider)?;
     complete_with_connection(
         state,
         user,

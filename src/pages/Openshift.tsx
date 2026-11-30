@@ -779,9 +779,9 @@ export default function OpenshiftPage() {
                   type="button"
                   onClick={() => setEventTypeFilter(filterOption)}
                   aria-pressed={eventTypeFilter === filterOption}
-                  className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
                     eventTypeFilter === filterOption
-                      ? 'border-[var(--ui-accent)] bg-[var(--ui-hover)] text-[var(--ui-text)]'
+                      ? 'border-[var(--ui-brand)] bg-[var(--ui-hover)] text-[var(--ui-text)]'
                       : 'border-[var(--ui-border)] bg-transparent text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]'
                   }`}
                 >
@@ -831,7 +831,7 @@ export default function OpenshiftPage() {
                 className="flex-1 min-w-0 text-left focus:outline-none"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-sm font-medium truncate hover:text-[var(--ui-accent)] transition-colors">{name}</h2>
+                  <h2 className="text-sm font-medium truncate hover:text-[var(--ui-brand)] transition-colors">{name}</h2>
                   {badge && (
                     <Badge dot tone={badge.tone}>
                       {badge.label}

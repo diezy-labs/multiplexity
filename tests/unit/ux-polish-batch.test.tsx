@@ -136,31 +136,21 @@ describe('10-point UX Polish (WorkBoard, Layout, Chat Header & Composer)', () =>
     const toggleBtn = await within(header).findByRole('button', { name: 'Toggle chat sidebar' });
     // Sidebar button sits beside the "Chat" h1 inside header left container (not in far-right page-actions)
     expect(toggleBtn.closest('.page-actions')).toBeNull();
-    expect(toggleBtn.closest('.ui-tip-wrap')?.getAttribute('data-tip-pos')).toBe('bottom');
 
-    // Point 7: AI Provider pill lists connected AI providers
+    // Point 7 & 11: AI Provider pill lists connected AI providers & model selector together (without Computing speed/Effort)
     const providerPill = await screen.findByRole('button', { name: 'AI Provider' });
+    expect(screen.queryByRole('button', { name: /effort$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Computing speed' })).toBeNull();
     fireEvent.click(providerPill);
     const providerList = screen.getByRole('listbox', { name: 'Connected AI Providers' });
     expect(within(providerList).getByRole('option', { name: /Codex CLI/i })).toBeTruthy();
     expect(within(providerList).getByRole('option', { name: /OpenAI/i })).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('Select model')).toBeTruthy();
+    expect((within(screen.getByRole('dialog')).getByLabelText('Custom model ID') as HTMLInputElement).value).toBe('gpt-5.2');
 
-    // Point 8 & 9: Effort popover has bronze progress style & Effort -> Model swaps in-place without opening AI Provider menu
-    fireEvent.click(screen.getByRole('button', { name: 'Effort' }));
-    const effortBtn = screen.getByRole('button', { name: 'Effort' });
-    expect(effortBtn.getAttribute('aria-expanded')).toBe('true');
-    expect(providerPill.getAttribute('aria-expanded')).toBe('false');
-
-    const slider = screen.getByRole('slider', { name: 'Effort' }) as HTMLInputElement;
-    expect(slider.style.getPropertyValue('--effort-pct')).toBe('0%');
-
-    const inlineModelBtn = within(screen.getByRole('dialog')).getByRole('button', { name: 'gpt-5.2' });
-    fireEvent.click(inlineModelBtn);
-
-    // Still inside Effort popover, now showing "Select model" back header — NOT opening AI Provider listbox!
-    expect(providerPill.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('listbox', { name: 'Connected AI Providers' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Select model' })).toBeTruthy();
+    // Floating Workbar above composer lets user switch local computer vs SSH host & repo connectors
+    expect(screen.getByRole('button', { name: 'Work environment' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Connect repository' })).toBeTruthy();
 
     // Point 10: Floating transparent Summary panel opens cleanly
     fireEvent.click(screen.getByRole('button', { name: 'Summary' }));

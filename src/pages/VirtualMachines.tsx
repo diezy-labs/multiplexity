@@ -15,7 +15,7 @@ const LogViewer = lazy(() => import('@/components/LogViewer'));
 
 const ServicesModal = lazy(() => import('@/components/ServicesModal'));
 
-import { Badge, Button, Card, EmptyState, IconButton, Skeleton, useSnackbar } from '@/components/ui';
+import { Badge, Button, Card, EmptyState, IconButton, Skeleton, Tooltip, useSnackbar } from '@/components/ui';
 import { AppIcon } from '@/components/ui';
 import VMResourceBar from '@/components/VMResourceBar';
 
@@ -81,6 +81,9 @@ function StatusIndicator({ status }: { status: 'online' | 'offline' | 'unreachab
 function VMCard({
   vm,
   activeTabCount = 0,
+  isDragging = false,
+  isDragTarget = false,
+  dragHandleProps,
   onConnect,
   onEdit,
   onDelete,
@@ -89,6 +92,9 @@ function VMCard({
 }: {
   vm: VMWithStatus;
   activeTabCount?: number;
+  isDragging?: boolean;
+  isDragTarget?: boolean;
+  dragHandleProps?: React.HTMLAttributes<HTMLButtonElement>;
   onConnect: (vm: VMWithStatus) => void;
   onNewTab?: (vm: VMWithStatus) => void;
   onEdit: (vm: VMWithStatus) => void;
@@ -97,9 +103,28 @@ function VMCard({
   onServices: (vm: VMWithStatus) => void;
 }) {
   return (
-    <Card className="p-4 flex flex-col gap-3 hover:border-[var(--ui-border-strong)] transition-colors">
+    <Card
+      className={`p-4 flex flex-col gap-3 transition-[border-color,box-shadow,transform,opacity] duration-200 ${
+        isDragTarget
+          ? 'border-[var(--ui-brand)] ring-2 ring-[color-mix(in_srgb,var(--ui-brand)_30%,transparent)] scale-[1.01]'
+          : 'hover:border-[var(--ui-border-strong)]'
+      } ${isDragging ? 'opacity-45 scale-[0.98]' : ''}`}
+    >
       <div className="flex items-start justify-between gap-2">
-        <h3 className="text-base font-semibold tracking-tight truncate">{vm.label}</h3>
+        <div className="flex items-center gap-1.5 min-w-0">
+          {dragHandleProps && (
+            <Tooltip content="Drag to reorder" side="top">
+              <button
+                type="button"
+                {...dragHandleProps}
+                className="icon-action !h-6 !w-5 cursor-grab active:cursor-grabbing text-[var(--ui-text-muted)] hover:text-[var(--ui-brand)]"
+              >
+                <span aria-hidden="true" className="text-xs leading-none tracking-tighter">⋮⋮</span>
+              </button>
+            </Tooltip>
+          )}
+          <h3 className="text-base font-semibold tracking-tight truncate">{vm.label}</h3>
+        </div>
         <StatusIndicator status={vm.status} />
       </div>
 
@@ -943,7 +968,7 @@ export default function DashboardPage() {
         <PageActions>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setCardsCollapsed(value => !value)}
-              aria-expanded={!cardsCollapsed} aria-controls="vm-card-grid"
+              aria-expanded={!cardsCollapsed} aria-controls={!cardsCollapsed && !isLoading && vms.length > 0 ? 'vm-card-grid' : undefined}
               aria-label={cardsCollapsed ? 'Show SSH hosts' : 'Hide SSH hosts'}
               className="icon-action text-[var(--ui-text-muted)]">
               <AppIcon name={cardsCollapsed ? 'caret-right' : 'caret-down'} size={16} />
@@ -992,11 +1017,13 @@ export default function DashboardPage() {
         {!cardsCollapsed && !isLoading && vms.length > 0 && (
           <div id="vm-card-grid" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-4">
             {cardOrder.ordered.map((vm) => (
-              <div key={vm.id} {...cardOrder.dropProps(vm.id)} className={`relative rounded-xl ${cardOrder.dragging === vm.id ? 'opacity-40' : ''}`}>
-                <button type="button" {...cardOrder.handleProps(vm.id, vm.label)} className="absolute -top-2 left-3 z-10 cursor-grab active:cursor-grabbing rounded border border-[var(--ui-border)] bg-[var(--ui-surface)] px-2 text-[var(--ui-text-muted)] focus-visible:ring-2 focus-visible:ring-[var(--ui-ring)]">⠿</button>
+              <div key={vm.id} {...cardOrder.dropProps(vm.id)} className="rounded-xl">
               <VMCard
                 vm={vm}
                 activeTabCount={terminalTabs.filter(t => t.vmId === vm.id).length}
+                isDragging={cardOrder.dragging === vm.id}
+                isDragTarget={cardOrder.dragOver === vm.id}
+                dragHandleProps={cardOrder.handleProps(vm.id, vm.label)}
                 onConnect={handleConnect}
                 onNewTab={handleNewTab}
                 onServices={handleOpenServices}

@@ -6,7 +6,7 @@ pub mod worktree;
 use crate::{
     ApiResult, AppError, AppState, User,
     ai::{self, settings},
-    pilot::git_apply::validate_repo_root,
+    pilot::git_apply::validate_repo_root_for_user,
 };
 use axum::{
     Extension, Json, Router,
@@ -487,12 +487,12 @@ async fn delete_role(
     Ok(Json(json!({ "deleted": true })))
 }
 
-fn validate_optional_repo(raw: &str) -> Result<String, AppError> {
+fn validate_optional_repo(state: &AppState, user_id: &str, raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    let canonical = validate_repo_root(trimmed)?;
+    let canonical = validate_repo_root_for_user(state, user_id, trimmed)?;
     Ok(canonical.to_string_lossy().into_owned())
 }
 
@@ -517,7 +517,9 @@ async fn create_board(
     let repo_path = if repo_raw.trim().is_empty() {
         String::new()
     } else {
-        tokio::task::spawn_blocking(move || validate_optional_repo(&repo_raw))
+        let state_repo = state.clone();
+        let uid_repo = user.id.clone();
+        tokio::task::spawn_blocking(move || validate_optional_repo(&state_repo, &uid_repo, &repo_raw))
             .await
             .map_err(|_| AppError::internal("Failed to validate repository path."))??
     };
@@ -634,7 +636,9 @@ async fn update_board(
     }
     let repo_path = if let Some(raw) = body.get("repoPath").and_then(Value::as_str) {
         let raw_owned = raw.to_owned();
-        tokio::task::spawn_blocking(move || validate_optional_repo(&raw_owned))
+        let state_repo = state.clone();
+        let uid_repo = user.id.clone();
+        tokio::task::spawn_blocking(move || validate_optional_repo(&state_repo, &uid_repo, &raw_owned))
             .await
             .map_err(|_| AppError::internal("Failed to validate repository path."))??
     } else {

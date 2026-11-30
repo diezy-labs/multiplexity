@@ -43,8 +43,21 @@ it('uses the same Markdown renderer for service AI analysis',async()=>{
   expect(await screen.findByRole('heading',{name:'Diagnosis'})).toBeTruthy();
   expect((await screen.findByText('Synthetic evidence')).tagName).toBe('STRONG');
 });
-it('highlights JSON in PrettifyModal without injecting raw HTML elements',()=>{
-  const {container}=render(<PrettifyModal isOpen onClose={()=>{}} rawText={'{"msg":"<img src=x onerror=alert(1)>","ok":true,"count":2}'} />);
+it('highlights JSON in PrettifyModal without injecting raw HTML elements and closes via Escape on native dialog',()=>{
+  HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+    this.setAttribute('open', '');
+  });
+  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+    this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
+  });
+  const onClose = vi.fn();
+  const {container}=render(<PrettifyModal isOpen onClose={onClose} rawText={'{"msg":"<img src=x onerror=alert(1)>","ok":true,"count":2}'} />);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.tagName).toBe('DIALOG');
+  expect(dialog.getAttribute('aria-modal')).toBe('true');
   expect(container.querySelector('img,script')).toBeNull();
   expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
+  fireEvent(dialog, new Event('close'));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

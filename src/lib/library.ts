@@ -67,13 +67,20 @@ export interface AppDetailMeta {
   readonly skillIds: readonly string[];
 }
 
+export interface LibraryMcpTool {
+  readonly name: string;
+  readonly description?: string;
+  readonly inputSchema?: Record<string, unknown>;
+}
+
 export interface LibraryMcpServer {
   readonly id: string;
   readonly label: string;
   readonly transport: 'stdio' | 'http';
   readonly target: string;
   readonly lastStatus: string;
-  readonly tools: readonly { name: string; description?: string }[];
+  readonly enabled?: boolean;
+  readonly tools: readonly LibraryMcpTool[];
 }
 
 export interface LibraryPolicySummary {
@@ -81,6 +88,7 @@ export interface LibraryPolicySummary {
   readonly customRedactionPatterns?: readonly string[];
   readonly maxAiPayloadChars?: number;
   readonly allowedTestCommands?: readonly string[];
+  readonly allowedRepoRoots?: readonly string[];
 }
 
 export const APP_METADATA: Record<string, AppDetailMeta> = {

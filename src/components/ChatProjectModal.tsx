@@ -1,6 +1,7 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Dialog from './Dialog';
+import FolderBrowserDialog from './FolderBrowserDialog';
 import { AppIcon, Button, Card, SpaLink } from './ui';
 import type { AiProject } from '@/lib/ai/conversations';
 
@@ -14,21 +15,50 @@ export interface ProjectVmHost {
 export interface ChatProjectModalProps {
   readonly open: boolean;
   readonly vms: readonly ProjectVmHost[];
+  readonly initialProject?: AiProject | null;
   readonly onClose: () => void;
   readonly onCreated: (project: AiProject) => void;
+  readonly onUpdated?: (project: AiProject) => void;
 }
 
-export default function ChatProjectModal({ open, vms, onClose, onCreated }: ChatProjectModalProps) {
+export default function ChatProjectModal({
+  open,
+  vms,
+  initialProject = null,
+  onClose,
+  onCreated,
+  onUpdated,
+}: ChatProjectModalProps) {
   const [name, setName] = useState('');
   const [sourceType, setSourceType] = useState<'local' | 'ssh'>('local');
   const [vmId, setVmId] = useState(() => vms[0]?.id ?? '');
   const [folderPath, setFolderPath] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [browseOpen, setBrowseOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!open) return;
+    if (initialProject) {
+      setName(initialProject.name);
+      setSourceType(initialProject.source_type);
+      setVmId(initialProject.vm_id || vms[0]?.id || '');
+      setFolderPath(initialProject.folder_path);
+    } else {
+      setName('');
+      setSourceType('local');
+      setVmId(vms[0]?.id ?? '');
+      setFolderPath('');
+    }
+    setPickerOpen(false);
+    setBrowseOpen(false);
+    setError('');
+  }, [open, initialProject, vms]);
+
   if (!open) return null;
 
+  const isEdit = Boolean(initialProject);
   const activeVm = vms.find(v => v.id === vmId) ?? vms[0];
   const deviceLabel = sourceType === 'local'
     ? 'this computer'
@@ -51,9 +81,10 @@ export default function ChatProjectModal({ open, vms, onClose, onCreated }: Chat
     setError('');
     try {
       const response = await fetch('/api/ai/projects', {
-        method: 'POST',
+        method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isEdit && initialProject ? { id: initialProject.id } : {}),
           name: trimmedName,
           sourceType,
           folderPath: folderPath.trim() || (sourceType === 'local' ? `workspaces/${trimmedName.toLowerCase().replace(/[^a-z0-9-_]+/g, '-')}` : '/workspace'),
@@ -62,32 +93,34 @@ export default function ChatProjectModal({ open, vms, onClose, onCreated }: Chat
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok || !payload.project) {
-        throw new Error(payload.error || 'Failed to create project.');
+        throw new Error(payload.error || (isEdit ? 'Failed to update project.' : 'Failed to create project.'));
       }
-      onCreated(payload.project as AiProject);
+      if (isEdit && onUpdated) onUpdated(payload.project as AiProject);
+      else onCreated(payload.project as AiProject);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create project.');
+      setError(err instanceof Error ? err.message : 'Failed to save project.');
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Dialog title="Create project" onClose={() => { if (!busy) onClose(); }} className="max-w-md">
-      <form className="space-y-4" onSubmit={submit}>
-        <label className="flex items-center gap-2.5 rounded-xl border border-[var(--ui-border-strong)] bg-transparent px-3 py-2 focus-within:border-[var(--custom-focus,#4682D5)] focus-within:outline focus-within:outline-1 focus-within:outline-[var(--custom-focus,#4682D5)]">
-          <AppIcon name="folder" size={16} className="text-[var(--ui-text-muted)] flex-none" />
-          <input
-            aria-label="Project name"
-            className="w-full min-w-0 bg-transparent text-sm text-[var(--ui-text)] placeholder:opacity-55 focus:outline-none"
-            placeholder="Project name"
-            value={name}
-            maxLength={80}
-            autoFocus
-            onChange={e => setName(e.target.value)}
-          />
-        </label>
+    <>
+      <Dialog title={isEdit ? 'Project settings' : 'Create project'} onClose={() => { if (!busy) onClose(); }} className="max-w-md">
+        <form className="space-y-4" onSubmit={submit}>
+          <div className="ui-input-box">
+            <AppIcon name="folder" size={16} className="text-[var(--ui-text-muted)] flex-none" />
+            <input
+              aria-label="Project name"
+              className="ui-input-bare text-sm text-[var(--ui-text)] placeholder:opacity-55"
+              placeholder="Project name"
+              value={name}
+              maxLength={80}
+              autoFocus
+              onChange={e => setName(e.target.value)}
+            />
+          </div>
 
         <div className="space-y-2">
           <span className="block text-xs font-semibold text-[var(--ui-text-muted)]">Source folders</span>
@@ -175,28 +208,51 @@ export default function ChatProjectModal({ open, vms, onClose, onCreated }: Chat
               )}
             </div>
 
-            <label className="flex items-center gap-2 rounded-lg border border-[var(--ui-border)] bg-transparent px-3 py-1.5 text-xs focus-within:border-[var(--custom-focus,#4682D5)]">
-              <AppIcon name="folder-plus" size={14} className="text-[var(--ui-text-muted)] flex-none" />
-              <input
-                aria-label="Folder path"
-                className="w-full min-w-0 bg-transparent text-xs font-mono text-[var(--ui-text)] placeholder:opacity-55 focus:outline-none"
-                placeholder={sourceType === 'local' ? 'workspaces/multiplexity (default workspace root)' : '/opt/services/app'}
-                value={folderPath}
-                onChange={e => setFolderPath(e.target.value)}
-              />
-            </label>
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ui-border)] bg-transparent px-3 py-2 text-xs transition-colors hover:border-[var(--ui-border-strong)] focus-within:border-[var(--custom-focus,var(--ui-brand))]">
+              <button
+                type="button"
+                aria-label="Browse workspace folder"
+                disabled={sourceType === 'ssh' && !activeVm?.id}
+                onClick={() => setBrowseOpen(true)}
+                className="flex flex-1 min-w-0 items-center gap-2 text-left disabled:opacity-50"
+              >
+                <AppIcon name="folder-plus" size={14} className="text-[var(--ui-brand)] flex-none" />
+                <span className={`truncate font-mono ${folderPath ? 'text-[var(--ui-text)]' : 'text-[var(--ui-text-muted)]'}`}>
+                  {folderPath || (sourceType === 'local' ? 'Select local workspace folder…' : 'Select remote SSH folder…')}
+                </span>
+              </button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={sourceType === 'ssh' && !activeVm?.id}
+                onClick={() => setBrowseOpen(true)}
+              >
+                Browse
+              </Button>
+            </div>
           </Card>
         </div>
 
         {error && <p role="alert" className="text-xs text-[var(--ui-danger-fg)]">{error}</p>}
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={busy || !name.trim()}>
-            {busy ? 'Creating…' : 'Create project'}
+            {busy ? (isEdit ? 'Saving…' : 'Creating…') : (isEdit ? 'Save changes' : 'Create project')}
           </Button>
         </div>
       </form>
     </Dialog>
+      <FolderBrowserDialog
+        open={browseOpen}
+        sourceType={sourceType}
+        vmId={activeVm?.id}
+        initialPath={folderPath}
+        title={sourceType === 'local' ? 'Open local folder' : `Browse ${activeVm?.label || 'SSH'} folder`}
+        onClose={() => setBrowseOpen(false)}
+        onSelect={picked => setFolderPath(picked)}
+      />
+    </>
   );
 }

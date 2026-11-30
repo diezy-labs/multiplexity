@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { RunningService, ServiceScanResult } from '@/lib/services/service-detector';
 import type { GitRepoInfo } from '@/lib/services/git-manager';
-import { AppIcon, Badge, Button, IconButton } from '@/components/ui';
+import { AppIcon, Badge, Button, IconButton, SearchField } from '@/components/ui';
 import OpsPreviewDialog from './OpsPreviewDialog';
 import VMResourceBar from './VMResourceBar';
 import ServiceLogsModal from './ServiceLogsModal';
@@ -732,20 +732,12 @@ export default function ServicesModal({
 
         {/* Search & Filter Bar */}
         <div className="p-4 border-b border-[var(--ui-border)] flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1">
-            <AppIcon
-              name="search"
-              size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none"
-            />
-            <input
-              type="text"
-              placeholder="Search service, port (e.g. :8080), folder path, or binary..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="ui-field w-full pl-9 pr-4"
-            />
-          </div>
+          <SearchField
+            placeholder="Search service, port (e.g. :8080), folder path, or binary..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            wrapperClassName="flex-1"
+          />
 
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
             <Button

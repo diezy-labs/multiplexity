@@ -2,24 +2,27 @@
 
 import { useState } from 'react';
 import { AppIcon } from '@/components/ui';
+import Select from '@/components/Select';
 import {
   getTableNodeKey,
   formatColumnType,
   isDatabaseAccessDenied,
   getChevron,
+  getDistinctSchemas,
+  normalizeTableEntries,
 } from './database-tree-utils';
-import type { ColumnInfo } from './database-tree-utils';
+import type { ColumnInfo, TableEntry } from './database-tree-utils';
 
-export type { ColumnInfo };
+export type { ColumnInfo, TableEntry };
 
 export interface DatabaseTreeViewProps {
   databases: string[];
-  tables: Record<string, string[]>;
+  tables: Record<string, (string | TableEntry)[]>;
   tableStructure: Record<string, ColumnInfo[]>;
   accessDenied: string[];
   onExpandDatabase: (dbName: string) => void;
-  onExpandTable: (dbName: string, tableName: string) => void;
-  onPreviewTable?: (dbName: string, tableName: string) => void;
+  onExpandTable: (dbName: string, tableName: string, schemaName?: string) => void;
+  onPreviewTable?: (dbName: string, tableName: string, schemaName?: string) => void;
   isLoading?: Record<string, boolean>;
 }
 
@@ -35,6 +38,7 @@ export default function DatabaseTreeView({
 }: DatabaseTreeViewProps) {
   const [expandedDatabases, setExpandedDatabases] = useState<Set<string>>(new Set());
   const [expandedTables, setExpandedTables] = useState<Set<string>>(new Set());
+  const [schemaFilters, setSchemaFilters] = useState<Record<string, string>>({});
 
   function handleToggleDatabase(dbName: string) {
     setExpandedDatabases((prev) => {
@@ -49,15 +53,16 @@ export default function DatabaseTreeView({
     });
   }
 
-  function handleToggleTable(dbName: string, tableName: string) {
-    const key = getTableNodeKey(dbName, tableName);
+  function handleToggleTable(dbName: string, tableName: string, schemaName?: string) {
+    const qualifiedName = schemaName ? `${schemaName}.${tableName}` : tableName;
+    const key = getTableNodeKey(dbName, qualifiedName);
     setExpandedTables((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
       } else {
         next.add(key);
-        onExpandTable(dbName, tableName);
+        onExpandTable(dbName, tableName, schemaName);
       }
       return next;
     });
@@ -83,7 +88,12 @@ export default function DatabaseTreeView({
           const isAccessDenied = isDatabaseAccessDenied(dbName, accessDenied);
           const isExpanded = expandedDatabases.has(dbName);
           const isDbLoading = isLoading[dbName] ?? false;
-          const dbTables = tables[dbName] ?? [];
+          const rawEntries = normalizeTableEntries(tables[dbName] ?? []);
+          const distinctSchemas = getDistinctSchemas(rawEntries);
+          const selectedSchema = schemaFilters[dbName] || 'all';
+          const dbTables = selectedSchema === 'all'
+            ? rawEntries
+            : rawEntries.filter((t) => t.schema === selectedSchema);
 
           return (
             <li key={dbName} role="treeitem" aria-expanded={isExpanded}>
@@ -125,35 +135,53 @@ export default function DatabaseTreeView({
 
               {/* Tables list */}
               {isExpanded && !isAccessDenied && (
-                <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
+                <ul className="ml-4 mt-0.5 space-y-0.5 overflow-x-hidden" role="group">
+                  {distinctSchemas.length > 0 && (
+                    <li className="px-1 pb-1">
+                      <Select
+                        aria-label={`Schema filter for ${dbName}`}
+                        className="w-full ui-field-sm"
+                        value={selectedSchema}
+                        onChange={(e) => setSchemaFilters((prev) => ({ ...prev, [dbName]: e.target.value }))}
+                      >
+                        <option value="all">All schemas ({distinctSchemas.length})</option>
+                        {distinctSchemas.map((schemaName) => (
+                          <option key={schemaName} value={schemaName}>{schemaName}</option>
+                        ))}
+                      </Select>
+                    </li>
+                  )}
                   {dbTables.length === 0 && !isDbLoading && (
                     <li className="px-2 py-1 text-xs text-[var(--ui-text-muted)] italic">
                       No tables found
                     </li>
                   )}
-                  {dbTables.map((tableName) => {
-                    const tableKey = getTableNodeKey(dbName, tableName);
+                  {dbTables.map((entry) => {
+                    const tableName = entry.name;
+                    const schemaName = entry.schema;
+                    const displayName = schemaName && schemaName !== 'public' ? `${schemaName}.${tableName}` : tableName;
+                    const tableKey = getTableNodeKey(dbName, schemaName ? `${schemaName}.${tableName}` : tableName);
                     const isTableExpanded = expandedTables.has(tableKey);
                     const isTableLoading = isLoading[tableKey] ?? false;
-                    const columns = tableStructure[tableKey] ?? [];
+                    const columns = tableStructure[tableKey] ?? tableStructure[getTableNodeKey(dbName, tableName)] ?? [];
 
                     return (
                       <li key={tableKey} role="treeitem" aria-expanded={isTableExpanded}>
                         {/* Table node */}
                         <button
                           type="button"
-                          onClick={() => handleToggleTable(dbName, tableName)}
+                          onClick={() => handleToggleTable(dbName, tableName, schemaName)}
                           onDoubleClick={(e) => {
                             e.preventDefault();
-                            onPreviewTable?.(dbName, tableName);
+                            onPreviewTable?.(dbName, tableName, schemaName);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            onPreviewTable?.(dbName, tableName);
+                            onPreviewTable?.(dbName, tableName, schemaName);
                           }}
                           data-testid={`table-node-${tableKey}`}
                           className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
-                          aria-label={`Table: ${tableName}`}
+                          aria-label={`Table: ${displayName}`}
                         >
                           <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                             {getChevron(isTableExpanded)}
@@ -162,7 +190,7 @@ export default function DatabaseTreeView({
                             <AppIcon name="spreadsheet" size={14} />
                           </span>
                           <span className="truncate">
-                            {tableName}
+                            {displayName}
                           </span>
                           {isTableLoading && (
                             <span className="ml-auto flex-shrink-0">

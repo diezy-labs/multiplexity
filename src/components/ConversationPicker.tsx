@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Dialog from './Dialog';
-import { AppIcon, Badge, PanelTabs } from './ui';
+import { AppIcon, Badge, PanelTabs, SearchField } from './ui';
 import type { Conversation } from '@/lib/ai/conversations';
 
 type FilterTab = 'all' | 'active' | 'archived';
@@ -120,16 +120,12 @@ export default function ConversationPicker({
       {open && (
         <Dialog title="Conversations" onClose={() => setOpen(false)} className="max-w-xl">
           <div className="space-y-4">
-            <div className="relative">
-              <AppIcon name="search" size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none" />
-              <input
-                aria-label="Search conversations"
-                placeholder="Search conversations…"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                className="ui-field w-full pl-9"
-              />
-            </div>
+            <SearchField
+              aria-label="Search conversations"
+              placeholder="Search conversations…"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
 
             <div className="flex items-center justify-between gap-2">
               <PanelTabs

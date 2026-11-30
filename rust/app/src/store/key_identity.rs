@@ -159,6 +159,12 @@ fn verify_database(directory: &Path, key: [u8; 32]) -> Result<(), AppError> {
             "api_key_auth_tag",
         ),
         (
+            "ai_connections_v2",
+            "api_key_encrypted",
+            "api_key_iv",
+            "api_key_auth_tag",
+        ),
+        (
             "kong_connections",
             "token_encrypted",
             "token_iv",

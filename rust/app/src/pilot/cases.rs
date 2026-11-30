@@ -1,4 +1,4 @@
-use crate::{ApiResult, AppError, AppState, User, ai::context::redact};
+use crate::{ApiResult, AppError, AppState, User};
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -162,7 +162,7 @@ pub async fn add_evidence(
         raw_time
     };
     let bounded: String = raw_content.chars().take(MAX_EXCERPT_CHARS).collect();
-    let redacted = redact(&bounded);
+    let redacted = super::policies::redact_for_user(&state, &user.id, &bounded);
     let redaction_status = if redacted != bounded {
         "redacted"
     } else {
@@ -244,15 +244,30 @@ pub async fn import_sarif(
     let source_name = opt_str(&body, "sourceName", 160)?;
     let revision = opt_str(&body, "revision", 80)?;
 
-    let existing_keys: Vec<String> = state
-        .db
-        .query(
-            "SELECT dedup_key FROM evidence_items WHERE case_id=? AND user_id=? AND source_type='sarif' AND dedup_key!=''",
-            &[json!(case_id), json!(user.id)],
-        )?
-        .into_iter()
-        .filter_map(|row| row["dedup_key"].as_str().map(String::from))
-        .collect();
+    let existing_rows = state.db.query(
+        "SELECT dedup_key, metadata_json FROM evidence_items WHERE case_id=? AND user_id=? AND source_type IN ('sarif','ci_run')",
+        &[json!(case_id), json!(user.id)],
+    )?;
+    let mut existing_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for row in existing_rows {
+        if let Some(dk) = row["dedup_key"].as_str().filter(|s| !s.is_empty()) {
+            existing_keys.insert(dk.to_owned());
+        }
+        if let Ok(meta) =
+            serde_json::from_str::<Value>(row["metadata_json"].as_str().unwrap_or("{}"))
+        {
+            if let Some(ck) = meta["canonicalDedupKey"].as_str().filter(|s| !s.is_empty()) {
+                existing_keys.insert(ck.to_owned());
+            }
+            if let Some(arr) = meta["findings"].as_array() {
+                for f in arr {
+                    if let Some(fk) = f["dedupKey"].as_str().filter(|s| !s.is_empty()) {
+                        existing_keys.insert(fk.to_owned());
+                    }
+                }
+            }
+        }
+    }
 
     let mut imported = 0usize;
     let mut duplicates = 0usize;
@@ -271,23 +286,39 @@ pub async fn import_sarif(
             let loc = &result["locations"][0]["physicalLocation"];
             let file = loc["artifactLocation"]["uri"].as_str().unwrap_or("");
             let line = loc["region"]["startLine"].as_u64().unwrap_or(0);
+            let pkg_name = result["properties"]["packageName"]
+                .as_str()
+                .unwrap_or("");
+            let pkg_ver = result["properties"]["installedVersion"]
+                .as_str()
+                .unwrap_or("");
+            let canonical_key = super::checkmarx::canonical_dedup_key(
+                rule, file, line, pkg_name, pkg_ver,
+            );
             let fp = result["partialFingerprints"]["primaryLocationLineHash"]
                 .as_str()
                 .unwrap_or("");
-            let dedup_input = if !fp.is_empty() {
-                format!("{tool}:{rule}:{fp}")
+            let dedup_key = if !fp.is_empty() {
+                hex::encode(Sha256::digest(format!("{tool}:{rule}:{fp}").as_bytes()))
             } else {
-                format!("{tool}:{rule}:{file}:{line}:{message}")
+                canonical_key.clone()
             };
-            let dedup_key = hex::encode(Sha256::digest(dedup_input.as_bytes()));
-            if existing_keys.contains(&dedup_key) {
+            if existing_keys.contains(&dedup_key) || existing_keys.contains(&canonical_key) {
                 duplicates += 1;
                 continue;
             }
-            let content = redact(&format!(
+            existing_keys.insert(dedup_key.clone());
+            existing_keys.insert(canonical_key.clone());
+            let raw_content = format!(
                 "[{severity}] {rule} ({tool})\nFile: {file}:{line}\nRevision: {}\nMessage: {message}",
                 if revision.is_empty() { "unknown" } else { &revision }
-            ));
+            );
+            let content = super::policies::redact_for_user(&state, &user.id, &raw_content);
+            let redaction_status = if content != raw_content {
+                "redacted"
+            } else {
+                "clean"
+            };
             let meta = json!({
                 "tool": tool,
                 "ruleId": rule,
@@ -295,6 +326,7 @@ pub async fn import_sarif(
                 "file": file,
                 "line": line,
                 "revision": revision,
+                "canonicalDedupKey": canonical_key,
             });
             state.db.execute(
                 "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,dedup_key,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -305,7 +337,7 @@ pub async fn import_sarif(
                     json!("sarif"),
                     json!(if source_name.is_empty() { tool } else { &source_name }),
                     json!("sarif-import"),
-                    json!("clean"),
+                    json!(redaction_status),
                     json!(dedup_key),
                     json!(content),
                     json!(meta.to_string()),
@@ -409,7 +441,7 @@ pub async fn preview_ai_send(
     let full_payload = payload_parts.join("\n\n");
     let total_chars = full_payload.chars().count();
     let redacted_payload: String = full_payload.chars().take(max_chars).collect();
-    let conn_model = crate::ai::settings::connection(&state, &provider)
+    let conn_model = crate::ai::settings::connection(&state, &user.id, &provider)
         .map(|c| c.model)
         .unwrap_or_default();
     let model = body

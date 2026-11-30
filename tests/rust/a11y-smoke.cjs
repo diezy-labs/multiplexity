@@ -1,0 +1,275 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {
+  resolveWorkspaceRoot,
+  startRustServer,
+  launchPlaywrightBrowser,
+  createCdpEvaluator,
+  resolveAxeAnalyzer,
+} = require('./browser-lib.cjs');
+const { waitFor } = require('./code-review-flow.cjs');
+
+const VIEWPORTS = [
+  { name: 'mobile', width: 375, height: 812 },
+  { name: 'tablet', width: 768, height: 1024 },
+  { name: 'desktop', width: 1440, height: 960 },
+];
+
+const THEMES = ['light', 'dark'];
+
+const AUTHENTICATED_ROUTES = [
+  '/',
+  '/investigate',
+  '/chat',
+  '/workspace',
+  '/library',
+  '/board',
+  '/activity',
+  '/databases',
+  '/konga',
+  '/openshift',
+  '/confluent',
+  '/settings',
+];
+
+async function setTheme(evaluate, theme, authenticated) {
+  if (authenticated) {
+    await evaluate(`fetch('/api/appearance', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: ${JSON.stringify(theme)}, fontFamily: 'Segoe UI', fontSize: 15, terminalFontSize: 14, colors: {} })
+    }).then(r => { if (!r.ok) throw new Error('appearance PUT ' + r.status); })`);
+  }
+  await evaluate(`(() => {
+    const theme = ${JSON.stringify(theme)};
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    localStorage.setItem('vm-dashboard-theme', theme);
+    localStorage.setItem('manager-appearance', JSON.stringify({ theme, fontFamily: 'Segoe UI', fontSize: 15, terminalFontSize: 14, colors: {} }));
+    window.dispatchEvent(new CustomEvent('appearance-updated'));
+  })()`);
+}
+
+async function waitForRouteSettled(evaluate, route) {
+  const expectedPath = route.split('?')[0];
+  await waitFor(
+    evaluate,
+    `location.pathname === ${JSON.stringify(expectedPath)} && !document.querySelector('[role="status"]')?.textContent?.includes('Loading')`,
+    `route ${route}`
+  );
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+}
+
+async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.goto(`${page.url().split('/').slice(0, 3).join('/')}${route}`, { waitUntil: 'domcontentloaded' });
+  await waitForRouteSettled(evaluate, route);
+  await evaluate(`document.documentElement.classList.toggle('dark', ${JSON.stringify(theme === 'dark')})`);
+
+  const overflow = await evaluate(
+    '({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })'
+  );
+  const hasOverflow = overflow.scrollWidth > overflow.innerWidth;
+
+  const axeResult = await analyze(page);
+  const violations = (axeResult.violations || []).map(v => ({
+    id: v.id,
+    impact: v.impact || 'unknown',
+    help: v.help,
+    helpUrl: v.helpUrl,
+    nodeCount: (v.nodes || []).length,
+    targets: (v.nodes || []).slice(0, 5).map(n => (n.target || []).join(' ')),
+    samples: (v.nodes || []).slice(0, 2).map(n => ({
+      target: (n.target || []).join(' '),
+      html: (n.html || '').slice(0, 240),
+      failureSummary: (n.failureSummary || '').slice(0, 240),
+    })),
+  }));
+  const blocking = violations.filter(v => v.impact === 'critical' || v.impact === 'serious');
+
+  return {
+    route,
+    theme,
+    viewport: `${viewport.width}x${viewport.height}`,
+    scrollWidth: overflow.scrollWidth,
+    innerWidth: overflow.innerWidth,
+    hasOverflow,
+    violationCount: violations.length,
+    blockingCount: blocking.length,
+    violations,
+  };
+}
+
+async function verifyKeyboardNavigation(page, evaluate, origin) {
+  const results = [];
+  await page.setViewportSize({ width: 1440, height: 960 });
+
+  // 1. Sidebar navigation keyboard traversal
+  await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+  await waitForRouteSettled(evaluate, '/');
+  await evaluate(`document.querySelector('nav[aria-label="Main navigation"] a')?.focus()`);
+  const firstHref = await evaluate(`document.activeElement?.getAttribute('href') || ''`);
+  await page.keyboard.press('Tab');
+  const secondHref = await evaluate(`document.activeElement?.getAttribute('href') || ''`);
+  const sidebarOk = Boolean(firstHref && secondHref && firstHref !== secondHref);
+  results.push({
+    check: 'sidebar-keyboard-tab',
+    passed: sidebarOk,
+    detail: `first=${firstHref} second=${secondHref}`,
+  });
+
+  // 2. Modal focus trap & focus restore (Add provider dialog in Settings)
+  await page.goto(`${origin}/settings?section=ai`, { waitUntil: 'domcontentloaded' });
+  await waitForRouteSettled(evaluate, '/settings?section=ai');
+  const addBtnSelector = "[...document.querySelectorAll('.ai-provider-settings button')].find(b => b.textContent.trim() === 'Add provider')";
+  await waitFor(evaluate, `Boolean(${addBtnSelector})`, 'Add provider button');
+  await evaluate(`${addBtnSelector}.focus(); ${addBtnSelector}.click();`);
+  await waitFor(evaluate, "Boolean(document.querySelector('dialog[open]'))", 'dialog open');
+  const insideDialog = await evaluate("Boolean(document.querySelector('dialog[open]')?.contains(document.activeElement))");
+  await page.keyboard.press('Escape');
+  await waitFor(evaluate, "!document.querySelector('dialog[open]')", 'dialog close via Escape');
+  const restoredText = await evaluate("document.activeElement?.textContent?.trim() || ''");
+  const modalOk = insideDialog && restoredText === 'Add provider';
+  results.push({
+    check: 'modal-focus-and-escape-restore',
+    passed: modalOk,
+    detail: `insideDialog=${insideDialog} restored=${restoredText}`,
+  });
+
+  // 3. Chat composer keyboard focusability (wait until initial loading finishes so textarea is enabled)
+  await page.goto(`${origin}/chat`, { waitUntil: 'domcontentloaded' });
+  await waitForRouteSettled(evaluate, '/chat');
+  await waitFor(evaluate, "Boolean(document.querySelector('textarea:not([disabled])'))", 'enabled chat textarea');
+  await evaluate("document.querySelector('textarea:not([disabled])').focus()");
+  const focusedTag = await evaluate("document.activeElement?.tagName || ''");
+  results.push({
+    check: 'chat-composer-keyboard-focus',
+    passed: focusedTag === 'TEXTAREA',
+    detail: `activeTag=${focusedTag}`,
+  });
+
+  return results;
+}
+
+async function main() {
+  const root = resolveWorkspaceRoot();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multiplexity-rust-a11y-'));
+  let server;
+  let browser;
+  try {
+    const axe = resolveAxeAnalyzer(root);
+    server = await startRustServer({ root, dataDir: path.join(directory, 'data') });
+    const launched = await launchPlaywrightBrowser(root);
+    browser = launched.browser;
+    console.log(`RUST_A11Y_ENGINE=${axe.engine} BROWSER=${launched.launchedVia}`);
+
+    const pageErrors = [];
+    const checks = [];
+
+    // Unauthenticated /login scan across themes and viewports
+    const anonContext = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+    const anonPage = await anonContext.newPage();
+    const anonEval = await createCdpEvaluator(anonContext, anonPage);
+    anonPage.on('pageerror', err => pageErrors.push(`/login pageerror: ${String(err.message || err)}`));
+
+    await anonPage.goto(`${server.origin}/login`, { waitUntil: 'domcontentloaded' });
+    await waitFor(anonEval, "Boolean(document.querySelector('button[type=submit]'))", 'login form');
+    for (const theme of THEMES) {
+      await setTheme(anonEval, theme, false);
+      for (const viewport of VIEWPORTS) {
+        checks.push(await scanRoute({ page: anonPage, evaluate: anonEval, analyze: axe.analyze, route: '/login', theme, viewport }));
+      }
+    }
+    await anonContext.close();
+
+    // Authenticated scan across all primary + Library app routes
+    const authContext = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+    const page = await authContext.newPage();
+    const evaluate = await createCdpEvaluator(authContext, page);
+    page.on('pageerror', err => pageErrors.push(`auth pageerror: ${String(err.message || err)}`));
+
+    await page.goto(`${server.origin}/login`, { waitUntil: 'domcontentloaded' });
+    await waitFor(evaluate, "[...document.querySelectorAll('button')].some(b => b.textContent.includes('Create Account'))", 'create account');
+    await evaluate(`{
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      for (const [name, value] of [['username', 'a11yfixture'], ['password', 'a11y-test-password']]) {
+        const input = document.querySelector('input[name="' + name + '"]');
+        setter.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }`);
+    await evaluate("document.querySelector('button[type=submit]').click()");
+    await waitFor(evaluate, "location.pathname === '/' && document.body.textContent.includes('Terminal SSH')", 'dashboard login');
+
+    for (const theme of THEMES) {
+      await setTheme(evaluate, theme, true);
+      for (const viewport of VIEWPORTS) {
+        for (const route of AUTHENTICATED_ROUTES) {
+          checks.push(await scanRoute({ page, evaluate, analyze: axe.analyze, route, theme, viewport }));
+        }
+      }
+    }
+
+    const keyboardChecks = await verifyKeyboardNavigation(page, evaluate, server.origin);
+    await authContext.close();
+
+    const criticalCount = checks.reduce((sum, item) => sum + item.violations.filter(v => v.impact === 'critical').length, 0);
+    const seriousCount = checks.reduce((sum, item) => sum + item.violations.filter(v => v.impact === 'serious').length, 0);
+    const overflowFailures = checks.filter(item => item.hasOverflow);
+    const keyboardFailures = keyboardChecks.filter(item => !item.passed);
+    const blockingFindings = checks.filter(item => item.blockingCount > 0);
+
+    const artifactDir = path.join(root, '.test-artifacts');
+    fs.mkdirSync(artifactDir, { recursive: true });
+    const summaryPath = path.join(artifactDir, 'a11y-summary.json');
+    const report = {
+      generatedAt: new Date().toISOString(),
+      engine: axe.engine,
+      browser: launched.launchedVia,
+      totalScans: checks.length,
+      criticalCount,
+      seriousCount,
+      overflowFailureCount: overflowFailures.length,
+      keyboardFailureCount: keyboardFailures.length,
+      pageErrorCount: pageErrors.length,
+      keyboardChecks,
+      overflowFailures: overflowFailures.map(({ route, theme, viewport, scrollWidth, innerWidth }) => ({
+        route,
+        theme,
+        viewport,
+        scrollWidth,
+        innerWidth,
+      })),
+      blockingViolations: blockingFindings.map(({ route, theme, viewport, violations }) => ({
+        route,
+        theme,
+        viewport,
+        violations: violations.filter(v => v.impact === 'critical' || v.impact === 'serious'),
+      })),
+      pageErrors,
+      checks,
+    };
+    fs.writeFileSync(summaryPath, JSON.stringify(report, null, 2));
+    console.log(`RUST_A11Y_REPORT=${summaryPath}`);
+    console.log(
+      `RUST_A11Y_STATS scans=${checks.length} critical=${criticalCount} serious=${seriousCount} overflow=${overflowFailures.length} keyboardFail=${keyboardFailures.length} pageErrors=${pageErrors.length}`
+    );
+
+    assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join('; ')}`);
+    assert.equal(criticalCount, 0, `Critical WCAG 2.2 AA violations found (${criticalCount}). See ${summaryPath}`);
+    assert.equal(seriousCount, 0, `Serious WCAG 2.2 AA violations found (${seriousCount}). See ${summaryPath}`);
+    assert.equal(overflowFailures.length, 0, `Horizontal overflow detected on ${overflowFailures.length} route/viewport combos. See ${summaryPath}`);
+    assert.equal(keyboardFailures.length, 0, `Keyboard checks failed: ${JSON.stringify(keyboardFailures)}`);
+    console.log('RUST_A11Y_SMOKE_OK');
+  } finally {
+    await browser?.close().catch(() => {});
+    await server?.stop();
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+main().catch(error => {
+  console.error(error?.stack || error?.message || String(error));
+  process.exitCode = 1;
+});

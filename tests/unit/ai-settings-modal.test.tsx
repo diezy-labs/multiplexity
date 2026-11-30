@@ -15,6 +15,8 @@ beforeEach(() => {
   vi.stubGlobal('React', React);
   failure = '';
   saved.mockReset();
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) { this.open = true; },
     close(this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); },
@@ -59,7 +61,8 @@ it('requires a successful test for manual API configuration', async () => {
   failure = '';
   fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
   await screen.findByText(/Connection verified/);
-  fireEvent.change(screen.getByLabelText('Default model'), { target: { value: 'fixture-model' } });
+  fireEvent.click(screen.getByRole('combobox', { name: 'Default model' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Fixture model' }));
   fireEvent.click(add);
   await waitFor(() => expect(saved).toHaveBeenCalledWith('groq'));
   expect(operations.at(-1)?.body).toMatchObject({ provider: 'groq', model: 'fixture-model', endpoint: 'https://api.groq.com/openai/v1' });

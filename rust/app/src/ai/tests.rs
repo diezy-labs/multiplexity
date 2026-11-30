@@ -35,8 +35,8 @@ async fn configure(state: &AppState, endpoint: &str) {
     state
         .db
         .execute(
-            "INSERT INTO ai_connections(provider,model,endpoint) VALUES('custom','fixture',?)",
-            &[json!(endpoint)],
+            "INSERT INTO ai_connections_v2(user_id,provider,model,endpoint) VALUES(?,'custom','fixture',?)",
+            &[json!(user().id), json!(endpoint)],
         )
         .expect("fixture provider");
 }
@@ -101,12 +101,12 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
     let (status, result) = send("POST", "/api/ai/probe", payload.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["models"].as_array().expect("models").len(), 2);
-    assert!(!settings::connection(&state, "custom").expect("draft").saved);
+    assert!(!settings::connection(&state, &user().id, "custom").expect("draft").saved);
     assert_eq!(
         send("POST", "/api/ai/settings", payload.clone()).await.0,
         StatusCode::OK
     );
-    let item = settings::connection(&state, "custom").expect("stored");
+    let item = settings::connection(&state, &user().id, "custom").expect("stored");
     assert!(item.profile.verified);
     assert_eq!(item.profile.label, "Local fixture");
     let (_, response) = send("GET", "/api/ai/settings", Value::Null).await;
@@ -144,7 +144,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         send("POST", "/api/ai/settings", payload).await.0,
         StatusCode::OK
     );
-    let item = settings::connection(&state, "custom").expect("updated");
+    let item = settings::connection(&state, &user().id, "custom").expect("updated");
     assert!(!item.profile.enabled);
     assert!(item.profile.verified);
     assert_eq!(item.profile.label, "Renamed fixture");
@@ -164,7 +164,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         StatusCode::OK
     );
     assert!(
-        settings::connection(&state, "custom")
+        settings::connection(&state, &user().id, "custom")
             .expect("enabled")
             .profile
             .enabled
@@ -175,7 +175,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         ("groq", "https://api.groq.com/openai/v1"),
         ("grok", "https://api.x.ai/v1"),
     ] {
-        let added = settings::connection(&state, id).expect("provider");
+        let added = settings::connection(&state, &user().id, id).expect("provider");
         assert_eq!(added.endpoint, endpoint);
         assert!(settings::needs_key(id));
         assert!(!settings::is_cli(id));
@@ -512,15 +512,15 @@ async fn custom_redaction_policy_applies_to_analyze_and_chat_before_provider() {
     state
         .db
         .execute(
-            "INSERT INTO ai_connections(provider,model,endpoint) VALUES('custom','fixture',?)",
-            &[json!(endpoint)],
+            "INSERT INTO ai_connections_v2(user_id,provider,model,endpoint) VALUES(?,'custom','fixture',?)",
+            &[json!(user().id), json!(endpoint)],
         )
         .expect("custom connection");
     state
         .db
         .execute(
-            "INSERT INTO ai_settings(id,provider,model) VALUES('default','custom','fixture') ON CONFLICT(id) DO UPDATE SET provider='custom',model='fixture'",
-            &[],
+            "INSERT INTO ai_settings_v2(user_id,provider,model) VALUES(?,'custom','fixture') ON CONFLICT(user_id) DO UPDATE SET provider='custom',model='fixture'",
+            &[json!(user().id)],
         )
         .expect("default settings");
     state
@@ -557,4 +557,209 @@ async fn custom_redaction_policy_applies_to_analyze_and_chat_before_provider() {
         assert!(p.contains("[REDACTED]"));
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn project_folder_discovery_and_update_enforce_boundaries() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let st = state(tmp.path());
+    // Seed a subdirectory inside workspace root
+    let ws = crate::core::workspace_root(&st, &user().id).expect("ws");
+    std::fs::create_dir_all(ws.join("alpha-service")).expect("subdir");
+
+    let ws_encoded: String = url::form_urlencoded::byte_serialize(ws.to_string_lossy().as_bytes()).collect();
+    let list_req = Request::get(format!(
+        "/api/ai/projects/folders?source=local&path={ws_encoded}",
+    ))
+    .body(Body::empty())
+    .expect("list req");
+    let list_res = app(st.clone()).oneshot(list_req).await.expect("list res");
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let body_bytes = list_res.into_body().collect().await.unwrap().to_bytes();
+    let list_json: Value = serde_json::from_slice(&body_bytes).unwrap();
+    assert!(
+        list_json["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "alpha-service")
+    );
+
+    // Reject traversal attempt
+    let bad_req = Request::get("/api/ai/projects/folders?source=local&path=../secret")
+        .body(Body::empty())
+        .expect("bad req");
+    let bad_res = app(st.clone()).oneshot(bad_req).await.expect("bad res");
+    assert_eq!(bad_res.status(), StatusCode::BAD_REQUEST);
+
+    // Create + Patch project + User B isolation check
+    let create_req = Request::post("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"name":"Orig","sourceType":"local","folderPath":"workspaces/orig"}).to_string()))
+        .expect("create req");
+    let create_res = app(st.clone()).oneshot(create_req).await.expect("create res");
+    assert_eq!(create_res.status(), StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&create_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let pid = created["project"]["id"].as_str().unwrap().to_owned();
+
+    let patch_req = Request::patch("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"id":pid,"name":"Renamed","folderPath":"workspaces/renamed"}).to_string()))
+        .expect("patch req");
+    let patch_res = app(st.clone()).oneshot(patch_req).await.expect("patch res");
+    assert_eq!(patch_res.status(), StatusCode::OK);
+    let patched: Value = serde_json::from_slice(&patch_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(patched["project"]["name"], "Renamed");
+
+    // Different user gets 404
+    let other_app = router()
+        .layer(Extension(User {
+            id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            username: "other".into(),
+        }))
+        .with_state(st);
+    let bola_req = Request::patch("/api/ai/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"id":pid,"name":"Hijack"}).to_string()))
+        .expect("bola req");
+    let bola_res = other_app.oneshot(bola_req).await.expect("bola res");
+    assert_eq!(bola_res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ai_settings_and_chat_enforce_user_isolation_bola() {
+    let directory = tempfile::tempdir().expect("tmp");
+    let st = state(directory.path());
+    let alice = User {
+        id: "alice-user-id".into(),
+        username: "alice".into(),
+    };
+    let bob = User {
+        id: "bob-user-id".into(),
+        username: "bob".into(),
+    };
+    let alice_app = router().layer(Extension(alice.clone())).with_state(st.clone());
+    let bob_app = router().layer(Extension(bob.clone())).with_state(st.clone());
+
+    let save_req = Request::post("/api/ai/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"provider":"openai","model":"gpt-4o-mini","apiKey":"sk-alice-secret-key-12345","verify":false})
+                .to_string(),
+        ))
+        .expect("save req");
+    assert_eq!(
+        alice_app.clone().oneshot(save_req).await.expect("save").status(),
+        StatusCode::OK
+    );
+
+    let bob_get = Request::get("/api/ai/settings")
+        .body(Body::empty())
+        .expect("bob get");
+    let bob_resp = bob_app.clone().oneshot(bob_get).await.expect("bob resp");
+    assert_eq!(bob_resp.status(), StatusCode::OK);
+    let bob_bytes = bob_resp.into_body().collect().await.expect("body").to_bytes();
+    let bob_json: Value = serde_json::from_slice(&bob_bytes).expect("json");
+    let openai_entry = bob_json["connections"]
+        .as_array()
+        .expect("connections")
+        .iter()
+        .find(|c| c["provider"] == "openai")
+        .expect("openai entry");
+    assert_eq!(openai_entry["configured"], false);
+    assert_eq!(openai_entry["saved"], false);
+    assert_eq!(openai_entry["apiKeyHint"], "");
+
+    let bob_chat = Request::post("/api/ai/chat")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"provider":"openai","model":"gpt-4o-mini","message":"hello","effort":"default","permission":"read-only","sources":[],"attachments":[]})
+                .to_string(),
+        ))
+        .expect("bob chat");
+    let bob_chat_resp = bob_app.clone().oneshot(bob_chat).await.expect("bob chat resp");
+    assert_eq!(bob_chat_resp.status(), StatusCode::BAD_REQUEST);
+
+    let bob_toggle = Request::patch("/api/ai/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"provider":"openai","enabled":false}).to_string()))
+        .expect("bob toggle");
+    assert_eq!(
+        bob_app.oneshot(bob_toggle).await.expect("toggle").status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        settings::connection(&st, &alice.id, "openai")
+            .expect("alice conn")
+            .profile
+            .enabled
+    );
+}
+
+#[test]
+fn legacy_ai_connections_migration_backfills_single_user_only() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let st = state(dir.path());
+    let enc = st.db.encrypt("sk-legacy-solo-key").expect("encrypt");
+    let raw_conn = rusqlite::Connection::open_in_memory().expect("mem");
+    raw_conn.execute_batch(include_str!("../schema.sql")).expect("schema");
+    raw_conn
+        .execute(
+            "INSERT INTO users(id,username,password_hash) VALUES('solo-1','solo','hash')",
+            [],
+        )
+        .expect("user");
+    raw_conn
+        .execute(
+            "INSERT INTO ai_connections(provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag) VALUES('openai','gpt-4o',?,?,?)",
+            [&enc.ciphertext, &enc.iv, &enc.auth_tag],
+        )
+        .expect("legacy conn");
+    raw_conn
+        .execute(
+            "INSERT INTO ai_settings(id,provider,model) VALUES('default','openai','gpt-4o')",
+            [],
+        )
+        .expect("legacy setting");
+    let upgraded = crate::store::Store::from_raw_for_test(raw_conn, [42; 32]).expect("upgrade");
+    let rows = upgraded
+        .query("SELECT user_id,provider,model FROM ai_connections_v2", &[])
+        .expect("v2 rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["user_id"], "solo-1");
+    assert_eq!(rows[0]["provider"], "openai");
+    assert_eq!(rows[0]["model"], "gpt-4o");
+    let setting_rows = upgraded
+        .query("SELECT user_id,provider FROM ai_settings_v2", &[])
+        .expect("v2 settings");
+    assert_eq!(setting_rows.len(), 1);
+    assert_eq!(setting_rows[0]["user_id"], "solo-1");
+    assert_eq!(setting_rows[0]["provider"], "openai");
+    assert_eq!(
+        upgraded
+            .decrypt(
+                rows[0]["api_key_encrypted"].as_str().unwrap_or(""),
+                rows[0]["api_key_iv"].as_str().unwrap_or(""),
+                rows[0]["api_key_auth_tag"].as_str().unwrap_or(""),
+            )
+            .ok(),
+        None // query didn't select encrypted fields, so verify via encrypted columns below
+    );
+    let full = upgraded
+        .one(
+            "SELECT api_key_encrypted,api_key_iv,api_key_auth_tag FROM ai_connections_v2 WHERE user_id='solo-1'",
+            &[],
+        )
+        .expect("query")
+        .expect("row");
+    assert_eq!(
+        upgraded
+            .decrypt(
+                full["api_key_encrypted"].as_str().unwrap_or(""),
+                full["api_key_iv"].as_str().unwrap_or(""),
+                full["api_key_auth_tag"].as_str().unwrap_or(""),
+            )
+            .expect("decrypt"),
+        "sk-legacy-solo-key"
+    );
 }

@@ -22,11 +22,13 @@ export default function PageHeader({
   title,
   actionsRef,
   titleExtraRef,
+  globalActions,
   onMenu,
 }: {
   title: string;
   actionsRef: (element: HTMLDivElement | null) => void;
   titleExtraRef?: (element: HTMLDivElement | null) => void;
+  globalActions?: ReactNode;
   onMenu: () => void;
 }) {
   return (
@@ -41,7 +43,10 @@ export default function PageHeader({
         <h1 className="text-[15px] font-semibold tracking-tight truncate">{title}</h1>
         {titleExtraRef && <div ref={titleExtraRef} className="flex items-center gap-1.5 shrink-0" />}
       </div>
-      <div ref={actionsRef} className="flex items-center gap-2 min-w-0" />
+      <div className="flex items-center gap-2 min-w-0">
+        <div ref={actionsRef} className="flex items-center gap-2 min-w-0" />
+        {globalActions && <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-[var(--ui-border)]">{globalActions}</div>}
+      </div>
     </header>
   );
 }

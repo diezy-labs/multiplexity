@@ -10,6 +10,7 @@ import { useChatReveal } from '@/hooks/useChatReveal';
 import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import type { ProgressStage } from '@/lib/ai/stream-events';
 import type { RunStep } from '@/components/RunTimeline';
+import { openExternalUrl } from '@/lib/ops-preview';
 
 interface EvidenceCase {
   id: string;
@@ -52,6 +53,108 @@ interface PreviewData {
   totalChars: number;
   promptInjectionGuard: string;
   evidenceRefs: { id: string; sourceType: string; pod: string; sourceTime: string }[];
+}
+
+interface CheckmarxFinding {
+  findingId?: string;
+  scanner?: string;
+  severity?: string;
+  ruleId?: string;
+  ecosystem?: string;
+  packageName?: string;
+  installedVersion?: string;
+  fixedVersion?: string;
+  lockfileMatch?: string;
+  lockfilePath?: string;
+  file?: string;
+  line?: number;
+  dedupKey?: string;
+  sarifMatchItemId?: string | null;
+}
+
+interface JiraIssueResult {
+  key: string;
+  summary: string;
+  status: string;
+  assignee?: string;
+  priority?: string;
+  updatedAt?: string;
+  url?: string;
+}
+
+function parseEvidenceMeta(raw?: string): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function revisionsMismatch(caseRev?: string, targetSha?: string): boolean {
+  const c = (caseRev || '').trim();
+  const t = (targetSha || '').trim();
+  if (!c || !t) return false;
+  return !c.startsWith(t) && !t.startsWith(c);
+}
+
+function severityTone(severity?: string): 'danger' | 'warning' | 'neutral' {
+  const s = (severity || '').toLowerCase();
+  if (s === 'critical' || s === 'high') return 'danger';
+  if (s === 'medium') return 'warning';
+  return 'neutral';
+}
+
+function lockfileBadgeInfo(match?: string, lockfilePath?: string): { label: string; tone: 'success' | 'warning' | 'neutral' } {
+  const m = (match || '').toLowerCase();
+  if (m === 'matched') {
+    return { label: lockfilePath ? `Matched (${lockfilePath})` : 'Matched', tone: 'success' };
+  }
+  if (m === 'mismatch' || m === 'not_found') {
+    return { label: 'Mismatch', tone: 'warning' };
+  }
+  return { label: 'No Repo', tone: 'neutral' };
+}
+
+function buildCodeReviewLink(meta: Record<string, unknown>, sourceUrl: string, caseId: string): string {
+  const kind = typeof meta.kind === 'string' ? meta.kind : '';
+  const prNumber = typeof meta.prNumber === 'number' || typeof meta.prNumber === 'string' ? String(meta.prNumber) : '';
+  let owner = typeof meta.owner === 'string' ? meta.owner : '';
+  let repo = typeof meta.repo === 'string' ? meta.repo : '';
+  const urlStr = (typeof meta.url === 'string' ? meta.url : sourceUrl) || '';
+  if (!owner || !repo) {
+    const bb = urlStr.match(/\/projects\/([^/]+)\/repos\/([^/]+)\/pull-requests\/(\d+)/i);
+    const gh = urlStr.match(/\/([^/]+)\/([^/]+)\/pull\/(\d+)/i);
+    if (bb) {
+      owner = owner || bb[1];
+      repo = repo || bb[2];
+    } else if (gh) {
+      owner = owner || gh[1];
+      repo = repo || gh[2];
+    }
+  }
+  const params = new URLSearchParams();
+  if (kind === 'bitbucket') params.set('source', 'bitbucket');
+  if (owner && repo && prNumber) params.set('pr', `${owner}/${repo}/${prNumber}`);
+  params.set('caseId', caseId);
+  return `/code-review?${params.toString()}`;
+}
+
+function buildFindingFixPrompt(item: EvidenceItem, meta: Record<string, unknown>, activeCase: EvidenceCase): string {
+  const findings = Array.isArray(meta.findings) ? (meta.findings as CheckmarxFinding[]) : [];
+  const summaryLines = findings.slice(0, 5).map((f) => {
+    const pkg = f.packageName
+      ? `${f.packageName}@${f.installedVersion || '?'} -> ${f.fixedVersion || 'latest'}`
+      : `${f.file || 'source'}${f.line ? `:${f.line}` : ''}`;
+    return `- [${(f.severity || 'unknown').toUpperCase()}] ${f.ruleId || f.findingId || 'finding'}: ${pkg} (lockfile: ${f.lockfileMatch || 'unknown'})`;
+  });
+  return [
+    `Propose a minimal safe fix for the selected ${item.source_type} finding(s) in repo "${activeCase.repo_path || 'linked workspace'}" at revision "${activeCase.revision || 'HEAD'}".`,
+    summaryLines.length ? summaryLines.join('\n') : item.content.slice(0, 400),
+  ].join('\n');
 }
 
 function extractProposal(text: string): { diff?: string; path?: string; content?: string } {
@@ -118,6 +221,11 @@ export default function InvestigatePage() {
 
   const [ciConnectorId, setCiConnectorId] = useState('');
   const [ciRunKey, setCiRunKey] = useState('');
+
+  const [jiraLookupConnectorId, setJiraLookupConnectorId] = useState('');
+  const [jiraQuery, setJiraQuery] = useState('');
+  const [jiraResults, setJiraResults] = useState<JiraIssueResult[]>([]);
+  const [jiraLookupError, setJiraLookupError] = useState('');
 
   const [jiraOpen, setJiraOpen] = useState(false);
   const [jiraProject, setJiraProject] = useState('');
@@ -232,6 +340,16 @@ export default function InvestigatePage() {
     () => connectors.filter((c) => c.enabled && c.kind === 'jira'),
     [connectors],
   );
+  const selectedCiConnector = useMemo(
+    () => readConnectors.find((c) => c.id === ciConnectorId) ?? null,
+    [readConnectors, ciConnectorId],
+  );
+  const effectiveJiraLookupId = useMemo(
+    () => (jiraLookupConnectorId && activeJiraConnectors.some((c) => c.id === jiraLookupConnectorId)
+      ? jiraLookupConnectorId
+      : activeJiraConnectors[0]?.id || ''),
+    [activeJiraConnectors, jiraLookupConnectorId],
+  );
   const proposal = useMemo(() => extractProposal(aiAnswer), [aiAnswer]);
 
   async function createCase(e: React.FormEvent) {
@@ -282,8 +400,10 @@ export default function InvestigatePage() {
     }
   }
 
-  async function requestAiPreview() {
+  async function requestAiPreview(overrideIds?: string[], overridePrompt?: string) {
     if (!selectedCase) return;
+    const evidenceIds = overrideIds ?? selectedIds;
+    const message = overridePrompt ?? aiPrompt;
     setBusy(true);
     setStatusMessage('');
     try {
@@ -293,8 +413,8 @@ export default function InvestigatePage() {
         body: JSON.stringify({
           provider: aiProvider,
           caseId: selectedCase.id,
-          evidenceIds: selectedIds,
-          message: aiPrompt,
+          evidenceIds,
+          message,
         }),
       });
       const data = await res.json();
@@ -305,6 +425,14 @@ export default function InvestigatePage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function sendFindingToAiFix(item: EvidenceItem, meta: Record<string, unknown>) {
+    if (!selectedCase) return;
+    const prompt = buildFindingFixPrompt(item, meta, selectedCase);
+    setSelectedIds([item.id]);
+    setAiPrompt(prompt);
+    void requestAiPreview([item.id], prompt);
   }
 
   async function runAiChat() {
@@ -429,10 +557,69 @@ export default function InvestigatePage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to fetch evidence.');
       setCiRunKey('');
-      setStatusMessage(`Evidence added from ${data.sourceUrl}`);
+      const dedupText = typeof data.duplicatesSkipped === 'number' && data.duplicatesSkipped > 0
+        ? ` (${data.duplicatesSkipped} SARIF duplicates skipped)`
+        : '';
+      setStatusMessage(`Evidence added from ${data.sourceUrl}${dedupText}`);
       await loadCase(selectedCase.id);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Failed to fetch evidence.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function lookupJiraIssues(e: React.FormEvent) {
+    e.preventDefault();
+    const query = jiraQuery.trim();
+    if (!effectiveJiraLookupId || !query) return;
+    setBusy(true);
+    setJiraLookupError('');
+    try {
+      const isIssueKey = /^[A-Z][A-Z0-9_]+-\d+$/i.test(query);
+      const res = await fetch(`/api/connectors/${encodeURIComponent(effectiveJiraLookupId)}/jira/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isIssueKey ? { issueKey: query.toUpperCase() } : { jql: query }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { issues?: JiraIssueResult[]; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Jira lookup failed.');
+      setJiraResults(Array.isArray(data.issues) ? data.issues : []);
+    } catch (err) {
+      setJiraLookupError(err instanceof Error ? err.message : 'Jira lookup failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function attachJiraIssueToCase(issue: JiraIssueResult) {
+    if (!selectedCase) return;
+    setBusy(true);
+    setStatusMessage('');
+    try {
+      const res = await fetch(`/api/cases/${encodeURIComponent(selectedCase.id)}/evidence`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceType: 'note',
+          clusterLabel: 'jira',
+          namespace: 'jira',
+          pod: issue.key,
+          source: issue.url || issue.key,
+          sourceTime: issue.updatedAt || new Date().toISOString(),
+          content: `[${issue.key}] ${issue.summary}\nStatus: ${issue.status}${issue.assignee ? ` · Assignee: ${issue.assignee}` : ''}${issue.priority ? ` · Priority: ${issue.priority}` : ''}`,
+          metadata: {
+            kind: 'jira_issue',
+            ...issue,
+          },
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to attach Jira issue.');
+      setStatusMessage(`Attached Jira issue ${issue.key} to case.`);
+      await loadCase(selectedCase.id);
+    } catch (err) {
+      setStatusMessage(err instanceof Error ? err.message : 'Failed to attach Jira issue.');
     } finally {
       setBusy(false);
     }
@@ -591,7 +778,7 @@ export default function InvestigatePage() {
             <span>{statusMessage}</span>
           </div>
           {restartOutcome && (
-            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--custom-focus,#4682D5)]">
+            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--ui-brand)]">
               View receipt in Activity →
             </Link>
           )}
@@ -614,11 +801,12 @@ export default function InvestigatePage() {
                 <li key={c.id}>
                   <button
                     type="button"
+                    data-selected={c.id === activeCaseId ? 'true' : undefined}
                     onClick={() => setSearchParams({ caseId: c.id })}
                     className={`w-full text-left rounded-xl px-3 py-2 text-xs border transition ${
                       c.id === activeCaseId
                         ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)] font-semibold'
-                        : 'border-transparent hover:bg-[var(--ui-hover)]'
+                        : 'border-transparent bg-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
                     }`}
                   >
                     <div className="truncate">{c.title}</div>
@@ -687,11 +875,78 @@ export default function InvestigatePage() {
                     className="ui-field flex-1 min-w-[180px]"
                     value={ciRunKey}
                     onChange={(e) => setCiRunKey(e.target.value)}
-                    placeholder="Key (PROJ-PLAN-1 / owner/repo / scan-id)"
+                    placeholder={
+                      selectedCiConnector?.kind === 'bitbucket' || selectedCiConnector?.kind === 'ghes'
+                        ? 'PR ref (owner/repo#123 or PROJ/repos/slug/pull-requests/123)'
+                        : selectedCiConnector?.kind === 'checkmarx'
+                          ? 'Checkmarx Scan ID (e.g. scan-123)'
+                          : 'Key (PROJ-PLAN-1 / owner/repo / scan-id)'
+                    }
                     aria-label="Enterprise source key"
                   />
-                  <Button type="submit" size="sm" disabled={busy || !ciConnectorId || !ciRunKey}>Fetch</Button>
+                  <Button type="submit" size="sm" disabled={busy || !ciConnectorId || !ciRunKey}>
+                    {selectedCiConnector?.kind === 'bitbucket' || selectedCiConnector?.kind === 'ghes'
+                      ? 'Fetch PR (Bitbucket / GHES)'
+                      : 'Fetch'}
+                  </Button>
                 </form>
+              )}
+
+              {activeJiraConnectors.length > 0 && (
+                <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2.5 text-xs">
+                  <div className="font-semibold">Import Jira Issue / JQL (Read-Only)</div>
+                  <form onSubmit={(e) => void lookupJiraIssues(e)} className="flex flex-wrap items-end gap-2">
+                    <div className="min-w-[160px]">
+                      <Select
+                        value={effectiveJiraLookupId}
+                        onChange={(e) => setJiraLookupConnectorId(e.target.value)}
+                        aria-label="Select Jira connector"
+                      >
+                        {activeJiraConnectors.map((c) => (
+                          <option key={c.id} value={c.id}>{c.label}</option>
+                        ))}
+                      </Select>
+                    </div>
+                    <input
+                      className="ui-field flex-1 min-w-[200px]"
+                      value={jiraQuery}
+                      onChange={(e) => setJiraQuery(e.target.value)}
+                      placeholder="Issue key (PAY-412) or JQL query"
+                      aria-label="Jira issue key or JQL"
+                    />
+                    <Button type="submit" size="sm" disabled={busy || !jiraQuery.trim()}>
+                      Lookup Jira
+                    </Button>
+                  </form>
+                  {jiraLookupError && <p role="alert" className="text-[var(--ui-danger-fg)]">{jiraLookupError}</p>}
+                  {jiraResults.length > 0 && (
+                    <div className="space-y-1.5">
+                      {jiraResults.map((issue) => (
+                        <div key={issue.key} className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] p-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-semibold">{issue.key}</span>
+                              <Badge tone="accent">{issue.status}</Badge>
+                              {issue.priority && <Badge>{issue.priority}</Badge>}
+                              {issue.assignee && <span className="text-[var(--ui-text-muted)]">Assignee: {issue.assignee}</span>}
+                            </div>
+                            <div className="truncate font-medium">{issue.summary}</div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {issue.url && (
+                              <Button size="sm" leadingIcon={<AppIcon name="arrow-up-right" size={13} />} onClick={() => void openExternalUrl(issue.url!)}>
+                                Open
+                              </Button>
+                            )}
+                            <Button size="sm" variant="primary" disabled={busy} onClick={() => void attachJiraIssueToCase(issue)}>
+                              Attach to Case
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="space-y-2">
@@ -712,8 +967,19 @@ export default function InvestigatePage() {
                 ) : null}
                 {items.map((item) => {
                   const checked = selectedIds.includes(item.id);
+                  const meta = parseEvidenceMeta(item.metadata_json);
+                  const metaKind = typeof meta?.kind === 'string' ? meta.kind : '';
+                  const isCheckmarx = metaKind === 'checkmarx' || item.source_type === 'checkmarx';
+                  const isPr = metaKind === 'bitbucket' || metaKind === 'ghes' || item.source_type === 'bitbucket' || item.source_type === 'ghes';
+                  const isJira = metaKind === 'jira_issue';
+                  const cxFindings = isCheckmarx && Array.isArray(meta?.findings)
+                    ? (meta.findings as CheckmarxFinding[])
+                    : [];
+                  const itemCommit = typeof meta?.commitSha === 'string' ? meta.commitSha : '';
+                  const hasMismatch = revisionsMismatch(selectedCase.revision, itemCommit);
+
                   return (
-                    <Card key={item.id} tone="elevated" className="p-3 space-y-1.5">
+                    <Card key={item.id} id={`evidence-${item.id}`} tone="elevated" className="p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <Checkbox
                           size="sm"
@@ -730,7 +996,12 @@ export default function InvestigatePage() {
                             </>
                           }
                         />
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {hasMismatch && (
+                            <Badge tone="warning" iconName="warning">
+                              Revision mismatch ({itemCommit.slice(0, 8)} vs {selectedCase.revision.slice(0, 8)})
+                            </Badge>
+                          )}
                           <span className="text-[var(--ui-text-muted)]">{item.source_time}</span>
                           <Badge dot tone={item.redaction_status === 'redacted' ? 'success' : 'neutral'}>{item.redaction_status}</Badge>
                           <button type="button" aria-label={`Delete evidence ${item.id}`} className="icon-action" onClick={() => void deleteItem(item.id)}>
@@ -738,6 +1009,111 @@ export default function InvestigatePage() {
                           </button>
                         </div>
                       </div>
+
+                      {isCheckmarx && meta && (
+                        <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] p-2.5 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone="accent">{typeof meta.edition === 'string' ? meta.edition.toUpperCase() : 'Checkmarx'}</Badge>
+                              {typeof meta.runKey === 'string' && <span className="font-mono text-[var(--ui-text-muted)]">Scan: {meta.runKey}</span>}
+                              {itemCommit && <span className="font-mono text-[var(--ui-text-muted)]">@{itemCommit.slice(0, 8)}</span>}
+                            </div>
+                            <Button
+                              size="sm"
+                              leadingIcon={<AppIcon name="agent" size={13} />}
+                              onClick={() => sendFindingToAiFix(item, meta)}
+                            >
+                              Send Finding to Workspace Changes / AI Fix
+                            </Button>
+                          </div>
+                          {cxFindings.length > 0 && (
+                            <ul className="divide-y divide-[var(--ui-border)] rounded-lg border border-[var(--ui-border)]">
+                              {cxFindings.map((f, idx) => {
+                                const lockBadge = lockfileBadgeInfo(f.lockfileMatch, f.lockfilePath);
+                                return (
+                                  <li key={f.findingId || f.dedupKey || idx} className="px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <Badge tone={severityTone(f.severity)}>{(f.severity || 'info').toUpperCase()}</Badge>
+                                        {f.scanner && <Badge>{f.scanner.toUpperCase()}</Badge>}
+                                        {f.ecosystem && <Badge>{f.ecosystem}</Badge>}
+                                        {f.ruleId && <span className="font-mono font-semibold">{f.ruleId}</span>}
+                                      </div>
+                                      {f.packageName && (
+                                        <div className="font-mono">
+                                          {f.packageName}@{f.installedVersion || '?'} → <span className="font-semibold text-[var(--ui-success-fg)]">{f.fixedVersion || 'upgrade'}</span>
+                                        </div>
+                                      )}
+                                      {f.file && (
+                                        <div className="font-mono text-[var(--ui-text-muted)]">
+                                          {f.file}{f.line ? `:${f.line}` : ''}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <Badge tone={lockBadge.tone} dot>{lockBadge.label}</Badge>
+                                      {f.sarifMatchItemId && (
+                                        <button
+                                          type="button"
+                                          className="ui-badge hover:underline cursor-pointer"
+                                          data-tone="accent"
+                                          onClick={() => {
+                                            setSelectedIds((prev) => (prev.includes(f.sarifMatchItemId!) ? prev : [...prev, f.sarifMatchItemId!]));
+                                            document.getElementById(`evidence-${f.sarifMatchItemId}`)?.scrollIntoView({ block: 'nearest' });
+                                          }}
+                                        >
+                                          Matched SARIF Finding
+                                        </button>
+                                      )}
+                                    </div>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+
+                      {isPr && meta && (
+                        <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {meta.prNumber !== undefined && <span className="font-mono font-semibold">PR #{String(meta.prNumber)}</span>}
+                              {typeof meta.state === 'string' && <Badge tone={meta.state.toLowerCase() === 'open' ? 'success' : 'neutral'}>{meta.state}</Badge>}
+                              {typeof meta.author === 'string' && <span className="text-[var(--ui-text-muted)]">by {meta.author}</span>}
+                            </div>
+                            {typeof meta.title === 'string' && <div className="font-medium truncate">{meta.title}</div>}
+                            {(typeof meta.sourceBranch === 'string' || typeof meta.targetBranch === 'string') && (
+                              <div className="font-mono text-[var(--ui-text-muted)]">
+                                {String(meta.sourceBranch || '?')} → {String(meta.targetBranch || '?')}
+                                {itemCommit ? ` · ${itemCommit.slice(0, 8)}` : ''}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link className="ui-button ui-button-sm" to={buildCodeReviewLink(meta, item.source_url, selectedCase.id)}>
+                              Open in Code Review
+                            </Link>
+                          </div>
+                        </div>
+                      )}
+
+                      {isJira && meta && (
+                        <div className="rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span className="font-mono font-semibold">{typeof meta.key === 'string' ? meta.key : item.pod_name}</span>
+                            {typeof meta.status === 'string' && <Badge tone="accent">{meta.status}</Badge>}
+                            {typeof meta.priority === 'string' && <Badge>{meta.priority}</Badge>}
+                            {typeof meta.assignee === 'string' && <span className="text-[var(--ui-text-muted)]">{meta.assignee}</span>}
+                          </div>
+                          {typeof meta.url === 'string' && meta.url && (
+                            <Button size="sm" leadingIcon={<AppIcon name="arrow-up-right" size={13} />} onClick={() => void openExternalUrl(String(meta.url))}>
+                              Open Jira
+                            </Button>
+                          )}
+                        </div>
+                      )}
+
                       <pre className="text-xs font-mono whitespace-pre-wrap max-h-36 overflow-auto rounded-lg bg-[var(--ui-hover)] p-2">
                         {item.content}
                       </pre>

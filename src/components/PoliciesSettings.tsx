@@ -7,19 +7,22 @@ export default function PoliciesSettings() {
   const [patterns, setPatterns] = useState('');
   const [maxChars, setMaxChars] = useState(32000);
   const [testCommands, setTestCommands] = useState('');
+  const [repoRoots, setRepoRoots] = useState('');
   const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetch('/api/policies')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        const p = data?.policy;
-        if (!p) return;
+        const p = data?.policy ?? data;
+        if (!p || typeof p !== 'object') return;
         if (Array.isArray(p.allowedNonprodEnvs)) setEnvs(p.allowedNonprodEnvs.join(', '));
         if (Array.isArray(p.customRedactionPatterns)) setPatterns(p.customRedactionPatterns.join('\n'));
         if (typeof p.maxAiPayloadChars === 'number') setMaxChars(p.maxAiPayloadChars);
         if (Array.isArray(p.allowedTestCommands)) setTestCommands(p.allowedTestCommands.join('\n'));
+        if (Array.isArray(p.allowedRepoRoots)) setRepoRoots(p.allowedRepoRoots.join('\n'));
       })
       .catch(() => {});
   }, []);
@@ -28,6 +31,7 @@ export default function PoliciesSettings() {
     e.preventDefault();
     setBusy(true);
     setMessage('');
+    setError('');
     try {
       const splitList = (raw: string, sep: RegExp) =>
         raw
@@ -42,13 +46,14 @@ export default function PoliciesSettings() {
           customRedactionPatterns: splitList(patterns, /\n/),
           maxAiPayloadChars: maxChars,
           allowedTestCommands: splitList(testCommands, /\n/),
+          allowedRepoRoots: splitList(repoRoots, /\n/),
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to save policies.');
       setMessage('Policies saved.');
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Failed to save policies.');
+      setError(err instanceof Error ? err.message : 'Failed to save policies.');
     } finally {
       setBusy(false);
     }
@@ -89,9 +94,23 @@ export default function PoliciesSettings() {
           placeholder="cargo test&#10;npm test"
         />
       </label>
+      <label className="block">
+        Allowed Git Workspace Roots (one per line)
+        <textarea
+          aria-label="Allowed Git Workspace Roots"
+          className="ui-field ui-textarea w-full mt-1 h-20 font-mono"
+          value={repoRoots}
+          onChange={(e) => setRepoRoots(e.target.value)}
+          placeholder="C:\Users\dev\workspaces&#10;/home/dev/repos"
+        />
+        <span className="mt-1 block text-[var(--ui-text-muted)]">
+          Leave empty for unrestricted user checkouts; when populated, git and workspace operations are restricted to these roots.
+        </span>
+      </label>
       <Button type="submit" variant="primary" disabled={busy}>
         Save Policies
       </Button>
+      {error && <p role="alert" className="text-[var(--ui-danger-fg)]">{error}</p>}
       {message && <p role="status" className="text-[var(--ui-text-muted)]">{message}</p>}
     </form>
   );

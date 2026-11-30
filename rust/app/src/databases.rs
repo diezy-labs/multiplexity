@@ -911,34 +911,91 @@ fn identifier(value: &str) -> Result<(), AppError> {
 fn mysql_identifier(value: &str) -> String {
     format!("`{}`", value.replace('`', "``"))
 }
+fn pg_tables_query(schema_filter: Option<&str>) -> &'static str {
+    if schema_filter.is_some() {
+        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname = $1 AND schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY tablename"
+    } else {
+        "SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY schemaname, tablename"
+    }
+}
+const PG_COLUMNS_QUERY: &str = "SELECT c.column_name,c.data_type,c.is_nullable,c.column_default, EXISTS(SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON k.constraint_name=tc.constraint_name AND k.table_schema=tc.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema=$1 AND tc.table_name=c.table_name AND k.column_name=c.column_name) AS primary_key FROM information_schema.columns c WHERE c.table_schema=$1 AND c.table_name=$2 ORDER BY c.ordinal_position";
+
+fn resolve_pg_table_target(
+    raw_table: &str,
+    schema_param: Option<&str>,
+) -> Result<(String, String), AppError> {
+    if let Some(schema) = schema_param.map(str::trim).filter(|s| !s.is_empty()) {
+        identifier(schema)?;
+        identifier(raw_table)?;
+        return Ok((schema.to_owned(), raw_table.to_owned()));
+    }
+    if let Some((schema, table)) = raw_table.split_once('.') {
+        identifier(schema)?;
+        identifier(table)?;
+        return Ok((schema.to_owned(), table.to_owned()));
+    }
+    identifier(raw_table)?;
+    Ok(("public".to_owned(), raw_table.to_owned()))
+}
+
 async fn tables(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path((id, database)): Path<(String, String)>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     identifier(&database)?;
+    let schema_filter = query
+        .get("schema")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    if let Some(schema) = schema_filter {
+        identifier(schema)?;
+    }
     let active = active(&state, &user.id, &id, &database).await?;
-    let sql = match &active.pool {
-        Pool::Mysql(_) => format!("SHOW TABLES FROM {}", mysql_identifier(&database)),
-        Pool::Postgres(_) => {
-            "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename".into()
+    let tables = match &active.pool {
+        Pool::Mysql(_) => {
+            let sql = format!("SHOW TABLES FROM {}", mysql_identifier(&database));
+            let result = execute_query(&active, &sql).await?;
+            first_values(&result)
+                .into_iter()
+                .map(|name| json!({ "schema": database, "name": name }))
+                .collect::<Vec<_>>()
+        }
+        Pool::Postgres(pool) => {
+            let sql = pg_tables_query(schema_filter);
+            let rows = if let Some(schema) = schema_filter {
+                sqlx::query(sql).bind(schema).fetch_all(pool).await.map_err(db_error)?
+            } else {
+                sqlx::query(sql).fetch_all(pool).await.map_err(db_error)?
+            };
+            rows.iter()
+                .map(|row| {
+                    json!({
+                        "schema": row.get::<String, _>("schemaname"),
+                        "name": row.get::<String, _>("tablename"),
+                    })
+                })
+                .collect::<Vec<_>>()
         }
     };
-    let result = execute_query(&active, &sql).await?;
-    Ok(Json(
-        json!({"database":database,"tables":first_values(&result)}),
-    ))
+    Ok(Json(json!({ "database": database, "tables": tables })))
 }
 async fn columns(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path((id, database, table)): Path<(String, String, String)>,
+    Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     identifier(&database)?;
-    identifier(&table)?;
+    let schema_param = query
+        .get("schema")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
     let active = active(&state, &user.id, &id, &database).await?;
-    let columns = match &active.pool {
+    let (resolved_schema, resolved_table, columns) = match &active.pool {
         Pool::Mysql(_) => {
+            identifier(&table)?;
             let result = execute_query(
                 &active,
                 &format!(
@@ -948,15 +1005,23 @@ async fn columns(
                 ),
             )
             .await?;
-            result["rows"].as_array().into_iter().flatten().map(|row|json!({"name":row["Field"],"type":row["Type"],"nullable":row["Null"]=="YES","primaryKey":row["Key"]=="PRI","defaultValue":row["Default"]})).collect::<Vec<_>>()
+            let cols = result["rows"].as_array().into_iter().flatten().map(|row|json!({"name":row["Field"],"type":row["Type"],"nullable":row["Null"]=="YES","primaryKey":row["Key"]=="PRI","defaultValue":row["Default"]})).collect::<Vec<_>>();
+            (database.clone(), table, cols)
         }
         Pool::Postgres(pool) => {
-            let rows=sqlx::query("SELECT c.column_name,c.data_type,c.is_nullable,c.column_default, EXISTS(SELECT 1 FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage k ON k.constraint_name=tc.constraint_name AND k.table_schema=tc.table_schema WHERE tc.constraint_type='PRIMARY KEY' AND tc.table_schema='public' AND tc.table_name=c.table_name AND k.column_name=c.column_name) AS primary_key FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=$1 ORDER BY c.ordinal_position").bind(&table).fetch_all(pool).await.map_err(db_error)?;
-            rows.iter().map(|row|json!({"name":row.get::<String,_>("column_name"),"type":row.get::<String,_>("data_type"),"nullable":row.get::<String,_>("is_nullable")=="YES","primaryKey":row.get::<bool,_>("primary_key"),"defaultValue":row.get::<Option<String>,_>("column_default")})).collect()
+            let (schema_name, table_name) = resolve_pg_table_target(&table, schema_param)?;
+            let rows = sqlx::query(PG_COLUMNS_QUERY)
+                .bind(&schema_name)
+                .bind(&table_name)
+                .fetch_all(pool)
+                .await
+                .map_err(db_error)?;
+            let cols = rows.iter().map(|row|json!({"name":row.get::<String,_>("column_name"),"type":row.get::<String,_>("data_type"),"nullable":row.get::<String,_>("is_nullable")=="YES","primaryKey":row.get::<bool,_>("primary_key"),"defaultValue":row.get::<Option<String>,_>("column_default")})).collect();
+            (schema_name, table_name, cols)
         }
     };
     Ok(Json(
-        json!({"database":database,"table":table,"columns":columns}),
+        json!({"database":database,"schema":resolved_schema,"table":resolved_table,"columns":columns}),
     ))
 }
 async fn history(
@@ -1052,7 +1117,30 @@ mod tests {
         }
     }
     #[test]
-    fn identifiers_escape_embedded_backticks() {
+    fn identifiers_escape_embedded_backticks_and_pg_quotes() {
+        let pg_identifier = |value: &str| format!("\"{}\"", value.replace('"', "\"\""));
         assert_eq!(mysql_identifier("a`b"), "`a``b`");
+        assert_eq!(pg_identifier("bil\"ling"), "\"bil\"\"ling\"");
+    }
+    #[test]
+    fn pg_multi_schema_queries_and_resolution() {
+        assert!(!pg_tables_query(None).contains("= 'public'"));
+        assert!(pg_tables_query(None).contains("NOT IN ('pg_catalog', 'information_schema')"));
+        assert!(pg_tables_query(Some("billing")).contains("schemaname = $1"));
+        assert!(PG_COLUMNS_QUERY.contains("c.table_schema=$1 AND c.table_name=$2"));
+
+        assert_eq!(
+            resolve_pg_table_target("invoices", Some("billing")).expect("explicit schema"),
+            ("billing".to_owned(), "invoices".to_owned())
+        );
+        assert_eq!(
+            resolve_pg_table_target("billing.invoices", None).expect("qualified table"),
+            ("billing".to_owned(), "invoices".to_owned())
+        );
+        assert_eq!(
+            resolve_pg_table_target("users", None).expect("default public"),
+            ("public".to_owned(), "users".to_owned())
+        );
+        assert!(resolve_pg_table_target("", Some("billing")).is_err());
     }
 }

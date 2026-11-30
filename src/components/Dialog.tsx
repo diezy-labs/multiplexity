@@ -29,7 +29,7 @@ export default function Dialog({
     if (!dialog) return;
     setPortalTarget(dialog);
 
-    if (!dialog.open) {
+    if (!dialog.open && typeof dialog.showModal === 'function') {
       dialog.showModal();
     }
 
@@ -42,7 +42,7 @@ export default function Dialog({
 
     // Fallback light-dismiss when closedby="any" is unsupported (e.g. Safari)
     let cleanupBackdrop: (() => void) | undefined;
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
+    if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
       const outside = (e: PointerEvent) => {
         const r = dialog.getBoundingClientRect();
         return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
@@ -68,7 +68,7 @@ export default function Dialog({
     return () => {
       dialog.removeEventListener('close', handleClose);
       cleanupBackdrop?.();
-      if (dialog.open) {
+      if (dialog.open && typeof dialog.close === 'function') {
         dialog.close();
       }
     };
@@ -77,6 +77,7 @@ export default function Dialog({
   return (
     <dialog
       ref={dialogRef}
+      aria-modal="true"
       aria-labelledby={titleId}
       {...({ closedby: 'any' } as Record<string, string>)}
       className={`ui-dialog m-auto w-[calc(100%-2rem)] ${className} max-h-[90dvh] overflow-y-auto rounded-2xl p-5`}

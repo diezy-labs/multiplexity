@@ -43,16 +43,16 @@ export default function SnippetPanel() {
     try { const response = await fetch(`/api/snippets?id=${encodeURIComponent(item.id)}`,{method:'DELETE'}); if (!response.ok) throw new Error(); await load(); if (id === item.id) close(); }
     catch { setMessage('Unable to delete snippet.'); } finally { setBusy(false); }
   }
-  return <div className="flex h-full min-h-0 flex-col gap-3 p-3 text-[var(--ui-text)]">
+  return <div className="flex h-full min-h-0 flex-col gap-3 p-3.5 text-[var(--ui-text)]">
     <div className="flex justify-between items-center"><span className="text-xs text-[var(--ui-text-muted)]">{items.length} saved</span><Button size="sm" disabled={busy} onClick={create}>Add snippet</Button></div>
-    <div className="overflow-auto space-y-1 flex-1 min-h-0">{items.map(item => <div key={item.id} className="group flex items-center rounded-xl hover:bg-[var(--ui-hover)] border border-transparent hover:border-[var(--ui-border)]">
-      <button type="button" disabled={busy} onClick={() => void open(item)} aria-label={`Copy ${item.title}`} className="min-w-0 flex-1 p-3 text-left"><span className="block truncate text-sm">{item.title}</span><span className="text-xs text-[var(--ui-text-muted)]">{item.kind === 'credential' ? 'Credential' : item.kind === 'script' ? 'Script' : 'Path'}</span></button>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => void open(item,true)} aria-label={`Edit ${item.title}`}>Edit</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove(item)} aria-label={`Delete ${item.title}`} className="text-[var(--ui-danger-fg)]">Delete</Button>
+    <div className="overflow-y-auto overflow-x-hidden space-y-1 flex-1 min-h-0">{items.map(item => <div key={item.id} className="group flex items-center rounded-xl transition-all duration-150 hover:bg-[var(--ui-hover)] border border-transparent hover:border-[var(--ui-border)]">
+      <button type="button" disabled={busy} onClick={() => void open(item)} aria-label={`Copy ${item.title}`} className="min-w-0 flex-1 px-3 py-2 text-left rounded-xl transition-colors"><span className="block truncate text-sm font-medium">{item.title}</span><span className="text-xs text-[var(--ui-text-muted)]">{item.kind === 'credential' ? 'Credential' : item.kind === 'script' ? 'Script' : 'Path'}</span></button>
+      <div className="flex items-center gap-0.5 pr-1.5 opacity-80 group-hover:opacity-100 transition-opacity"><Button size="sm" variant="ghost" disabled={busy} onClick={() => void open(item,true)} aria-label={`Edit ${item.title}`}>Edit</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove(item)} aria-label={`Delete ${item.title}`} className="text-[var(--ui-danger-fg)]">Delete</Button></div>
     </div>)}{!items.length && !editing && <EmptyState title="No snippets yet." />}</div>
     {editing && <form onSubmit={save} className="flex flex-col gap-3 border-t border-[var(--ui-border)] pt-3">
       <input autoFocus aria-label="Snippet title" className={field} value={title} maxLength={100} onChange={event=>setTitle(event.target.value)} placeholder="Title" required />
       <Select aria-label="Snippet kind" className={field} value={kind} onChange={event=>setKind(event.target.value)}><option value="credential">Credential</option><option value="path">Path</option><option value="script">Script</option></Select>
-      <textarea aria-label="Snippet content" className={`${field} ui-textarea h-40 resize-y font-mono`} value={content} onChange={event=>setContent(event.target.value)} maxLength={64000} placeholder="Content" required />
+      <textarea aria-label="Snippet content" className={`${field} ui-textarea h-32 resize-y font-mono`} value={content} onChange={event=>setContent(event.target.value)} maxLength={64000} placeholder="Content" required />
       <div className="flex gap-2"><Button variant="primary" size="sm" disabled={busy || !title.trim() || !content} type="submit">Save</Button><Button size="sm" onClick={close}>Cancel</Button></div>
     </form>}
     <p role="status" className="text-xs text-[var(--ui-text-muted)] min-h-4">{message}</p>

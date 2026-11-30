@@ -269,7 +269,7 @@ export default function BoardPage() {
   }
 
   return (
-    <section className="flex h-full flex-col gap-4 p-4 overflow-hidden" aria-label="Work Board">
+    <section className="flex flex-col gap-4 p-4 lg:h-full lg:overflow-hidden" aria-label="Work Board">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ui-border)] pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <Select
@@ -344,9 +344,10 @@ export default function BoardPage() {
               const nextStage = detail.stages[idx + 1];
 
               return (
-                <div
+                <Card
+                  as="div"
                   key={stage.id}
-                  className="flex w-72 shrink-0 flex-col rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3"
+                  className="flex w-72 shrink-0 flex-col p-3"
                 >
                   <div className="mb-2 space-y-2 border-b border-[var(--ui-border)] pb-2">
                     <div className="flex items-center justify-between gap-2">
@@ -438,12 +439,12 @@ export default function BoardPage() {
                       );
                     })}
                   </div>
-                </div>
+                </Card>
               );
             })}
           </div>
 
-          <aside className="flex min-h-0 flex-col rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-4 overflow-y-auto">
+          <Card as="aside" className="flex min-h-0 flex-col p-4 overflow-y-auto">
             {!selectedCard ? (
               <div className="flex flex-1 items-center justify-center text-center text-xs text-[var(--ui-text-muted)]">
                 Select a card to inspect role handoffs, run AI providers, approve gates, or view git worktree diffs.
@@ -666,7 +667,7 @@ export default function BoardPage() {
                 </div>
               </div>
             )}
-          </aside>
+          </Card>
         </div>
       )}
 

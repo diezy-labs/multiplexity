@@ -33,6 +33,7 @@ const REVIEW_STATE: Record<string, string> = {
 export default function CodeReview() {
   const [params, setParams] = useSearchParams();
   const source = params.get('source');
+  const caseId = params.get('caseId');
   const fixture = source === 'fixture';
   const provider: ScmProvider = source === 'bitbucket' ? 'bitbucket' : 'ghes';
   const reference = parsePullKey(params.get('pr'));
@@ -77,13 +78,14 @@ export default function CodeReview() {
         <button ref={queueButton} type="button" className="ui-button review-open-queue" aria-haspopup="dialog" onClick={() => setQueueOpen(true)}>
           <AppIcon name="filter" size={15} /> PR Queue
         </button>
-        <Select aria-label="Code Review Provider" className="ui-button" value={fixture ? 'fixture' : provider}
+        <Select aria-label="Code Review Provider" className="ui-field w-auto min-w-[170px]" value={fixture ? 'fixture' : provider}
           onChange={event => event.target.value === 'fixture' ? openDemo() : setParams({ source: event.target.value })}>
           <option value="ghes">GitHub Enterprise</option>
           <option value="bitbucket">Bitbucket Data Center</option>
           <option value="fixture">Synthetic fixture</option>
         </Select>
         {!fixture && <button type="button" className="ui-button" onClick={() => openDemo()}>Try demo</button>}
+        {caseId && <Link className="ui-button" to={`/investigate?caseId=${encodeURIComponent(caseId)}`}>Back to Case</Link>}
         <Link className="ui-button" to={integrationsUrl(provider)}>Settings</Link>
       </div>
     </div>

@@ -111,13 +111,13 @@ impl Connection {
     }
 }
 
-pub fn connection(state: &AppState, provider: &str) -> Result<Connection, AppError> {
+pub fn connection(state: &AppState, user_id: &str, provider: &str) -> Result<Connection, AppError> {
     if !PROVIDERS.contains(&provider) {
         return Err(AppError::bad_request("Invalid provider."));
     }
     let row = state.db.one(
-        "SELECT * FROM ai_connections WHERE provider=?",
-        &[json!(provider)],
+        "SELECT * FROM ai_connections_v2 WHERE user_id=? AND provider=?",
+        &[json!(user_id), json!(provider)],
     )?;
     let value = row.as_ref().unwrap_or(&Value::Null);
     let key = if text(value, "api_key_encrypted").is_empty() {
@@ -196,20 +196,21 @@ pub(crate) fn connection_from_profile(
     }))
 }
 
-pub fn active(state: &AppState) -> Result<String, AppError> {
-    let row = state
-        .db
-        .one("SELECT provider FROM ai_settings WHERE id='default'", &[])?;
+pub fn active(state: &AppState, user_id: &str) -> Result<String, AppError> {
+    let row = state.db.one(
+        "SELECT provider FROM ai_settings_v2 WHERE user_id=?",
+        &[json!(user_id)],
+    )?;
     let provider = row
         .as_ref()
         .map(|v| text(v, "provider"))
         .unwrap_or("openai");
-    if PROVIDERS.contains(&provider) && connection(state, provider)?.profile.enabled {
+    if PROVIDERS.contains(&provider) && connection(state, user_id, provider)?.profile.enabled {
         return Ok(provider.to_owned());
     }
     let rows = state.db.query(
-        "SELECT provider FROM ai_connections WHERE COALESCE(json_extract(profile_json,'$.enabled'),1)=1 ORDER BY updated_at DESC,provider",
-        &[],
+        "SELECT provider FROM ai_connections_v2 WHERE user_id=? AND COALESCE(json_extract(profile_json,'$.enabled'),1)=1 ORDER BY updated_at DESC,provider",
+        &[json!(user_id)],
     )?;
     Ok(rows
         .iter()
@@ -219,10 +220,10 @@ pub fn active(state: &AppState) -> Result<String, AppError> {
         .to_owned())
 }
 
-pub async fn public(state: &AppState) -> Result<Value, AppError> {
+pub async fn public(state: &AppState, user_id: &str) -> Result<Value, AppError> {
     let records = PROVIDERS
         .into_iter()
-        .map(|provider| connection(state, provider))
+        .map(|provider| connection(state, user_id, provider))
         .collect::<Result<Vec<_>, _>>()?;
     let executables = futures_util::future::join_all(records.iter().map(|item| async {
         if is_cli(&item.provider) {
@@ -256,7 +257,7 @@ pub async fn public(state: &AppState) -> Result<Value, AppError> {
         };
         items.push(json!({"provider":provider,"model":item.model,"saved":item.saved,"configured":configured,"profile":item.profile,"apiKeyHint":hint,"cliPath":item.cli_path,"endpoint":item.endpoint,"available":!is_cli(provider)||executable.is_some(),"executable":executable.map(|p|p.to_string_lossy().into_owned()).unwrap_or_default()}));
     }
-    let selected = active(state)?;
+    let selected = active(state, user_id)?;
     let mut result = items
         .iter()
         .find(|v| text(v, "provider") == selected)
@@ -294,9 +295,9 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppError> {
+pub async fn draft(state: &AppState, user_id: &str, body: &Value) -> Result<Connection, AppError> {
     let provider = text(body, "provider");
-    let mut previous = connection(state, provider)?;
+    let mut previous = connection(state, user_id, provider)?;
     if body.get("model").is_some_and(|model| !model.is_string()) {
         return Err(AppError::bad_request("Invalid model."));
     }
@@ -387,8 +388,8 @@ pub async fn draft(state: &AppState, body: &Value) -> Result<Connection, AppErro
     Ok(previous)
 }
 
-pub async fn save(state: &AppState, body: Value) -> Result<Json<Value>, AppError> {
-    let mut connection = draft(state, &body).await?;
+pub async fn save(state: &AppState, user_id: &str, body: Value) -> Result<Json<Value>, AppError> {
+    let mut connection = draft(state, user_id, &body).await?;
     let profile = &mut connection.profile;
     if let Some(identity) = body.get("profile") {
         let invalid = || AppError::bad_request("Invalid profile identity or model list.");
@@ -444,24 +445,24 @@ pub async fn save(state: &AppState, body: Value) -> Result<Json<Value>, AppError
         let failed = |_| AppError::internal("Failed to save provider profile.");
         let transaction = db.transaction().map_err(failed)?;
         transaction.execute(
-            "INSERT INTO ai_connections(provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag,cli_path,endpoint,profile_json)
-             VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET
+            "INSERT INTO ai_connections_v2(user_id,provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag,cli_path,endpoint,profile_json)
+             VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,provider) DO UPDATE SET
              model=excluded.model,api_key_encrypted=excluded.api_key_encrypted,api_key_iv=excluded.api_key_iv,
              api_key_auth_tag=excluded.api_key_auth_tag,cli_path=excluded.cli_path,endpoint=excluded.endpoint,
-             profile_json=json_set(excluded.profile_json,'$.enabled',json(CASE WHEN json_extract(ai_connections.profile_json,'$.enabled')=0 THEN 'false' ELSE 'true' END)),updated_at=CURRENT_TIMESTAMP",
-            rusqlite::params![connection.provider,connection.model,secret.ciphertext,secret.iv,secret.auth_tag,connection.cli_path,connection.endpoint,serialized],
+             profile_json=json_set(excluded.profile_json,'$.enabled',json(CASE WHEN json_extract(ai_connections_v2.profile_json,'$.enabled')=0 THEN 'false' ELSE 'true' END)),updated_at=CURRENT_TIMESTAMP",
+            rusqlite::params![user_id,connection.provider,connection.model,secret.ciphertext,secret.iv,secret.auth_tag,connection.cli_path,connection.endpoint,serialized],
         ).map_err(failed)?;
         if make_default {
             let enabled: bool = transaction.query_row(
-                "SELECT COALESCE(json_extract(profile_json,'$.enabled'),1) FROM ai_connections WHERE provider=?",
-                [&connection.provider], |row| row.get(0),
+                "SELECT COALESCE(json_extract(profile_json,'$.enabled'),1) FROM ai_connections_v2 WHERE user_id=? AND provider=?",
+                [user_id, &connection.provider], |row| row.get(0),
             ).map_err(failed)?;
             if !enabled {
                 return Err(AppError::bad_request("Enable the provider before setting it as default."));
             }
             transaction.execute(
-                "INSERT INTO ai_settings(id,provider,model) VALUES('default',?,?) ON CONFLICT(id) DO UPDATE SET provider=excluded.provider,model=excluded.model",
-                rusqlite::params![connection.provider,connection.model],
+                "INSERT INTO ai_settings_v2(user_id,provider,model,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET provider=excluded.provider,model=excluded.model,updated_at=CURRENT_TIMESTAMP",
+                rusqlite::params![user_id,connection.provider,connection.model],
             ).map_err(failed)?;
         }
         transaction.commit().map_err(failed)
