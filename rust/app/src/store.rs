@@ -238,11 +238,91 @@ impl Store {
             connection.execute("ALTER TABLE pilot_connectors ADD COLUMN ghes_ca_pem TEXT NOT NULL DEFAULT ''", [])
                 .map_err(db_error)?;
         }
+        let has_connector_config = connection
+            .prepare("SELECT config_json FROM pilot_connectors LIMIT 0")
+            .is_ok();
+        if !has_connector_config {
+            connection.execute("ALTER TABLE pilot_connectors ADD COLUMN config_json TEXT NOT NULL DEFAULT '{}'", [])
+                .map_err(db_error)?;
+        }
         let has_mcp_ca = connection
             .prepare("SELECT ca_pem FROM mcp_servers LIMIT 0")
             .is_ok();
         if !has_mcp_ca {
             connection.execute("ALTER TABLE mcp_servers ADD COLUMN ca_pem TEXT NOT NULL DEFAULT ''", [])
+                .map_err(db_error)?;
+        }
+        let has_allowed_roots = connection
+            .prepare("SELECT allowed_repo_roots FROM user_policies LIMIT 0")
+            .is_ok();
+        if !has_allowed_roots {
+            connection.execute("ALTER TABLE user_policies ADD COLUMN allowed_repo_roots TEXT NOT NULL DEFAULT '[]'", [])
+                .map_err(db_error)?;
+        }
+        connection.execute_batch(
+            "CREATE INDEX IF NOT EXISTS evidence_items_dedup_idx ON evidence_items(case_id, user_id, dedup_key);
+             CREATE TABLE IF NOT EXISTS schema_migrations(
+                name TEXT PRIMARY KEY,
+                applied_at DATETIME DEFAULT CURRENT_TIMESTAMP
+             );
+             CREATE TABLE IF NOT EXISTS ai_connections_v2(
+                user_id TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL DEFAULT '',
+                api_key_encrypted TEXT NOT NULL DEFAULT '',
+                api_key_iv TEXT NOT NULL DEFAULT '',
+                api_key_auth_tag TEXT NOT NULL DEFAULT '',
+                cli_path TEXT NOT NULL DEFAULT '',
+                endpoint TEXT NOT NULL DEFAULT '',
+                profile_json TEXT NOT NULL DEFAULT '{}',
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, provider)
+             );
+             CREATE TABLE IF NOT EXISTS ai_settings_v2(
+                user_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL DEFAULT 'openai',
+                model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+             );"
+        ).map_err(db_error)?;
+        let migrated_ai: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name='be_tech_01_ai_user_isolation')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if !migrated_ai {
+            let mut stmt = connection
+                .prepare("SELECT id FROM users ORDER BY created_at ASC, rowid ASC LIMIT 2")
+                .map_err(db_error)?;
+            let user_ids = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(db_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(db_error)?;
+            if user_ids.len() == 1 {
+                let owner_id = &user_ids[0];
+                connection
+                    .execute(
+                        "INSERT OR IGNORE INTO ai_connections_v2(user_id,provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag,cli_path,endpoint,profile_json,updated_at)
+                         SELECT ?,provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag,cli_path,endpoint,profile_json,updated_at FROM ai_connections",
+                        [owner_id],
+                    )
+                    .map_err(db_error)?;
+                connection
+                    .execute(
+                        "INSERT OR IGNORE INTO ai_settings_v2(user_id,provider,model,updated_at)
+                         SELECT ?,provider,model,updated_at FROM ai_settings WHERE id='default'",
+                        [owner_id],
+                    )
+                    .map_err(db_error)?;
+            }
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO schema_migrations(name) VALUES('be_tech_01_ai_user_isolation')",
+                    [],
+                )
                 .map_err(db_error)?;
         }
         connection.execute_batch(
@@ -453,6 +533,10 @@ impl Store {
     #[cfg(test)]
     pub fn memory() -> Result<Self, AppError> {
         Self::initialize(Connection::open_in_memory().map_err(db_error)?, [42; 32])
+    }
+    #[cfg(test)]
+    pub fn from_raw_for_test(connection: Connection, key: [u8; 32]) -> Result<Self, AppError> {
+        Self::initialize(connection, key)
     }
 }
 

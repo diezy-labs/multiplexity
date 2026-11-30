@@ -775,3 +775,812 @@ async fn git_apply_rejects_symlink_and_handles_new_file_undo() -> Result<(), App
     assert!(!root.join("created.txt").exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError> {
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    let (st_pol, _) = call(
+        &router,
+        &alice,
+        Method::PUT,
+        "/api/policies",
+        Some(json!({ "customRedactionPatterns": ["CORP-[0-9]{4}"] })),
+    )
+    .await?;
+    assert_eq!(st_pol, StatusCode::OK);
+
+    let (_, created) = call(&router, &alice, Method::POST, "/api/cases", Some(json!({ "title": "Redaction" }))).await?;
+    let cid = created["case"]["id"].as_str().unwrap_or("");
+
+    let (st_ev, ev_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/evidence"),
+        Some(json!({ "content": "pod crash secret CORP-4242" })),
+    )
+    .await?;
+    assert_eq!(st_ev, StatusCode::OK);
+    assert_eq!(ev_res["item"]["redaction_status"], "redacted");
+    assert!(!ev_res["item"]["content"].as_str().unwrap_or("").contains("CORP-4242"));
+
+    let (st_draft, draft_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/jira-drafts"),
+        Some(json!({
+            "projectKey": "PAY",
+            "summary": "Fix crash",
+            "body": "Trace CORP-1337 in payment worker",
+            "acceptanceCriteria": "No CORP-9999 in logs"
+        })),
+    )
+    .await?;
+    assert_eq!(st_draft, StatusCode::OK);
+    assert!(!draft_res["draft"]["body"].as_str().unwrap_or("").contains("CORP-1337"));
+    assert!(!draft_res["draft"]["acceptance_criteria"].as_str().unwrap_or("").contains("CORP-9999"));
+
+    // Mock Bamboo server for fetch_ci_run custom redaction check
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::get};
+        let mock = AxRouter::new().route(
+            "/rest/api/latest/result/PAY-1",
+            get(|| async {
+                axum::Json(json!({
+                    "buildState": "Failed",
+                    "buildReason": "Token CORP-7777 leaked",
+                    "plan": { "shortName": "main" },
+                    "vcsRevisionKey": "abc"
+                }))
+            }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+    let (_, conn_saved) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({ "kind": "bamboo", "label": "Bamboo", "baseUrl": format!("http://{addr}"), "token": "t" })),
+    )
+    .await?;
+    let conn_id = conn_saved["connector"]["id"].as_str().unwrap_or("");
+    let (st_ci, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": conn_id, "runKey": "PAY-1" })),
+    )
+    .await?;
+    assert_eq!(st_ci, StatusCode::OK);
+    let (_, case_detail) = call(&router, &alice, Method::GET, &format!("/api/cases/{cid}"), None).await?;
+    let items = case_detail["items"].as_array().cloned().unwrap_or_default();
+    let ci_item = items.iter().find(|i| i["source_type"] == "ci_run").expect("ci_run item");
+    assert!(!ci_item["content"].as_str().unwrap_or("").contains("CORP-7777"));
+    assert!(ci_item["content"].as_str().unwrap_or("").contains("[REDACTED]"));
+    server.abort();
+
+    // Direct IP and DNS SSRF guard checks
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    for ip in [
+        IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+        IpAddr::V4(Ipv4Addr::new(100, 64, 1, 2)),
+        IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
+        IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+        IpAddr::V6("fe80::1".parse().expect("v6")),
+    ] {
+        assert!(crate::integrations::validate_resolved_ips(&[ip]).is_err());
+    }
+    assert!(crate::integrations::valid_url("http://100.64.1.1:8080").is_err());
+    assert!(crate::integrations::valid_url("http://[::]:8080").is_err());
+
+    crate::integrations::set_test_dns_override(
+        "metadata-alias.internal",
+        vec![IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254))],
+    );
+    let (_, ssrf_conn) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({ "kind": "jira", "label": "SSRF", "baseUrl": "https://metadata-alias.internal", "token": "t" })),
+    )
+    .await?;
+    let ssrf_cid = ssrf_conn["connector"]["id"].as_str().unwrap_or("");
+    let (st_test, _) = call(&router, &alice, Method::POST, &format!("/api/connectors/{ssrf_cid}/test"), Some(json!({}))).await?;
+    assert_eq!(st_test, StatusCode::BAD_REQUEST);
+
+    let (_, ssrf_mcp) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/mcp",
+        Some(json!({ "label": "SSRF MCP", "transport": "http", "target": "https://metadata-alias.internal/mcp" })),
+    )
+    .await?;
+    let ssrf_mid = ssrf_mcp["server"]["id"].as_str().unwrap_or("");
+    let (st_probe, _) = call(&router, &alice, Method::POST, &format!("/api/mcp/{ssrf_mid}/probe"), Some(json!({}))).await?;
+    assert_eq!(st_probe, StatusCode::BAD_REQUEST);
+    crate::integrations::set_test_dns_override("metadata-alias.internal", vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn be_tech_03_checkmarx_editions_lockfile_and_sarif_dedup() -> Result<(), AppError> {
+    use std::sync::{Arc, Mutex};
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    let repo_dir = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;
+    let root = repo_dir.path();
+    std::process::Command::new("git").args(["init"]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["config", "user.name", "Tester"]).current_dir(root).output().ok();
+    std::fs::write(
+        root.join("package-lock.json"),
+        json!({
+            "lockfileVersion": 3,
+            "packages": {
+                "node_modules/lodash": { "version": "4.17.20" },
+                "node_modules/express": { "version": "4.18.2" }
+            }
+        })
+        .to_string(),
+    )
+    .ok();
+    std::process::Command::new("git").args(["add", "."]).current_dir(root).output().ok();
+    std::process::Command::new("git").args(["commit", "-m", "init"]).current_dir(root).output().ok();
+
+    let (_, created) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/cases",
+        Some(json!({ "title": "Checkmarx Case", "repoPath": root.to_string_lossy() })),
+    )
+    .await?;
+    let cid = created["case"]["id"].as_str().unwrap_or("").to_owned();
+
+    // Pre-import SARIF finding for lodash CVE-2021-23337
+    let sarif = json!({
+        "version": "2.1.0",
+        "runs": [{
+            "tool": { "driver": { "name": "Checkmarx" } },
+            "results": [{
+                "ruleId": "CVE-2021-23337",
+                "level": "error",
+                "message": { "text": "Command injection in lodash" },
+                "properties": { "packageName": "lodash", "installedVersion": "4.17.20" },
+                "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "package-lock.json" }, "region": { "startLine": 1 } } }]
+            }]
+        }]
+    })
+    .to_string();
+    let (st_sarif, _) = call(&router, &alice, Method::POST, &format!("/api/cases/{cid}/import-sarif"), Some(json!({ "sarif": sarif }))).await?;
+    assert_eq!(st_sarif, StatusCode::OK);
+
+    let post_scans_called = Arc::new(Mutex::new(false));
+    let post_scans_flag = post_scans_called.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::{get, post}};
+        let mock = AxRouter::new()
+            .route("/auth/realms/acme/protocol/openid-connect/token", post(|| async {
+                axum::Json(json!({ "access_token": "cx-oauth-jwt" }))
+            }))
+            .route("/api/scans", get(|| async {
+                axum::Json(json!({ "scans": [{ "id": "scan-123" }] }))
+            }).post(move || {
+                let flag = post_scans_flag.clone();
+                async move {
+                    if let Ok(mut g) = flag.lock() { *g = true; }
+                    (StatusCode::FORBIDDEN, axum::Json(json!({})))
+                }
+            }))
+            .route("/api/results/", get(|axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                if q.get("scan-id").map(String::as_str) == Some("scan-sca-only") {
+                    return axum::Json(json!({ "results": [] }));
+                }
+                axum::Json(json!({
+                    "commitSha": "9f86d08",
+                    "results": [
+                        {
+                            "findingId": "cx-sca-1",
+                            "scanner": "sca",
+                            "severity": "high",
+                            "ruleId": "CVE-2021-23337",
+                            "ecosystem": "npm",
+                            "packageName": "lodash",
+                            "installedVersion": "4.17.20",
+                            "fixedVersion": "4.17.21"
+                        },
+                        {
+                            "findingId": "cx-sca-2",
+                            "scanner": "sca",
+                            "severity": "medium",
+                            "ruleId": "CVE-2024-0001",
+                            "ecosystem": "npm",
+                            "packageName": "express",
+                            "installedVersion": "4.17.0",
+                            "fixedVersion": "4.19.2"
+                        },
+                        {
+                            "findingId": "cx-sca-3",
+                            "scanner": "sca",
+                            "severity": "low",
+                            "ruleId": "CVE-2024-0002",
+                            "ecosystem": "npm",
+                            "packageName": "ghost-pkg",
+                            "installedVersion": "1.0.0",
+                            "fixedVersion": "1.0.1"
+                        }
+                    ]
+                }))
+            }))
+            .route("/api/sast-results", get(|| async {
+                axum::Json(json!({
+                    "results": [{
+                        "id": "sast-1",
+                        "type": "sast",
+                        "severity": "high",
+                        "ruleId": "SQLI-99",
+                        "filePath": "src/main.rs",
+                        "line": 42
+                    }]
+                }))
+            }))
+            .route("/api/sca/export/requests", post(|| async {
+                (StatusCode::ACCEPTED, axum::Json(json!({ "exportId": "exp-1" })))
+            }).get(|| async {
+                axum::Json(json!({ "exportStatus": "Completed" }))
+            }))
+            .route("/api/sca/export/requests/exp-1/download", get(|| async {
+                axum::Json(json!({
+                    "packages": [{
+                        "findingId": "sca-exp-1",
+                        "severity": "critical",
+                        "cve": "CVE-2024-9999",
+                        "ecosystem": "npm",
+                        "packageName": "axios",
+                        "installedVersion": "0.21.0",
+                        "fixedVersion": "1.6.0"
+                    }]
+                }))
+            }));
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    // Reject unsupported edition
+    let (st_bad_ed, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({
+            "kind": "checkmarx",
+            "label": "Bad Cx",
+            "baseUrl": format!("http://{addr}"),
+            "token": "pat",
+            "configJson": { "edition": "invalid_ed" }
+        })),
+    )
+    .await?;
+    assert_eq!(st_bad_ed, StatusCode::BAD_REQUEST);
+
+    // Save Checkmarx One with OAuth client flow
+    let (st_save, cx_conn) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({
+            "kind": "checkmarx",
+            "label": "CxOne",
+            "baseUrl": format!("http://{addr}"),
+            "token": "client-id:client-secret",
+            "configJson": {
+                "edition": "cxone",
+                "authFlow": "oauth_client",
+                "iamTokenUrl": format!("http://{addr}/auth/realms/acme/protocol/openid-connect/token")
+            }
+        })),
+    )
+    .await?;
+    assert_eq!(st_save, StatusCode::OK);
+    let cx_id = cx_conn["connector"]["id"].as_str().unwrap_or("").to_owned();
+
+    let (st_probe, probe_res) = call(&router, &alice, Method::POST, &format!("/api/connectors/{cx_id}/test"), Some(json!({}))).await?;
+    assert_eq!(st_probe, StatusCode::OK);
+    assert_eq!(probe_res["status"], "ok");
+    assert!(!*post_scans_called.lock().expect("lock"));
+
+    let (st_run, run_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": cx_id, "runKey": "scan-123" })),
+    )
+    .await?;
+    assert_eq!(st_run, StatusCode::OK);
+    assert_eq!(run_res["duplicatesSkipped"], 1);
+    let findings = run_res["metadata"]["findings"].as_array().expect("findings");
+    assert_eq!(findings[0]["lockfileMatch"], "matched");
+    assert_eq!(findings[0]["lockfilePath"], "package-lock.json");
+    assert!(findings[0]["sarifMatchItemId"].as_str().is_some());
+    assert_eq!(findings[1]["lockfileMatch"], "version_mismatch");
+    assert_eq!(findings[2]["lockfileMatch"], "not_found");
+
+    // Re-running same scan skips all 3 findings without inserting duplicate evidence row
+    let (st_run2, run_res2) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": cx_id, "runKey": "scan-123" })),
+    )
+    .await?;
+    assert_eq!(st_run2, StatusCode::OK);
+    assert_eq!(run_res2["duplicatesSkipped"], 3);
+    assert!(run_res2["itemId"].is_null());
+
+    // Verify CxSAST edition + SCA export edition
+    let (_, cxsast_conn) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({
+            "kind": "checkmarx",
+            "label": "CxSAST",
+            "baseUrl": format!("http://{addr}"),
+            "token": "pat",
+            "configJson": { "edition": "cxsast" }
+        })),
+    )
+    .await?;
+    let cxsast_id = cxsast_conn["connector"]["id"].as_str().unwrap_or("");
+    let (st_sast, sast_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": cxsast_id, "runKey": "scan-sast" })),
+    )
+    .await?;
+    assert_eq!(st_sast, StatusCode::OK);
+    assert_eq!(sast_res["metadata"]["findings"][0]["ruleId"], "SQLI-99");
+
+    let (_, sca_conn) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({
+            "kind": "checkmarx",
+            "label": "CxSCA",
+            "baseUrl": format!("http://{addr}"),
+            "token": "pat",
+            "configJson": { "edition": "sca" }
+        })),
+    )
+    .await?;
+    let sca_id = sca_conn["connector"]["id"].as_str().unwrap_or("");
+    let (st_sca, sca_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": sca_id, "runKey": "scan-sca-only" })),
+    )
+    .await?;
+    assert_eq!(st_sca, StatusCode::OK);
+    assert_eq!(sca_res["metadata"]["findings"][0]["packageName"], "axios");
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn be_tech_04_confluent_lag_schemas_and_partial_errors() -> Result<(), AppError> {
+    use std::sync::{Arc, Mutex};
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    let consumed_records = Arc::new(Mutex::new(false));
+    let consumed_flag = consumed_records.clone();
+    let sr_forbidden = Arc::new(Mutex::new(false));
+    let sr_forbidden_flag = sr_forbidden.clone();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::get};
+        let mock = AxRouter::new()
+            .route("/kafka/v3/clusters/lkc-123/topics", get(|| async {
+                axum::Json(json!({ "data": [{ "topic_name": "orders.created", "partitions_count": 12 }] }))
+            }))
+            .route("/kafka/v3/clusters/lkc-123/consumer-groups", get(|| async {
+                axum::Json(json!({ "data": [{ "consumer_group_id": "billing-consumer", "state": "STABLE" }] }))
+            }))
+            .route("/kafka/v3/clusters/lkc-123/consumer-groups/billing-consumer/lag-summary", get(|| async {
+                axum::Json(json!({ "total_lag": 1420, "max_lag": 950 }))
+            }))
+            .route("/subjects", get(move || {
+                let flag = sr_forbidden_flag.clone();
+                async move {
+                    if *flag.lock().expect("lock") {
+                        (StatusCode::FORBIDDEN, axum::Json(json!({ "message": "denied" })))
+                    } else {
+                        (StatusCode::OK, axum::Json(json!(["orders.created-value"])))
+                    }
+                }
+            }))
+            .route("/subjects/orders%2Ecreated%2Dvalue/versions/latest", get(|| async {
+                axum::Json(json!({ "version": 4, "schemaType": "AVRO" }))
+            }))
+            .route("/subjects/{sub}/versions/latest", get(|| async {
+                axum::Json(json!({ "version": 4, "schemaType": "AVRO" }))
+            }))
+            .route("/config", get(|| async {
+                axum::Json(json!({ "compatibilityLevel": "BACKWARD" }))
+            }))
+            .route("/config/{sub}", get(|| async {
+                axum::Json(json!({ "compatibilityLevel": "BACKWARD" }))
+            }))
+            .route("/consumers/{grp}/instances/{inst}/records", get(move || {
+                let flag = consumed_flag.clone();
+                async move {
+                    if let Ok(mut g) = flag.lock() { *g = true; }
+                    axum::Json(json!([]))
+                }
+            }));
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    let (st_save, saved) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({
+            "kind": "confluent",
+            "label": "Payments Kafka",
+            "baseUrl": format!("http://{addr}"),
+            "authType": "basic",
+            "token": "api_key:api_secret",
+            "configJson": {
+                "mode": "cloud",
+                "clusterId": "lkc-123",
+                "schemaRegistryUrl": format!("http://{addr}")
+            }
+        })),
+    )
+    .await?;
+    assert_eq!(st_save, StatusCode::OK);
+    let cid = saved["connector"]["id"].as_str().unwrap_or("");
+
+    let (st_meta, meta) = call(&router, &alice, Method::GET, &format!("/api/connectors/{cid}/confluent-metadata"), None).await?;
+    assert_eq!(st_meta, StatusCode::OK);
+    assert_eq!(meta["readOnly"], true);
+    assert_eq!(meta["topics"][0]["name"], "orders.created");
+    assert_eq!(meta["topics"][0]["partitionsCount"], 12);
+    assert_eq!(meta["consumerGroups"][0]["groupId"], "billing-consumer");
+    assert_eq!(meta["consumerGroups"][0]["totalLag"], 1420);
+    assert_eq!(meta["schemas"][0]["subject"], "orders.created-value");
+    assert_eq!(meta["schemas"][0]["latestVersion"], 4);
+    assert_eq!(meta["schemas"][0]["compatibility"], "BACKWARD");
+    assert!(meta["partialErrors"]["schemas"].is_null());
+
+    // Partial failure: Schema Registry returns 403 -> topics & lag still return 200
+    *sr_forbidden.lock().expect("lock") = true;
+    let (st_part, part) = call(&router, &alice, Method::GET, &format!("/api/connectors/{cid}/confluent-metadata"), None).await?;
+    assert_eq!(st_part, StatusCode::OK);
+    assert_eq!(part["topics"][0]["name"], "orders.created");
+    assert_eq!(part["consumerGroups"][0]["totalLag"], 1420);
+    assert!(part["partialErrors"]["schemas"].as_str().unwrap_or("").contains("403"));
+    assert!(!*consumed_records.lock().expect("lock"));
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn be_tech_05_jira_read_and_scm_structured_intake() -> Result<(), AppError> {
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    let (_, _) = call(
+        &router,
+        &alice,
+        Method::PUT,
+        "/api/policies",
+        Some(json!({ "customRedactionPatterns": ["CORP-[0-9]{4}"] })),
+    )
+    .await?;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::get};
+        let mock = AxRouter::new()
+            .route("/rest/api/2/issue/PAY-412", get(|| async {
+                axum::Json(json!({
+                    "key": "PAY-412",
+                    "fields": {
+                        "summary": "Timeout in settlement CORP-1122",
+                        "status": { "name": "In Progress" },
+                        "assignee": { "displayName": "Alice" },
+                        "priority": { "name": "High" },
+                        "updated": "2026-11-29T10:00:00Z"
+                    }
+                }))
+            }))
+            .route("/rest/api/2/search", get(|| async {
+                axum::Json(json!({
+                    "issues": [{
+                        "key": "PAY-412",
+                        "fields": {
+                            "summary": "Timeout in settlement CORP-1122",
+                            "status": { "name": "In Progress" },
+                            "assignee": { "displayName": "Alice" },
+                            "priority": { "name": "High" },
+                            "updated": "2026-11-29T10:00:00Z"
+                        }
+                    }]
+                }))
+            }))
+            .route("/rest/api/latest/projects/PAY/repos/ledger/pull-requests", get(|| async {
+                axum::Json(json!({
+                    "values": [{
+                        "id": 42,
+                        "title": "Fix retry backoff CORP-3344",
+                        "state": "OPEN",
+                        "fromRef": { "displayId": "fix/retry", "latestCommit": "deadbeef1234567" },
+                        "toRef": { "displayId": "main" },
+                        "author": { "user": { "displayName": "Bob" } },
+                        "links": { "self": [{ "href": "https://bb.internal/projects/PAY/repos/ledger/pull-requests/42" }] }
+                    }]
+                }))
+            }))
+            .route("/api/v3/repos/acme/payments/pulls", get(|| async {
+                axum::Json(json!([{
+                    "number": 99,
+                    "title": "Harden TLS CORP-5566",
+                    "state": "open",
+                    "head": { "ref": "feat/tls", "sha": "cafe1234567890" },
+                    "base": { "ref": "main" },
+                    "user": { "login": "carol" },
+                    "html_url": "https://ghes.internal/acme/payments/pull/99"
+                }]))
+            }));
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    let (_, case_res) = call(&router, &alice, Method::POST, "/api/cases", Some(json!({ "title": "Intake" }))).await?;
+    let cid = case_res["case"]["id"].as_str().unwrap_or("");
+
+    let (_, jira_conn) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/connectors",
+        Some(json!({ "kind": "jira", "label": "Jira", "baseUrl": format!("http://{addr}"), "authType": "basic", "token": "u:secret-pass" })),
+    )
+    .await?;
+    let jid = jira_conn["connector"]["id"].as_str().unwrap_or("");
+
+    let (st_jsearch, jsearch) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/connectors/{jid}/jira/search"),
+        Some(json!({ "issueKey": "PAY-412" })),
+    )
+    .await?;
+    assert_eq!(st_jsearch, StatusCode::OK);
+    assert_eq!(jsearch["issues"][0]["key"], "PAY-412");
+    assert!(!jsearch["issues"][0]["summary"].as_str().unwrap_or("").contains("CORP-1122"));
+    assert!(!jsearch.to_string().contains("secret-pass"));
+
+    let (st_jci, jci) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": jid, "runKey": "PAY-412" })),
+    )
+    .await?;
+    assert_eq!(st_jci, StatusCode::OK);
+    assert_eq!(jci["metadata"]["issueKey"], "PAY-412");
+
+    // Bitbucket & GHES direct connector rows (bypassing HTTPS-only SCM check in save_connector for localhost mock test)
+    let enc_tok = _state.db.encrypt("bb-pat-secret")?;
+    _state.db.execute(
+        "INSERT INTO pilot_connectors(id,user_id,kind,label,base_url,auth_type,token_encrypted,token_iv,token_auth_tag) VALUES(?,?,?,?,?,?,?,?,?)",
+        &[json!("bb-1"), json!(alice.id), json!("bitbucket"), json!("BB"), json!(format!("http://{addr}")), json!("bearer"), json!(enc_tok.ciphertext), json!(enc_tok.iv), json!(enc_tok.auth_tag)],
+    )?;
+    _state.db.execute(
+        "INSERT INTO pilot_connectors(id,user_id,kind,label,base_url,auth_type,token_encrypted,token_iv,token_auth_tag) VALUES(?,?,?,?,?,?,?,?,?)",
+        &[json!("gh-1"), json!(alice.id), json!("ghes"), json!("GHES"), json!(format!("http://{addr}")), json!("bearer"), json!(enc_tok.ciphertext), json!(enc_tok.iv), json!(enc_tok.auth_tag)],
+    )?;
+
+    let (st_bb, bb_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": "bb-1", "runKey": "PAY/ledger" })),
+    )
+    .await?;
+    assert_eq!(st_bb, StatusCode::OK);
+    assert_eq!(bb_res["metadata"]["prNumber"], 42);
+    assert_eq!(bb_res["metadata"]["sourceBranch"], "fix/retry");
+    assert_eq!(bb_res["metadata"]["commitSha"], "deadbeef1234567");
+
+    let (st_gh, gh_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{cid}/ci-run"),
+        Some(json!({ "connectorId": "gh-1", "runKey": "acme/payments" })),
+    )
+    .await?;
+    assert_eq!(st_gh, StatusCode::OK);
+    assert_eq!(gh_res["metadata"]["prNumber"], 99);
+    assert_eq!(gh_res["metadata"]["author"], "carol");
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn be_tech_07_mcp_pagination_is_error_stdio_gate_and_allowed_repo_roots() -> Result<(), AppError> {
+    use axum::{Router as AxRouter, response::IntoResponse, routing::post};
+    let (_state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        let mock = AxRouter::new().route(
+            "/mcp",
+            post(|axum::Json(payload): axum::Json<Value>| async move {
+                let method = payload["method"].as_str().unwrap_or("");
+                let id = payload["id"].clone();
+                match method {
+                    "initialize" => (
+                        StatusCode::OK,
+                        [("mcp-session-id", "s-1"), ("content-type", "application/json")],
+                        json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":"2025-11-25"}}).to_string(),
+                    ).into_response(),
+                    "notifications/initialized" => (StatusCode::ACCEPTED, "").into_response(),
+                    "tools/list" => {
+                        let cursor = payload["params"]["cursor"].as_str();
+                        let res = if cursor.is_none() {
+                            json!({"tools":[{"name":"tool_a","description":"A"}],"nextCursor":"page-2"})
+                        } else {
+                            json!({"tools":[{"name":"tool_b","description":"B"}]})
+                        };
+                        (StatusCode::OK, [("content-type", "application/json")], json!({"jsonrpc":"2.0","id":id,"result":res}).to_string()).into_response()
+                    }
+                    "tools/call" => (
+                        StatusCode::OK,
+                        [("content-type", "application/json")],
+                        json!({
+                            "jsonrpc":"2.0",
+                            "id":id,
+                            "result":{
+                                "isError": true,
+                                "content":[{"type":"text","text":"Failed with Bearer secret-abc"}],
+                                "structuredContent":{"code":"E_FAIL","secret":"Bearer tok-xyz"}
+                            }
+                        }).to_string(),
+                    ).into_response(),
+                    _ => (StatusCode::BAD_REQUEST, "{}").into_response(),
+                }
+            }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+
+    // stdio transport blocked by default
+    let (st_stdio, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/mcp",
+        Some(json!({ "label": "Stdio", "transport": "stdio", "target": "C:/Windows/System32/cmd.exe" })),
+    )
+    .await?;
+    assert_eq!(st_stdio, StatusCode::FORBIDDEN);
+
+    let (_, saved) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/mcp",
+        Some(json!({ "label": "Paginated MCP", "transport": "http", "target": format!("http://{addr}/mcp") })),
+    )
+    .await?;
+    let mid = saved["server"]["id"].as_str().unwrap_or("");
+    let (st_probe, probe_res) = call(&router, &alice, Method::POST, &format!("/api/mcp/{mid}/probe"), Some(json!({}))).await?;
+    assert_eq!(st_probe, StatusCode::OK);
+    assert_eq!(probe_res["pages"], 2);
+    assert_eq!(probe_res["tools"].as_array().map(|a| a.len()), Some(2));
+
+    let (st_call, call_res) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/call"),
+        Some(json!({ "tool": "tool_b", "confirmed": true })),
+    )
+    .await?;
+    assert_eq!(st_call, StatusCode::OK);
+    assert_eq!(call_res["isError"], true);
+    assert!(call_res["output"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
+    assert!(call_res["structuredContent"]["secret"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
+
+    // allowedRepoRoots policy enforcement
+    let allowed_parent = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;
+    let allowed_repo = allowed_parent.path().join("repo-ok");
+    std::fs::create_dir_all(&allowed_repo).ok();
+    std::process::Command::new("git").args(["init"]).current_dir(&allowed_repo).output().ok();
+    std::process::Command::new("git").args(["config", "user.email", "t@example.com"]).current_dir(&allowed_repo).output().ok();
+    std::process::Command::new("git").args(["config", "user.name", "Tester"]).current_dir(&allowed_repo).output().ok();
+    std::fs::write(allowed_repo.join("a.txt"), "hi\n").ok();
+    std::process::Command::new("git").args(["add", "."]).current_dir(&allowed_repo).output().ok();
+    std::process::Command::new("git").args(["commit", "-m", "init"]).current_dir(&allowed_repo).output().ok();
+
+    let outside_dir = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;
+    let (st_pol, _) = call(
+        &router,
+        &alice,
+        Method::PUT,
+        "/api/policies",
+        Some(json!({ "allowedRepoRoots": [allowed_parent.path().to_string_lossy()] })),
+    )
+    .await?;
+    assert_eq!(st_pol, StatusCode::OK);
+
+    let (st_outside, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/inspect",
+        Some(json!({ "repoPath": outside_dir.path().to_string_lossy() })),
+    )
+    .await?;
+    assert_eq!(st_outside, StatusCode::FORBIDDEN);
+
+    let (st_inside, _) = call(
+        &router,
+        &alice,
+        Method::POST,
+        "/api/workspace/git/inspect",
+        Some(json!({ "repoPath": allowed_repo.to_string_lossy() })),
+    )
+    .await?;
+    assert_eq!(st_inside, StatusCode::OK);
+
+    server.abort();
+    Ok(())
+}

@@ -1,4 +1,4 @@
-use crate::{ApiResult, AppError, AppState, User, ai::context::redact};
+use crate::{ApiResult, AppError, AppState, User};
 use axum::{
     Extension, Json,
     extract::{Path, State},
@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 fn sanitize_connector(row: &Value) -> Value {
+    let config_json: Value = serde_json::from_str(row["config_json"].as_str().unwrap_or("{}"))
+        .unwrap_or_else(|_| json!({}));
     json!({
         "id": row["id"],
         "kind": row["kind"],
@@ -18,13 +20,14 @@ fn sanitize_connector(row: &Value) -> Value {
         "enabled": row["enabled"].as_i64().unwrap_or(1) != 0,
         "hasToken": !row["token_encrypted"].as_str().unwrap_or("").is_empty(),
         "hasCa": !row["ghes_ca_pem"].as_str().unwrap_or("").is_empty(),
+        "configJson": config_json,
         "lastStatus": row["last_status"],
         "lastVersion": row["last_version"],
         "lastCheckedAt": row["last_checked_at"],
     })
 }
 
-fn http_client_for(row: &Value) -> Result<reqwest::Client, AppError> {
+pub(crate) fn http_client_for(row: &Value) -> Result<reqwest::Client, AppError> {
     let insecure = row["insecure_tls"].as_i64().unwrap_or(0) != 0;
     let ca = row["ghes_ca_pem"].as_str().unwrap_or("");
     if ca.trim().is_empty() {
@@ -34,7 +37,7 @@ fn http_client_for(row: &Value) -> Result<reqwest::Client, AppError> {
     }
 }
 
-fn apply_auth(req: reqwest::RequestBuilder, auth_type: &str, token: &str) -> reqwest::RequestBuilder {
+pub(crate) fn apply_auth(req: reqwest::RequestBuilder, auth_type: &str, token: &str) -> reqwest::RequestBuilder {
     if auth_type == "basic" {
         req.header("Authorization", format!("Basic {}", STANDARD.encode(token)))
     } else {
@@ -42,8 +45,14 @@ fn apply_auth(req: reqwest::RequestBuilder, auth_type: &str, token: &str) -> req
     }
 }
 
-fn encode_segment(value: &str) -> String {
-    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+const PATH_SEGMENT_SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+
+pub(crate) fn encode_segment(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, PATH_SEGMENT_SET).to_string()
 }
 
 pub async fn list_connectors(
@@ -123,16 +132,22 @@ pub async fn save_connector(
     if let Some(pem) = ca {
         crate::tls_client(insecure != 0, pem)?;
     }
+    let validated_config = match kind {
+        "checkmarx" => Some(super::checkmarx::validate_config(&body)?),
+        "confluent" => Some(super::confluent::validate_config(&body)?),
+        _ => body.get("configJson").filter(|v| v.is_object()).cloned(),
+    };
 
     let connector_id = if id.is_empty() {
         if token.is_empty() {
             return Err(AppError::bad_request("Authentication token is required."));
         }
+        let config_str = validated_config.unwrap_or_else(|| json!({})).to_string();
         let enc = state.db.encrypt(token)?;
         let new_id = Uuid::new_v4().to_string();
         let inserted = state.db.execute(
-            "INSERT INTO pilot_connectors(id,user_id,kind,label,base_url,auth_type,token_encrypted,token_iv,token_auth_tag,insecure_tls,ghes_ca_pem)
-             SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ? != 'ghes' OR NOT EXISTS
+            "INSERT INTO pilot_connectors(id,user_id,kind,label,base_url,auth_type,token_encrypted,token_iv,token_auth_tag,insecure_tls,ghes_ca_pem,config_json)
+             SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ? != 'ghes' OR NOT EXISTS
              (SELECT 1 FROM pilot_connectors WHERE user_id=? AND kind='ghes' AND enabled=1)",
             &[
                 json!(new_id),
@@ -146,6 +161,7 @@ pub async fn save_connector(
                 json!(enc.auth_tag),
                 json!(insecure),
                 json!(ca.unwrap_or("")),
+                json!(config_str),
                 json!(kind),
                 json!(user.id),
             ],
@@ -177,6 +193,11 @@ pub async fn save_connector(
             ));
         }
         let ca = ca.unwrap_or_else(|| existing["ghes_ca_pem"].as_str().unwrap_or(""));
+        let config_str = if body.get("configJson").is_some() {
+            validated_config.unwrap_or_else(|| json!({})).to_string()
+        } else {
+            existing["config_json"].as_str().unwrap_or("{}").to_owned()
+        };
         let (ct, iv, tag) = if token.is_empty() {
             (
                 existing["token_encrypted"]
@@ -191,7 +212,7 @@ pub async fn save_connector(
             (enc.ciphertext, enc.iv, enc.auth_tag)
         };
         state.db.execute(
-            "UPDATE pilot_connectors SET kind=?,label=?,base_url=?,auth_type=?,token_encrypted=?,token_iv=?,token_auth_tag=?,insecure_tls=?,ghes_ca_pem=?,
+            "UPDATE pilot_connectors SET kind=?,label=?,base_url=?,auth_type=?,token_encrypted=?,token_iv=?,token_auth_tag=?,insecure_tls=?,ghes_ca_pem=?,config_json=?,
              last_status=CASE WHEN kind IN ('ghes','bitbucket') THEN 'untested' ELSE last_status END,
              last_version=CASE WHEN kind IN ('ghes','bitbucket') THEN '' ELSE last_version END,
              last_checked_at=CASE WHEN kind IN ('ghes','bitbucket') THEN NULL ELSE last_checked_at END,
@@ -206,6 +227,7 @@ pub async fn save_connector(
                 json!(tag),
                 json!(insecure),
                 json!(ca),
+                json!(config_str),
                 json!(id),
                 json!(user.id),
             ],
@@ -319,19 +341,42 @@ pub async fn test_connector(
         row["token_auth_tag"].as_str().unwrap_or(""),
     )?;
     let kind = row["kind"].as_str().unwrap_or("");
-    let base = row["base_url"].as_str().unwrap_or("");
+    let base = crate::integrations::check_outbound_dns(row["base_url"].as_str().unwrap_or("")).await?;
     let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
     let client = http_client_for(&row)?;
-    let probe_path = match kind {
-        "bamboo" => "/rest/api/latest/server",
-        "sonarqube" => "/api/system/status",
-        "jira" => "/rest/api/2/serverInfo",
-        "checkmarx" => "/api/scans?limit=1",
-        "confluent" => "/topics",
-        _ => return Err(AppError::bad_request("Unknown connector.")),
+    let cfg: Value = serde_json::from_str(row["config_json"].as_str().unwrap_or("{}"))
+        .unwrap_or_else(|_| json!({}));
+    let resp = if kind == "checkmarx" {
+        super::checkmarx::probe_checkmarx(&client, &base, &cfg, &token, auth_type).await
+    } else if kind == "confluent" {
+        let cluster_id = cfg["clusterId"].as_str().unwrap_or("").trim();
+        let primary = if cluster_id.is_empty() {
+            format!("{base}/topics")
+        } else {
+            format!(
+                "{base}/kafka/v3/clusters/{}/topics",
+                encode_segment(cluster_id)
+            )
+        };
+        let r = apply_auth(client.get(&primary), auth_type, &token).send().await;
+        match r {
+            Ok(resp) if !cluster_id.is_empty() && resp.status().as_u16() == 404 => {
+                apply_auth(client.get(format!("{base}/topics")), auth_type, &token)
+                    .send()
+                    .await
+            }
+            other => other,
+        }
+    } else {
+        let probe_path = match kind {
+            "bamboo" => "/rest/api/latest/server",
+            "sonarqube" => "/api/system/status",
+            "jira" => "/rest/api/2/serverInfo",
+            _ => return Err(AppError::bad_request("Unknown connector.")),
+        };
+        let url = format!("{base}{probe_path}");
+        apply_auth(client.get(&url), auth_type, &token).send().await
     };
-    let url = format!("{base}{probe_path}");
-    let resp = apply_auth(client.get(&url), auth_type, &token).send().await;
     let (status_label, version, detail) = match resp {
         Ok(r) if r.status().is_success() => {
             let ghes_ver = r
@@ -466,10 +511,10 @@ pub async fn fetch_ci_run(
     Path(case_id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    let _ = state
+    let case_row = state
         .db
         .one(
-            "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
+            "SELECT * FROM evidence_cases WHERE id=? AND user_id=?",
             &[json!(case_id), json!(user.id)],
         )?
         .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
@@ -507,8 +552,55 @@ pub async fn fetch_ci_run(
         row["token_iv"].as_str().unwrap_or(""),
         row["token_auth_tag"].as_str().unwrap_or(""),
     )?;
-    let base = row["base_url"].as_str().unwrap_or("");
     let kind = row["kind"].as_str().unwrap_or("");
+    if kind == "checkmarx" {
+        let res = super::checkmarx::fetch_checkmarx_evidence(
+            &state,
+            &user.id,
+            &case_row,
+            &row,
+            key,
+            &token,
+        )
+        .await?;
+        return Ok(Json(res));
+    }
+    if kind == "jira" {
+        let (url, issues) = super::jira_scm::fetch_jira_issue_or_search(
+            &state,
+            &user.id,
+            &row,
+            &token,
+            Some(key),
+            None,
+        )
+        .await?;
+        let (formatted, mut meta) = super::jira_scm::format_jira_evidence(&issues, key);
+        meta["connectorId"] = json!(connector_id);
+        let content = super::policies::redact_for_user(&state, &user.id, &formatted);
+        let redaction_status = if content != formatted { "redacted" } else { "clean" };
+        let item_id = Uuid::new_v4().to_string();
+        state.db.execute(
+            "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)",
+            &[
+                json!(item_id),
+                json!(case_id),
+                json!(user.id),
+                json!("ci_run"),
+                json!(url),
+                json!(chrono::Utc::now().to_rfc3339()),
+                json!(redaction_status),
+                json!(content),
+                json!(meta.to_string()),
+            ],
+        )?;
+        return Ok(Json(
+            json!({ "itemId": item_id, "sourceUrl": url, "metadata": meta }),
+        ));
+    }
+
+    let base =
+        crate::integrations::check_outbound_dns(row["base_url"].as_str().unwrap_or("")).await?;
     let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
     let client = http_client_for(&row)?;
 
@@ -522,36 +614,61 @@ pub async fn fetch_ci_run(
             encode_segment(key)
         ),
         "bitbucket" => {
-            let mut parts = key.split('/');
-            let proj = parts.next().unwrap_or("");
-            let slug = parts.next().unwrap_or("");
-            if proj.is_empty() || slug.is_empty() || parts.next().is_some() {
-                return Err(AppError::bad_request(
-                    "Bitbucket target format must be PROJECT/repo.",
-                ));
+            let parts: Vec<&str> = key.split('/').collect();
+            match parts.as_slice() {
+                [proj, slug] if !proj.is_empty() && !slug.is_empty() => format!(
+                    "{base}/rest/api/latest/projects/{}/repos/{}/pull-requests?state=OPEN&limit=10",
+                    encode_segment(proj),
+                    encode_segment(slug)
+                ),
+                [proj, slug, pr_id]
+                    if !proj.is_empty()
+                        && !slug.is_empty()
+                        && !pr_id.is_empty()
+                        && pr_id.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    format!(
+                        "{base}/rest/api/latest/projects/{}/repos/{}/pull-requests/{}",
+                        encode_segment(proj),
+                        encode_segment(slug),
+                        encode_segment(pr_id)
+                    )
+                }
+                _ => {
+                    return Err(AppError::bad_request(
+                        "Bitbucket target format must be PROJECT/repo or PROJECT/repo/prNumber.",
+                    ));
+                }
             }
-            format!(
-                "{base}/rest/api/latest/projects/{}/repos/{}/pull-requests?state=OPEN&limit=10",
-                encode_segment(proj),
-                encode_segment(slug)
-            )
         }
         "ghes" => {
-            let mut parts = key.split('/');
-            let owner = parts.next().unwrap_or("");
-            let repo = parts.next().unwrap_or("");
-            if owner.is_empty() || repo.is_empty() || parts.next().is_some() {
-                return Err(AppError::bad_request(
-                    "GHES target format must be owner/repo.",
-                ));
+            let parts: Vec<&str> = key.split('/').collect();
+            match parts.as_slice() {
+                [owner, repo] if !owner.is_empty() && !repo.is_empty() => format!(
+                    "{base}/api/v3/repos/{}/{}/pulls?state=open&per_page=10",
+                    encode_segment(owner),
+                    encode_segment(repo)
+                ),
+                [owner, repo, pr_num]
+                    if !owner.is_empty()
+                        && !repo.is_empty()
+                        && !pr_num.is_empty()
+                        && pr_num.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    format!(
+                        "{base}/api/v3/repos/{}/{}/pulls/{}",
+                        encode_segment(owner),
+                        encode_segment(repo),
+                        encode_segment(pr_num)
+                    )
+                }
+                _ => {
+                    return Err(AppError::bad_request(
+                        "GHES target format must be owner/repo or owner/repo/prNumber.",
+                    ));
+                }
             }
-            format!(
-                "{base}/api/v3/repos/{}/{}/pulls?state=open&per_page=10",
-                encode_segment(owner),
-                encode_segment(repo)
-            )
         }
-        "checkmarx" => format!("{base}/api/results?scan-id={}&limit=25", encode_segment(key)),
         "confluent" => format!("{base}/topics/{}", encode_segment(key)),
         _ => {
             return Err(AppError::bad_request(
@@ -579,13 +696,15 @@ pub async fn fetch_ci_run(
     let (formatted, mut meta) = match kind {
         "bamboo" => format_bamboo_summary(&parsed, key),
         "sonarqube" => format_sonarqube_summary(&parsed, key),
+        "bitbucket" | "ghes" => super::jira_scm::format_scm_summary(kind, &base, key, &parsed),
         _ => (
             text.chars().take(16_000).collect::<String>(),
             json!({ "kind": kind, "runKey": key }),
         ),
     };
     meta["connectorId"] = json!(connector_id);
-    let content = redact(&formatted);
+    let content = super::policies::redact_for_user(&state, &user.id, &formatted);
+    let redaction_status = if content != formatted { "redacted" } else { "clean" };
     let item_id = Uuid::new_v4().to_string();
     state.db.execute(
         "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -596,7 +715,7 @@ pub async fn fetch_ci_run(
             json!("ci_run"),
             json!(url),
             json!(chrono::Utc::now().to_rfc3339()),
-            json!("redacted"),
+            json!(redaction_status),
             json!(content),
             json!(meta.to_string()),
         ],
@@ -611,37 +730,76 @@ pub async fn confluent_metadata(
     Extension(user): Extension<User>,
     Path(connector_id): Path<String>,
 ) -> ApiResult {
+    let result = super::confluent::fetch_metadata(&state, &user.id, &connector_id).await?;
+    Ok(Json(result))
+}
+
+pub async fn jira_search(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Path(connector_id): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult {
     let row = state
         .db
         .one(
-            "SELECT * FROM pilot_connectors WHERE id=? AND user_id=? AND kind='confluent'",
+            "SELECT * FROM pilot_connectors WHERE id=? AND user_id=? AND kind='jira'",
             &[json!(connector_id), json!(user.id)],
         )?
-        .ok_or_else(|| AppError::not_found("Confluent connector not found."))?;
+        .ok_or_else(|| AppError::not_found("Jira connector not found."))?;
     if row["enabled"].as_i64().unwrap_or(1) == 0 {
-        return Err(AppError::bad_request("Confluent connector is disabled."));
+        return Err(AppError::bad_request("Jira connector is disabled."));
     }
     let token = state.db.decrypt(
         row["token_encrypted"].as_str().unwrap_or(""),
         row["token_iv"].as_str().unwrap_or(""),
         row["token_auth_tag"].as_str().unwrap_or(""),
     )?;
-    let base = row["base_url"].as_str().unwrap_or("");
-    let auth_type = row["auth_type"].as_str().unwrap_or("bearer");
-    let client = http_client_for(&row)?;
-    let resp = apply_auth(client.get(format!("{base}/topics")), auth_type, &token)
-        .send()
-        .await
-        .map_err(|_| AppError::bad_request("Failed to fetch Confluent topic metadata."))?;
-    if !resp.status().is_success() {
-        return Err(AppError::bad_request(format!(
-            "Confluent returned HTTP {}.",
-            resp.status()
-        )));
+    let issue_key = body.get("issueKey").and_then(Value::as_str);
+    let jql = body.get("jql").and_then(Value::as_str);
+    let (_, issues) = super::jira_scm::fetch_jira_issue_or_search(
+        &state,
+        &user.id,
+        &row,
+        &token,
+        issue_key,
+        jql,
+    )
+    .await?;
+    Ok(Json(json!({ "issues": issues })))
+}
+
+pub async fn jira_get_issue(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Path((connector_id, key)): Path<(String, String)>,
+) -> ApiResult {
+    let row = state
+        .db
+        .one(
+            "SELECT * FROM pilot_connectors WHERE id=? AND user_id=? AND kind='jira'",
+            &[json!(connector_id), json!(user.id)],
+        )?
+        .ok_or_else(|| AppError::not_found("Jira connector not found."))?;
+    if row["enabled"].as_i64().unwrap_or(1) == 0 {
+        return Err(AppError::bad_request("Jira connector is disabled."));
     }
-    let text = crate::body_limited(resp, 2_000_000).await?;
-    let topics: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!([]));
-    Ok(Json(json!({ "topics": topics })))
+    let token = state.db.decrypt(
+        row["token_encrypted"].as_str().unwrap_or(""),
+        row["token_iv"].as_str().unwrap_or(""),
+        row["token_auth_tag"].as_str().unwrap_or(""),
+    )?;
+    let (_, issues) = super::jira_scm::fetch_jira_issue_or_search(
+        &state,
+        &user.id,
+        &row,
+        &token,
+        Some(&key),
+        None,
+    )
+    .await?;
+    let issue = issues.first().cloned().unwrap_or(Value::Null);
+    Ok(Json(json!({ "issue": issue, "issues": issues })))
 }
 
 pub async fn list_jira_drafts(
@@ -692,6 +850,8 @@ pub async fn save_jira_draft(
         .cloned()
         .unwrap_or_else(|| json!([]));
     let id = body.get("id").and_then(Value::as_str).unwrap_or("").trim();
+    let draft_body_redacted = super::policies::redact_for_user(&state, &user.id, draft_body);
+    let ac_redacted = super::policies::redact_for_user(&state, &user.id, ac);
     let draft_id = if id.is_empty() {
         let new_id = Uuid::new_v4().to_string();
         state.db.execute(
@@ -702,8 +862,8 @@ pub async fn save_jira_draft(
                 json!(user.id),
                 json!(project_key),
                 json!(summary),
-                json!(redact(draft_body)),
-                json!(redact(ac)),
+                json!(draft_body_redacted),
+                json!(ac_redacted),
                 json!(links.to_string()),
                 json!(Uuid::new_v4().to_string()),
             ],
@@ -715,8 +875,8 @@ pub async fn save_jira_draft(
             &[
                 json!(project_key),
                 json!(summary),
-                json!(redact(draft_body)),
-                json!(redact(ac)),
+                json!(draft_body_redacted),
+                json!(ac_redacted),
                 json!(links.to_string()),
                 json!(id),
                 json!(case_id),
@@ -793,7 +953,7 @@ pub async fn submit_jira_draft(
     });
     let url = format!(
         "{}/rest/api/2/issue",
-        conn["base_url"].as_str().unwrap_or("")
+        crate::integrations::check_outbound_dns(conn["base_url"].as_str().unwrap_or("")).await?
     );
     let auth_type = conn["auth_type"].as_str().unwrap_or("bearer");
     let client = http_client_for(&conn)?;

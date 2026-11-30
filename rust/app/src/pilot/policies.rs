@@ -32,11 +32,16 @@ pub fn load_policy(state: &AppState, user_id: &str) -> Result<Value, AppError> {
             row["allowed_test_commands"].as_str().unwrap_or("[]"),
         )
         .unwrap_or_else(|_| json!([]));
+        let repo_roots: Value = serde_json::from_str(
+            row["allowed_repo_roots"].as_str().unwrap_or("[]"),
+        )
+        .unwrap_or_else(|_| json!([]));
         return Ok(json!({
             "allowedNonprodEnvs": envs,
             "customRedactionPatterns": patterns,
             "maxAiPayloadChars": row["max_ai_payload_chars"].as_i64().unwrap_or(32_000),
             "allowedTestCommands": commands,
+            "allowedRepoRoots": repo_roots,
         }));
     }
     Ok(json!({
@@ -44,7 +49,84 @@ pub fn load_policy(state: &AppState, user_id: &str) -> Result<Value, AppError> {
         "customRedactionPatterns": [],
         "maxAiPayloadChars": 32_000,
         "allowedTestCommands": [],
+        "allowedRepoRoots": [],
     }))
+}
+
+fn normalize_policy_path(raw: &str) -> std::path::PathBuf {
+    let trimmed = raw.trim();
+    let candidate = std::path::Path::new(trimmed);
+    let resolved = if candidate.exists() {
+        candidate.canonicalize().unwrap_or_else(|_| candidate.to_path_buf())
+    } else {
+        let mut out = std::path::PathBuf::new();
+        for comp in candidate.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        out
+    };
+    let text = resolved.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(stripped) = text.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(stripped);
+        }
+    }
+    std::path::PathBuf::from(text.into_owned())
+}
+
+fn path_within_root(target: &std::path::Path, root: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        let norm = |p: &std::path::Path| -> Vec<String> {
+            p.components()
+                .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+                .collect()
+        };
+        let t_parts = norm(target);
+        let r_parts = norm(root);
+        !r_parts.is_empty() && t_parts.len() >= r_parts.len() && t_parts[..r_parts.len()] == r_parts[..]
+    }
+    #[cfg(not(windows))]
+    {
+        target.starts_with(root)
+    }
+}
+
+pub fn check_repo_root_allowed(
+    state: &AppState,
+    user_id: &str,
+    raw_path: &str,
+) -> Result<(), AppError> {
+    let policy = load_policy(state, user_id)?;
+    let Some(roots) = policy["allowedRepoRoots"].as_array() else {
+        return Ok(());
+    };
+    let configured: Vec<&str> = roots
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if configured.is_empty() {
+        return Ok(());
+    }
+    let target = normalize_policy_path(raw_path);
+    let allowed = configured
+        .iter()
+        .any(|root| path_within_root(&target, &normalize_policy_path(root)));
+    if !allowed {
+        return Err(AppError::forbidden(
+            "Repository path is outside configured allowedRepoRoots policy.",
+        ));
+    }
+    Ok(())
 }
 
 pub struct UserRedactor {
@@ -183,14 +265,41 @@ pub async fn save_policies(
         })
         .unwrap_or_default();
 
+    let repo_roots: Vec<String> = body
+        .get("allowedRepoRoots")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .take(20)
+                .collect()
+        })
+        .unwrap_or_default();
+    for root in &repo_roots {
+        let p = std::path::Path::new(root);
+        if root.len() > 400
+            || root.contains(['\0', '\r', '\n'])
+            || !p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(AppError::bad_request(format!(
+                "Invalid allowedRepoRoots path: {root}"
+            )));
+        }
+    }
+
     state.db.execute(
-        "INSERT INTO user_policies(user_id,allowed_nonprod_envs,custom_redaction_patterns,max_ai_payload_chars,allowed_test_commands,updated_at)
-         VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)
+        "INSERT INTO user_policies(user_id,allowed_nonprod_envs,custom_redaction_patterns,max_ai_payload_chars,allowed_test_commands,allowed_repo_roots,updated_at)
+         VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP)
          ON CONFLICT(user_id) DO UPDATE SET
            allowed_nonprod_envs=excluded.allowed_nonprod_envs,
            custom_redaction_patterns=excluded.custom_redaction_patterns,
            max_ai_payload_chars=excluded.max_ai_payload_chars,
            allowed_test_commands=excluded.allowed_test_commands,
+           allowed_repo_roots=excluded.allowed_repo_roots,
            updated_at=CURRENT_TIMESTAMP",
         &[
             json!(user.id),
@@ -198,6 +307,7 @@ pub async fn save_policies(
             json!(json!(patterns).to_string()),
             json!(max_chars),
             json!(json!(commands).to_string()),
+            json!(json!(repo_roots).to_string()),
         ],
     )?;
     let saved = load_policy(&state, &user.id)?;

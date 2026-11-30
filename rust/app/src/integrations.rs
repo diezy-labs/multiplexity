@@ -48,6 +48,55 @@ fn param<'a>(q: &'a HashMap<String, String>, key: &str) -> &'a str {
 fn bad(message: &str) -> AppError {
     AppError::bad_request(message)
 }
+fn is_blocked_v4(v4: std::net::Ipv4Addr) -> bool {
+    let o = v4.octets();
+    v4.is_unspecified()
+        || o[0] == 0
+        || v4.is_link_local()
+        || (o[0] == 100 && (o[1] & 0b1100_0000) == 64)
+        || v4.is_multicast()
+        || v4.is_broadcast()
+}
+
+pub fn is_blocked_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_blocked_v4(v4),
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_blocked_v4(mapped);
+            }
+            let seg = v6.segments();
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg[0] & 0xffc0) == 0xfe80
+                || (seg[0] == 0xfd00 && seg[1] == 0x0ec2)
+        }
+    }
+}
+
+pub fn validate_resolved_ips(resolved: &[std::net::IpAddr]) -> Result<(), AppError> {
+    if resolved.iter().any(|ip| is_blocked_ip(*ip)) {
+        return Err(bad("Target host resolves to a restricted network address."));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+static TEST_DNS_OVERRIDES: std::sync::OnceLock<Mutex<HashMap<String, Vec<std::net::IpAddr>>>> =
+    std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn set_test_dns_override(host: &str, ips: Vec<std::net::IpAddr>) {
+    let map = TEST_DNS_OVERRIDES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        if ips.is_empty() {
+            guard.remove(&host.to_ascii_lowercase());
+        } else {
+            guard.insert(host.to_ascii_lowercase(), ips);
+        }
+    }
+}
+
 pub fn valid_url(raw: &str) -> Result<String, AppError> {
     if raw.len() > 500 {
         return Err(bad("Invalid URL."));
@@ -67,7 +116,39 @@ pub fn valid_url(raw: &str) -> Result<String, AppError> {
     {
         return Err(bad("Invalid URL."));
     }
+    match parsed.host() {
+        Some(url::Host::Ipv4(v4)) if is_blocked_ip(std::net::IpAddr::V4(v4)) => {
+            return Err(bad("Invalid URL."));
+        }
+        Some(url::Host::Ipv6(v6)) if is_blocked_ip(std::net::IpAddr::V6(v6)) => {
+            return Err(bad("Invalid URL."));
+        }
+        _ => {}
+    }
     Ok(parsed.to_string().trim_end_matches('/').to_string())
+}
+
+pub async fn check_outbound_dns(raw: &str) -> Result<String, AppError> {
+    let normalized = valid_url(raw)?;
+    let parsed = url::Url::parse(&normalized).map_err(|_| bad("Invalid URL."))?;
+    if let Some(url::Host::Domain(domain)) = parsed.host() {
+        #[cfg(test)]
+        {
+            if let Some(map) = TEST_DNS_OVERRIDES.get()
+                && let Ok(guard) = map.lock()
+                && let Some(ips) = guard.get(&domain.to_ascii_lowercase())
+            {
+                validate_resolved_ips(ips)?;
+                return Ok(normalized);
+            }
+        }
+        let port = parsed.port_or_known_default().unwrap_or(443);
+        if let Ok(addrs) = tokio::net::lookup_host((domain, port)).await {
+            let ips: Vec<std::net::IpAddr> = addrs.map(|a| a.ip()).collect();
+            validate_resolved_ips(&ips)?;
+        }
+    }
+    Ok(normalized)
 }
 fn safe_name(value: &str) -> bool {
     !value.is_empty()
@@ -142,7 +223,7 @@ async fn remote_json_ca(
         crate::tls_client(insecure, ca_pem)?
     };
     let mut request = client
-        .request(method, format!("{}{}", valid_url(base)?, endpoint))
+        .request(method, format!("{}{}", check_outbound_dns(base).await?, endpoint))
         .header("Accept", "application/json");
     if !token.is_empty() {
         request = request.header(

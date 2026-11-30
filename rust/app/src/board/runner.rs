@@ -26,7 +26,7 @@ fn resolve_role_connection(
         return Ok(conn);
     }
     let provider_id = text(role, "provider");
-    settings::connection(state, provider_id)
+    settings::connection(state, user_id, provider_id)
 }
 
 fn build_handoff_prompt(

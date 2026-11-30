@@ -1,6 +1,9 @@
 pub mod cases;
+pub mod checkmarx;
+pub mod confluent;
 pub mod connectors;
 pub mod git_apply;
+pub mod jira_scm;
 pub mod mcp;
 pub mod ops;
 pub mod policies;
@@ -48,6 +51,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/connectors/{id}/confluent-metadata",
             get(connectors::confluent_metadata),
+        )
+        .route(
+            "/api/connectors/{id}/jira/search",
+            post(connectors::jira_search),
+        )
+        .route(
+            "/api/connectors/{id}/jira/issue/{key}",
+            get(connectors::jira_get_issue),
         )
         .route(
             "/api/connectors/{id}",

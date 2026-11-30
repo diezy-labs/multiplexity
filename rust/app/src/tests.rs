@@ -633,3 +633,21 @@ async fn ai_projects_conversations_pin_and_fork_flow() -> Result<(), AppError> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn spa_routes_return_200_index_while_missing_api_returns_404() -> Result<(), AppError> {
+    let (state, directory) = fixture()?;
+    let frontend_dir = directory.path().join("frontend");
+    std::fs::create_dir_all(&frontend_dir).map_err(|_| AppError::internal("mkdir failed"))?;
+    std::fs::write(frontend_dir.join("index.html"), "<!doctype html><div id='root'></div>")
+        .map_err(|_| AppError::internal("write index failed"))?;
+    let app = router(state, frontend_dir);
+
+    for route in ["/login", "/library?app=mcp", "/code-review", "/settings"] {
+        let resp = request(&app, Method::GET, route, "", Value::Null).await;
+        assert_eq!(resp.status(), StatusCode::OK, "SPA route {route} should return 200");
+    }
+    let api_miss = request(&app, Method::GET, "/api/does-not-exist", "", Value::Null).await;
+    assert_eq!(api_miss.status(), StatusCode::NOT_FOUND);
+    Ok(())
+}

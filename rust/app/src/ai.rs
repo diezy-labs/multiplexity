@@ -186,13 +186,21 @@ pub(crate) fn review_stream(
         .into_response())
 }
 
-async fn get_settings(State(state): State<AppState>) -> ApiResult {
-    Ok(Json(settings::public(&state).await?))
+async fn get_settings(State(state): State<AppState>, Extension(user): Extension<User>) -> ApiResult {
+    Ok(Json(settings::public(&state, &user.id).await?))
 }
-async fn save_settings(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
-    settings::save(&state, body).await
+async fn save_settings(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    settings::save(&state, &user.id, body).await
 }
-async fn delete_settings(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
+async fn delete_settings(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
     let provider = text(&body, "provider");
     if !settings::PROVIDERS.contains(&provider) {
         return Err(AppError::bad_request("Invalid provider."));
@@ -200,11 +208,16 @@ async fn delete_settings(State(state): State<AppState>, Json(body): Json<Value>)
     state.db.with_connection(|db| {
         let failure = |_| AppError::internal("Unable to remove provider.");
         let tx = db.transaction().map_err(failure)?;
-        tx.execute("DELETE FROM ai_connections WHERE provider=?", [provider]).map_err(failure)?;
         tx.execute(
-            "UPDATE ai_settings SET provider='',model='',api_key_encrypted='',api_key_iv='',api_key_auth_tag='' WHERE id='default' AND provider=?",
-            [provider],
-        ).map_err(failure)?;
+            "DELETE FROM ai_connections_v2 WHERE user_id=? AND provider=?",
+            [&user.id, provider],
+        )
+        .map_err(failure)?;
+        tx.execute(
+            "UPDATE ai_settings_v2 SET provider='',model='' WHERE user_id=? AND provider=?",
+            [&user.id, provider],
+        )
+        .map_err(failure)?;
         tx.commit().map_err(failure)
     })?;
     Ok(Json(json!({"success":true})))
@@ -225,12 +238,16 @@ async fn detect(Json(body): Json<Value>) -> ApiResult {
         json!({"available":executable.is_some(),"executable":executable.map(|p|p.to_string_lossy().into_owned()).unwrap_or_default()}),
     ))
 }
-async fn connect(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
+async fn connect(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
     let provider = text(&body, "provider");
     if !settings::is_cli(provider) {
         return Err(AppError::bad_request("Invalid CLI provider."));
     }
-    let connection = settings::connection(&state, provider)?;
+    let connection = settings::connection(&state, &user.id, provider)?;
     let path = body
         .get("cliPath")
         .and_then(Value::as_str)
@@ -277,20 +294,28 @@ async fn connect(State(state): State<AppState>, Json(body): Json<Value>) -> ApiR
         json!({"message":"Complete login in the official CLI terminal, then reload models."}),
     ))
 }
-async fn probe_settings(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
-    let draft = settings::draft(&state, &body).await?;
+async fn probe_settings(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let draft = settings::draft(&state, &user.id, &body).await?;
     Ok(Json(json!(probe_connection(&draft).await?)))
 }
 
-async fn toggle_settings(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
+async fn toggle_settings(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
     let provider = text(&body, "provider");
     let enabled = body["enabled"]
         .as_bool()
         .filter(|_| settings::PROVIDERS.contains(&provider))
         .ok_or_else(|| AppError::bad_request("Invalid provider or status."))?;
     let updated = state.db.execute(
-        "UPDATE ai_connections SET profile_json=json_set(profile_json,'$.enabled',json(?)) WHERE provider=?",
-        &[json!(enabled.to_string()),json!(provider)],
+        "UPDATE ai_connections_v2 SET profile_json=json_set(profile_json,'$.enabled',json(?)) WHERE user_id=? AND provider=?",
+        &[json!(enabled.to_string()), json!(user.id), json!(provider)],
     )?;
     if updated == 0 {
         return Err(AppError::not_found("Provider has not been saved yet."));
@@ -300,10 +325,11 @@ async fn toggle_settings(State(state): State<AppState>, Json(body): Json<Value>)
 
 async fn models(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let provider = query.get("provider").map(String::as_str).unwrap_or("");
-    let connection = settings::connection(&state, provider)?;
+    let connection = settings::connection(&state, &user.id, provider)?;
     if !connection.profile.enabled {
         return Err(AppError::bad_request(
             "Provider is disabled in AI Providers.",
@@ -437,12 +463,24 @@ async fn update_project(
     Ok(Json(json!({ "project": updated })))
 }
 
+fn clean_display_path(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return stripped.to_owned();
+        }
+    }
+    raw.into_owned()
+}
+
 fn local_allowed_roots(state: &AppState, user_id: &str) -> Result<(Vec<std::path::PathBuf>, Vec<Value>), AppError> {
     let mut allowed = Vec::new();
     let mut quick_roots = Vec::new();
     let ws = crate::core::workspace_root(state, user_id)?;
+    let _ = std::fs::create_dir_all(&ws);
     if let Ok(c) = ws.canonicalize() {
-        quick_roots.push(json!({ "label": "Workspace", "path": c.to_string_lossy() }));
+        quick_roots.push(json!({ "label": "Workspace", "path": clean_display_path(&c) }));
         allowed.push(c);
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
@@ -451,10 +489,10 @@ fn local_allowed_roots(state: &AppState, user_id: &str) -> Result<(Vec<std::path
         for sub in ["Documents", "Desktop", "Downloads"] {
             let p = c_home.join(sub);
             if p.is_dir() && let Ok(cp) = p.canonicalize() {
-                quick_roots.push(json!({ "label": sub, "path": cp.to_string_lossy() }));
+                quick_roots.push(json!({ "label": sub, "path": clean_display_path(&cp) }));
             }
         }
-        quick_roots.push(json!({ "label": "Home", "path": c_home.to_string_lossy() }));
+        quick_roots.push(json!({ "label": "Home", "path": clean_display_path(&c_home) }));
         allowed.push(c_home);
     }
     Ok((allowed, quick_roots))
@@ -478,7 +516,7 @@ fn browse_local_folders(state: &AppState, user_id: &str, raw_path: Option<&str>)
     }
     let parent = canonical.parent()
         .filter(|p| allowed.iter().any(|root| p.starts_with(root)))
-        .map(|p| p.to_string_lossy().into_owned())
+        .map(clean_display_path)
         .unwrap_or_default();
     let mut folders = Vec::new();
     for entry in std::fs::read_dir(&canonical).map_err(|_| AppError::internal("Unable to read folder."))? {
@@ -488,14 +526,14 @@ fn browse_local_folders(state: &AppState, user_id: &str, raw_path: Option<&str>)
         if name.starts_with('.') || !md.is_dir() || crate::core::is_link(&md) {
             continue;
         }
-        folders.push((name.to_ascii_lowercase(), name, entry.path().to_string_lossy().into_owned()));
+        folders.push((name.to_ascii_lowercase(), name, clean_display_path(&entry.path())));
         if folders.len() >= 250 { break; }
     }
     folders.sort_by(|a, b| a.0.cmp(&b.0));
     let items: Vec<Value> = folders.into_iter().map(|(_, name, path)| json!({ "name": name, "path": path })).collect();
     Ok(Json(json!({
         "source": "local",
-        "dir": canonical.to_string_lossy(),
+        "dir": clean_display_path(&canonical),
         "parent": parent,
         "roots": roots,
         "folders": items,
@@ -861,7 +899,7 @@ async fn chat(
     Json(mut body): Json<Value>,
 ) -> Result<Response, AppError> {
     validate_chat(&body)?;
-    let connection = settings::connection(&state, text(&body, "provider"))?;
+    let connection = settings::connection(&state, &user.id, text(&body, "provider"))?;
     let model = text(&body, "model");
     connection.check_enabled(if model.is_empty() {
         &connection.model
@@ -1167,8 +1205,8 @@ async fn analyze(
     {
         return Err(AppError::bad_request("Log input is invalid or too large."));
     }
-    let provider = settings::active(&state)?;
-    let connection = settings::connection(&state, &provider)?;
+    let provider = settings::active(&state, &user.id)?;
+    let connection = settings::connection(&state, &user.id, &provider)?;
     let request = json!({"provider":provider,"model":connection.model,"permission":"read-only","effort":"default","attachments":[]});
     let prompt = body["prompt"]
         .as_str()

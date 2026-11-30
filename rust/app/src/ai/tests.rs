@@ -35,8 +35,8 @@ async fn configure(state: &AppState, endpoint: &str) {
     state
         .db
         .execute(
-            "INSERT INTO ai_connections(provider,model,endpoint) VALUES('custom','fixture',?)",
-            &[json!(endpoint)],
+            "INSERT INTO ai_connections_v2(user_id,provider,model,endpoint) VALUES(?,'custom','fixture',?)",
+            &[json!(user().id), json!(endpoint)],
         )
         .expect("fixture provider");
 }
@@ -101,12 +101,12 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
     let (status, result) = send("POST", "/api/ai/probe", payload.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["models"].as_array().expect("models").len(), 2);
-    assert!(!settings::connection(&state, "custom").expect("draft").saved);
+    assert!(!settings::connection(&state, &user().id, "custom").expect("draft").saved);
     assert_eq!(
         send("POST", "/api/ai/settings", payload.clone()).await.0,
         StatusCode::OK
     );
-    let item = settings::connection(&state, "custom").expect("stored");
+    let item = settings::connection(&state, &user().id, "custom").expect("stored");
     assert!(item.profile.verified);
     assert_eq!(item.profile.label, "Local fixture");
     let (_, response) = send("GET", "/api/ai/settings", Value::Null).await;
@@ -144,7 +144,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         send("POST", "/api/ai/settings", payload).await.0,
         StatusCode::OK
     );
-    let item = settings::connection(&state, "custom").expect("updated");
+    let item = settings::connection(&state, &user().id, "custom").expect("updated");
     assert!(!item.profile.enabled);
     assert!(item.profile.verified);
     assert_eq!(item.profile.label, "Renamed fixture");
@@ -164,7 +164,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         StatusCode::OK
     );
     assert!(
-        settings::connection(&state, "custom")
+        settings::connection(&state, &user().id, "custom")
             .expect("enabled")
             .profile
             .enabled
@@ -175,7 +175,7 @@ async fn provider_probe_profile_and_disabled_models_follow_settings() {
         ("groq", "https://api.groq.com/openai/v1"),
         ("grok", "https://api.x.ai/v1"),
     ] {
-        let added = settings::connection(&state, id).expect("provider");
+        let added = settings::connection(&state, &user().id, id).expect("provider");
         assert_eq!(added.endpoint, endpoint);
         assert!(settings::needs_key(id));
         assert!(!settings::is_cli(id));
@@ -512,15 +512,15 @@ async fn custom_redaction_policy_applies_to_analyze_and_chat_before_provider() {
     state
         .db
         .execute(
-            "INSERT INTO ai_connections(provider,model,endpoint) VALUES('custom','fixture',?)",
-            &[json!(endpoint)],
+            "INSERT INTO ai_connections_v2(user_id,provider,model,endpoint) VALUES(?,'custom','fixture',?)",
+            &[json!(user().id), json!(endpoint)],
         )
         .expect("custom connection");
     state
         .db
         .execute(
-            "INSERT INTO ai_settings(id,provider,model) VALUES('default','custom','fixture') ON CONFLICT(id) DO UPDATE SET provider='custom',model='fixture'",
-            &[],
+            "INSERT INTO ai_settings_v2(user_id,provider,model) VALUES(?,'custom','fixture') ON CONFLICT(user_id) DO UPDATE SET provider='custom',model='fixture'",
+            &[json!(user().id)],
         )
         .expect("default settings");
     state
@@ -624,4 +624,142 @@ async fn project_folder_discovery_and_update_enforce_boundaries() {
         .expect("bola req");
     let bola_res = other_app.oneshot(bola_req).await.expect("bola res");
     assert_eq!(bola_res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ai_settings_and_chat_enforce_user_isolation_bola() {
+    let directory = tempfile::tempdir().expect("tmp");
+    let st = state(directory.path());
+    let alice = User {
+        id: "alice-user-id".into(),
+        username: "alice".into(),
+    };
+    let bob = User {
+        id: "bob-user-id".into(),
+        username: "bob".into(),
+    };
+    let alice_app = router().layer(Extension(alice.clone())).with_state(st.clone());
+    let bob_app = router().layer(Extension(bob.clone())).with_state(st.clone());
+
+    let save_req = Request::post("/api/ai/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"provider":"openai","model":"gpt-4o-mini","apiKey":"sk-alice-secret-key-12345","verify":false})
+                .to_string(),
+        ))
+        .expect("save req");
+    assert_eq!(
+        alice_app.clone().oneshot(save_req).await.expect("save").status(),
+        StatusCode::OK
+    );
+
+    let bob_get = Request::get("/api/ai/settings")
+        .body(Body::empty())
+        .expect("bob get");
+    let bob_resp = bob_app.clone().oneshot(bob_get).await.expect("bob resp");
+    assert_eq!(bob_resp.status(), StatusCode::OK);
+    let bob_bytes = bob_resp.into_body().collect().await.expect("body").to_bytes();
+    let bob_json: Value = serde_json::from_slice(&bob_bytes).expect("json");
+    let openai_entry = bob_json["connections"]
+        .as_array()
+        .expect("connections")
+        .iter()
+        .find(|c| c["provider"] == "openai")
+        .expect("openai entry");
+    assert_eq!(openai_entry["configured"], false);
+    assert_eq!(openai_entry["saved"], false);
+    assert_eq!(openai_entry["apiKeyHint"], "");
+
+    let bob_chat = Request::post("/api/ai/chat")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"provider":"openai","model":"gpt-4o-mini","message":"hello","effort":"default","permission":"read-only","sources":[],"attachments":[]})
+                .to_string(),
+        ))
+        .expect("bob chat");
+    let bob_chat_resp = bob_app.clone().oneshot(bob_chat).await.expect("bob chat resp");
+    assert_eq!(bob_chat_resp.status(), StatusCode::BAD_REQUEST);
+
+    let bob_toggle = Request::patch("/api/ai/settings")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"provider":"openai","enabled":false}).to_string()))
+        .expect("bob toggle");
+    assert_eq!(
+        bob_app.oneshot(bob_toggle).await.expect("toggle").status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        settings::connection(&st, &alice.id, "openai")
+            .expect("alice conn")
+            .profile
+            .enabled
+    );
+}
+
+#[test]
+fn legacy_ai_connections_migration_backfills_single_user_only() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let st = state(dir.path());
+    let enc = st.db.encrypt("sk-legacy-solo-key").expect("encrypt");
+    let raw_conn = rusqlite::Connection::open_in_memory().expect("mem");
+    raw_conn.execute_batch(include_str!("../schema.sql")).expect("schema");
+    raw_conn
+        .execute(
+            "INSERT INTO users(id,username,password_hash) VALUES('solo-1','solo','hash')",
+            [],
+        )
+        .expect("user");
+    raw_conn
+        .execute(
+            "INSERT INTO ai_connections(provider,model,api_key_encrypted,api_key_iv,api_key_auth_tag) VALUES('openai','gpt-4o',?,?,?)",
+            [&enc.ciphertext, &enc.iv, &enc.auth_tag],
+        )
+        .expect("legacy conn");
+    raw_conn
+        .execute(
+            "INSERT INTO ai_settings(id,provider,model) VALUES('default','openai','gpt-4o')",
+            [],
+        )
+        .expect("legacy setting");
+    let upgraded = crate::store::Store::from_raw_for_test(raw_conn, [42; 32]).expect("upgrade");
+    let rows = upgraded
+        .query("SELECT user_id,provider,model FROM ai_connections_v2", &[])
+        .expect("v2 rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["user_id"], "solo-1");
+    assert_eq!(rows[0]["provider"], "openai");
+    assert_eq!(rows[0]["model"], "gpt-4o");
+    let setting_rows = upgraded
+        .query("SELECT user_id,provider FROM ai_settings_v2", &[])
+        .expect("v2 settings");
+    assert_eq!(setting_rows.len(), 1);
+    assert_eq!(setting_rows[0]["user_id"], "solo-1");
+    assert_eq!(setting_rows[0]["provider"], "openai");
+    assert_eq!(
+        upgraded
+            .decrypt(
+                rows[0]["api_key_encrypted"].as_str().unwrap_or(""),
+                rows[0]["api_key_iv"].as_str().unwrap_or(""),
+                rows[0]["api_key_auth_tag"].as_str().unwrap_or(""),
+            )
+            .ok(),
+        None // query didn't select encrypted fields, so verify via encrypted columns below
+    );
+    let full = upgraded
+        .one(
+            "SELECT api_key_encrypted,api_key_iv,api_key_auth_tag FROM ai_connections_v2 WHERE user_id='solo-1'",
+            &[],
+        )
+        .expect("query")
+        .expect("row");
+    assert_eq!(
+        upgraded
+            .decrypt(
+                full["api_key_encrypted"].as_str().unwrap_or(""),
+                full["api_key_iv"].as_str().unwrap_or(""),
+                full["api_key_auth_tag"].as_str().unwrap_or(""),
+            )
+            .expect("decrypt"),
+        "sk-legacy-solo-key"
+    );
 }

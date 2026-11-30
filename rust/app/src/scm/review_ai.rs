@@ -70,14 +70,14 @@ impl DiffSide {
     }
 }
 
-fn target(state: &AppState) -> Result<(ai::settings::Connection, String, String), AppError> {
-    let provider = ai::settings::active(state)?;
+fn target(state: &AppState, user_id: &str) -> Result<(ai::settings::Connection, String, String), AppError> {
+    let provider = ai::settings::active(state, user_id)?;
     if ai::settings::is_cli(&provider) {
         return Err(AppError::bad_request(
             "Pilih provider API di Settings → AI Provider untuk review dengan bukti terpilih.",
         ));
     }
-    let connection = ai::settings::connection(state, &provider)?;
+    let connection = ai::settings::connection(state, user_id, &provider)?;
     connection.check_enabled(&connection.model)?;
     if connection.model.is_empty()
         || ai::settings::needs_key(&provider) && connection.key.is_empty()
@@ -140,7 +140,7 @@ pub(super) async fn preview(
             String::new(),
         )
     } else {
-        let (connection, endpoint, fingerprint) = target(&state)?;
+        let (connection, endpoint, fingerprint) = target(&state, &user.id)?;
         (
             json!({"provider":connection.provider,"model":connection.model,"endpoint":endpoint}),
             fingerprint,
@@ -302,7 +302,7 @@ pub(super) async fn analyze(
         (None, String::new())
     } else {
         let github = Scm::load(&state, &user.id, pending.provider)?;
-        let (connection, endpoint, fingerprint) = target(&state)?;
+        let (connection, endpoint, fingerprint) = target(&state, &user.id)?;
         if github.cache_key() != pending.profile || fingerprint != pending.provider_fingerprint {
             return Err(expired());
         }

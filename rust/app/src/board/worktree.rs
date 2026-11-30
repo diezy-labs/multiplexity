@@ -1,6 +1,6 @@
 use crate::{
     AppError, AppState,
-    pilot::git_apply::{run_git, validate_repo_root},
+    pilot::git_apply::{run_git, validate_repo_root, validate_repo_root_for_user},
 };
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,14 @@ pub(crate) fn ensure_card_worktree(
     base_branch: &str,
     issue_key: &str,
 ) -> Result<(String, PathBuf), AppError> {
-    let root = validate_repo_root(repo_path)?;
+    let root = if let Ok(Some(board_row)) =
+        state.db.one("SELECT user_id FROM boards WHERE id=?", &[serde_json::json!(board_id)])
+        && let Some(uid) = board_row["user_id"].as_str()
+    {
+        validate_repo_root_for_user(state, uid, repo_path)?
+    } else {
+        validate_repo_root(repo_path)?
+    };
     let base = valid_branch_name(base_branch)?;
     let branch_name = format!("board/{}", safe_segment(issue_key, "card").to_ascii_lowercase());
     let base_dir = state
