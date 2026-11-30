@@ -109,18 +109,18 @@ export default function ChatProjectModal({
     <>
       <Dialog title={isEdit ? 'Project settings' : 'Create project'} onClose={() => { if (!busy) onClose(); }} className="max-w-md">
         <form className="space-y-4" onSubmit={submit}>
-          <label className="flex items-center gap-2.5 rounded-xl border border-[var(--ui-border-strong)] bg-transparent px-3 py-2 transition-colors focus-within:border-[var(--custom-focus,var(--ui-brand))] focus-within:outline focus-within:outline-1 focus-within:outline-[var(--custom-focus,var(--ui-brand))]">
+          <div className="ui-input-box">
             <AppIcon name="folder" size={16} className="text-[var(--ui-text-muted)] flex-none" />
             <input
               aria-label="Project name"
-              className="w-full min-w-0 bg-transparent text-sm text-[var(--ui-text)] placeholder:opacity-55 focus:outline-none"
+              className="ui-input-bare text-sm text-[var(--ui-text)] placeholder:opacity-55"
               placeholder="Project name"
               value={name}
               maxLength={80}
               autoFocus
               onChange={e => setName(e.target.value)}
             />
-          </label>
+          </div>
 
         <div className="space-y-2">
           <span className="block text-xs font-semibold text-[var(--ui-text-muted)]">Source folders</span>

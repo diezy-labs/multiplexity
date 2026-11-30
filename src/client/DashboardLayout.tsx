@@ -2,7 +2,7 @@
 import ActionIcon from '@/components/ActionIcon';
 import { useState, lazy, Suspense } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { AppIcon, Skeleton, SnackbarProvider } from '@/components/ui';
+import { AppIcon, Skeleton, SnackbarProvider, Tooltip } from '@/components/ui';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { McpIconName } from '@/lib/icons/mcp-icons';
 import { useLibraryApps } from '@/components/LibraryProvider';
@@ -194,65 +194,102 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </aside>
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-            <PageHeader title={title} actionsRef={setActionsTarget} titleExtraRef={setTitleExtraTarget} onMenu={() => setOpen(true)} />
+            <PageHeader
+              title={title}
+              actionsRef={setActionsTarget}
+              titleExtraRef={setTitleExtraTarget}
+              onMenu={() => setOpen(true)}
+              globalActions={(
+                <div aria-label="Top utility actions" className="flex items-center gap-1">
+                  <Tooltip content="Snippets" side="bottom">
+                    <button
+                      type="button"
+                      aria-label="Open Snippets"
+                      aria-pressed={activeDock === 'snippets'}
+                      onClick={() => setDock(dock === 'snippets' ? null : 'snippets')}
+                      className={`icon-action ${activeDock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                    >
+                      <AppIcon name="code" size={18} />
+                    </button>
+                  </Tooltip>
+                  {!isChatPage && (
+                    <Tooltip content="Docked Chat" side="bottom">
+                      <button
+                        type="button"
+                        aria-label="Open Docked Chat"
+                        aria-pressed={activeDock === 'chat'}
+                        onClick={() => setDock(dock === 'chat' ? null : 'chat')}
+                        className={`icon-action ${activeDock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
+                      >
+                        <AppIcon name="chats" size={16} />
+                      </button>
+                    </Tooltip>
+                  )}
+                  <Tooltip content="Sign out" side="bottom">
+                    <button
+                      type="button"
+                      aria-label="Sign out"
+                      onClick={() => void signOut({ callbackUrl: '/login' })}
+                      className="icon-action"
+                    >
+                      <ActionIcon name="logout" />
+                    </button>
+                  </Tooltip>
+                </div>
+              )}
+            />
             <div className="flex-1 min-h-0 flex relative overflow-hidden">
               <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
                 {children}
               </main>
-              {activeDock && (
-                <aside
-                  aria-label="Right utility panel"
-                  className="absolute right-11 inset-y-0 z-20 w-[min(420px,calc(100%-44px))] xl:static xl:w-[400px] shrink-0 border-l border-[var(--ui-border)] bg-[var(--ui-surface)] flex flex-col min-h-0 shadow-xl xl:shadow-none"
+              {activeDock === 'snippets' && (
+                <section
+                  aria-label="Snippets popup"
+                  role="dialog"
+                  className="floating-popover-panel"
                 >
-                  <div className="flex justify-between items-center px-3 py-2 border-b border-[var(--ui-border)]">
-                    <span className="text-xs font-semibold">{activeDock === 'snippets' ? 'Snippets' : 'Chat'}</span>
-                    <button type="button" aria-label="Close right panel" onClick={() => setDock(null)} className="icon-action text-[var(--ui-text-muted)]">
-                      <AppIcon name="x" size={16} />
+                  <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--ui-border)]">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                      <AppIcon name="code" size={14} className="text-[var(--ui-brand)]" />
+                      <span>Snippets</span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Close snippets popup"
+                      onClick={() => setDock(null)}
+                      className="chat-msg-icon-btn"
+                    >
+                      <AppIcon name="x" size={14} />
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+                    <Suspense fallback={<div className="p-3"><Skeleton variant="card" label="Loading…" /></div>}>
+                      <SnippetPanel />
+                    </Suspense>
+                  </div>
+                </section>
+              )}
+              {activeDock === 'chat' && (
+                <aside
+                  aria-label="Docked Chat popup"
+                  className="floating-popover-panel floating-popover-chat"
+                >
+                  <div className="flex justify-between items-center px-3.5 py-2.5 border-b border-[var(--ui-border)]">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                      <AppIcon name="chats" size={14} className="text-[var(--ui-brand)]" />
+                      <span>Chat</span>
+                    </span>
+                    <button type="button" aria-label="Close right panel" onClick={() => setDock(null)} className="chat-msg-icon-btn">
+                      <AppIcon name="x" size={14} />
                     </button>
                   </div>
                   <div className="flex-1 min-h-0">
                     <Suspense fallback={<div className="p-3"><Skeleton variant="card" label="Loading…" /></div>}>
-                      {activeDock === 'snippets' ? <SnippetPanel /> : <ChatWorkspace embedded />}
+                      <ChatWorkspace embedded />
                     </Suspense>
                   </div>
                 </aside>
               )}
-              <div
-                aria-label="Right utility bar"
-                className="w-11 shrink-0 flex flex-col gap-2 items-center pt-3 pb-3 bg-transparent"
-              >
-                <button
-                  type="button"
-                  title="Snippets"
-                  aria-label="Open Snippets"
-                  aria-pressed={activeDock === 'snippets'}
-                  onClick={() => setDock(dock === 'snippets' ? null : 'snippets')}
-                  className={`icon-action ${activeDock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
-                >
-                  <AppIcon name="code" size={18} />
-                </button>
-                {!isChatPage && (
-                  <button
-                    type="button"
-                    title="Docked Chat"
-                    aria-label="Open Docked Chat"
-                    aria-pressed={activeDock === 'chat'}
-                    onClick={() => setDock(dock === 'chat' ? null : 'chat')}
-                    className={`icon-action ${activeDock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
-                  >
-                    <AppIcon name="chats" size={18} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Sign out"
-                  title="Sign out"
-                  onClick={() => void signOut({ callbackUrl: '/login' })}
-                  className="mt-auto icon-action"
-                >
-                  <ActionIcon name="logout" />
-                </button>
-              </div>
             </div>
           </div>
         </div>

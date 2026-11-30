@@ -57,7 +57,7 @@ it('synchronizes diagnostic and skill shortcuts, preserves skill across mode swi
   expect(screen.getByTestId('composer-mode').textContent).toContain('Host resources');
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'/summarize Investigate'}});
   mode('Service status');expect(screen.getByLabelText('Remove skill summarize')).toBeTruthy();
-  const permBtn = screen.getByLabelText('Permission');
+  const permBtn = screen.getByLabelText(/permission$/i);
   fireEvent.click(permBtn);expect(screen.getAllByRole('dialog')).toHaveLength(1);
   fireEvent.keyDown(screen.getByLabelText('Ask for approval'),{key:'Escape'});await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
   await waitFor(()=>expect(document.activeElement).toBe(permBtn));
@@ -71,7 +71,7 @@ it('supports keyboard menu navigation and source-free send with ordinary punctua
   fireEvent.keyDown(screen.getByLabelText('Chat message'),{key:'Enter'});await waitFor(()=>expect(bodies).toHaveLength(1));expect(bodies[0].sources).toEqual([]);
 });
 it('invalidates approval after provider, model, permission, and mode changes; Retry retains its snapshot',async()=>{
-  await mount(true);fireEvent.click(screen.getByLabelText('Permission'));fireEvent.click(screen.getByLabelText('Ask for approval'));
+  await mount(true);fireEvent.click(screen.getByLabelText(/permission$/i));fireEvent.click(screen.getByLabelText('Ask for approval'));
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Original'}});fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();expect(bodies).toHaveLength(0);
   fireEvent.click(screen.getByLabelText('AI Provider'));fireEvent.click(within(screen.getByRole('listbox',{name:'Connected AI Providers'})).getByRole('option',{name:/OpenAI/i}));expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();

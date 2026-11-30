@@ -199,10 +199,14 @@ describe('Chat Workspace, Composer & General Components Teardown', () => {
     fireEvent.click(within(menu).getByText('Fork chat'));
     await waitFor(() => expect(calls.some(c => c.url === '/api/ai/conversations/fork')).toBe(true));
 
-    // Effort popup contains Computing speed, Model switch & slider
-    fireEvent.click(screen.getByLabelText('Effort'));
-    expect(within(screen.getByRole('dialog')).getByLabelText('Computing speed')).toBeTruthy();
-    expect(screen.getByRole('slider', { name: 'Effort' })).toBeTruthy();
+    // Effort & Computing speed removed; Work environment, Connect repository & AI Provider sit cleanly around ChatComposer
+    expect(screen.queryByLabelText(/effort$/i)).toBeNull();
+    expect(screen.queryByLabelText('Computing speed')).toBeNull();
+    expect(screen.getByLabelText('Work environment')).toBeTruthy();
+    expect(screen.getByLabelText('Connect repository')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('AI Provider'));
+    expect(within(screen.getByRole('dialog')).getByText('Connected AI Providers')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('Select model')).toBeTruthy();
 
     // + menu includes connected apps with provider branding
     fireEvent.click(screen.getByLabelText('Add to chat'));

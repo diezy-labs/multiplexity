@@ -14,6 +14,7 @@ export function reorderIds(ids: string[], source: string, target: string): strin
 export function useCardOrder<T extends { id: string }>(scope: string, items: T[]) {
   const [order, setOrder] = useState<string[]>([]);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
   const [error, setError] = useState('');
   const ready = useRef(false);
   const scopeRef = useRef(scope);
@@ -69,7 +70,7 @@ export function useCardOrder<T extends { id: string }>(scope: string, items: T[]
       'aria-label': `Susun ${label}. Gunakan tombol panah atas atau bawah.`,
       title: 'Geser untuk menyusun · ↑ ↓',
       onDragStart: (event: React.DragEvent) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id); setDragging(id); },
-      onDragEnd: () => setDragging(null),
+      onDragEnd: () => { setDragging(null); setDragOver(null); },
       onKeyDown: (event: React.KeyboardEvent) => {
         if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
         event.preventDefault();
@@ -82,10 +83,14 @@ export function useCardOrder<T extends { id: string }>(scope: string, items: T[]
 
   function dropProps(id: string) {
     return {
-      onDragOver: (event: React.DragEvent) => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } },
-      onDrop: (event: React.DragEvent) => { event.preventDefault(); if (dragging) void move(dragging, id); setDragging(null); },
+      onDragEnter: (event: React.DragEvent) => { if (dragging && dragging !== id) { event.preventDefault(); setDragOver(id); } },
+      onDragOver: (event: React.DragEvent) => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragging !== id) setDragOver(id); } },
+      onDragLeave: (event: React.DragEvent) => {
+        if (dragOver === id && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(null);
+      },
+      onDrop: (event: React.DragEvent) => { event.preventDefault(); if (dragging) void move(dragging, id); setDragging(null); setDragOver(null); },
       'data-card-id': id,
     };
   }
-  return { ordered, handleProps, dropProps, error, dragging };
+  return { ordered, handleProps, dropProps, error, dragging, dragOver };
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import Select from '@/components/Select';
-import { AppIcon, Button, IconButton } from '@/components/ui';
+import { AppIcon, Button, IconButton, SearchField } from '@/components/ui';
 
 /**
  * Represents a parsed log entry from a CodeIgniter log file.
@@ -318,22 +318,15 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
         </div>
 
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-0">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={handleSearchKeyDown}
-              placeholder="Search logs..."
-              disabled={!selectedProject}
-              className="ui-field ui-field-sm w-full pl-8 pr-3"
-            />
-            <AppIcon
-              name="search"
-              size={14}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)] pointer-events-none"
-            />
-          </div>
+          <SearchField
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search logs..."
+            disabled={!selectedProject}
+            wrapperClassName="flex-1 min-w-0 !min-h-[34px] !py-1 !px-2.5"
+            className="!text-xs"
+          />
           <Button
             variant="primary"
             size="sm"

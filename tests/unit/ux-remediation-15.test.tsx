@@ -99,11 +99,16 @@ describe('15-Point UIUX Remediation Verification', () => {
       </MemoryRouter>,
     );
 
-    // Points 9 & 10: Right utility bar omits Docked Chat on /chat and has transparent background + no left border
-    const rightBar = await screen.findByLabelText('Right utility bar');
-    expect(rightBar.className).toContain('bg-transparent');
-    expect(rightBar.className).not.toContain('border-l');
-    expect(within(rightBar).queryByRole('button', { name: 'Open Docked Chat' })).toBeNull();
+    // Points 3, 4 & 9: Top utility actions in PageHeader omit Docked Chat on /chat, and Snippets opens a translucent floating popup
+    expect(screen.queryByLabelText('Right utility bar')).toBeNull();
+    const utilityBar = await screen.findByLabelText('Top utility actions');
+    const snippetsBtn = within(utilityBar).getByRole('button', { name: 'Open Snippets' });
+    expect(within(utilityBar).getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(within(utilityBar).queryByRole('button', { name: 'Open Docked Chat' })).toBeNull();
+    fireEvent.click(snippetsBtn);
+    expect(screen.getByRole('dialog', { name: 'Snippets popup' }).className).toContain('floating-popover-panel');
+    fireEvent.click(snippetsBtn);
+    expect(screen.queryByRole('dialog', { name: 'Snippets popup' })).toBeNull();
 
     // Points 6 & 14: 2nd sidebar stays mounted with data-sidebar-open animation attribute and toggles smoothly
     const historyNav = await screen.findByLabelText('Chat history');
@@ -134,9 +139,9 @@ describe('15-Point UIUX Remediation Verification', () => {
     expect(screen.getAllByRole('menuitem', { name: 'Fork' }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('Points 2 & 3: ChatComposer Effort -> Select model renders clean single model list without redundant Default model input', () => {
+  it('Points 2, 3 & 11: ChatComposer shows Work environment + GitHub/Bitbucket bar, AI Provider & models without Effort/Computing speed', () => {
     function ControlledComposer() {
-      const [menu, setMenu] = React.useState<'add' | 'artifacts' | 'source' | 'skills' | 'provider' | 'model' | 'effort' | 'permission' | null>(null);
+      const [menu, setMenu] = React.useState<'add' | 'artifacts' | 'source' | 'skills' | 'models' | 'settings' | 'commands' | 'permission' | 'work-in' | 'repos' | null>(null);
       const inputRef = React.useRef<HTMLTextAreaElement>(null);
       return (
         <ChatComposer
@@ -149,12 +154,14 @@ describe('15-Point UIUX Remediation Verification', () => {
           provider="codex"
           model="gpt-5.2"
           models={[
-            { id: 'gpt-5.2', label: 'gpt-5.2' },
-            { id: 'gpt-5-mini', label: 'gpt-5-mini' },
+            { id: 'gpt-5.2', name: 'gpt-5.2' },
+            { id: 'gpt-5-mini', name: 'gpt-5-mini' },
           ]}
           connections={[
             { provider: 'codex', model: 'gpt-5.2', configured: true, cliPath: '', apiKeyHint: '', profile: { enabled: true, models: ['gpt-5.2', 'gpt-5-mini'] } },
           ]}
+          vms={[{ id: 'vm-1', label: 'Prod API', host: '10.0.1.5', username: 'ops' }]}
+          repoConnectors={[{ id: 'gh-1', kind: 'ghes', label: 'diezy-labs/multiplexity', baseUrl: 'https://github.com', enabled: true }]}
           effort="low"
           permission="read-only"
           busy={false}
@@ -186,12 +193,24 @@ describe('15-Point UIUX Remediation Verification', () => {
 
     render(<ControlledComposer />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Effort' }));
-    const inlineModelBtn = within(screen.getByRole('dialog')).getByRole('button', { name: 'gpt-5.2' });
-    fireEvent.click(inlineModelBtn);
+    expect(screen.queryByRole('button', { name: /effort$/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Computing speed' })).toBeNull();
 
-    const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('button', { name: 'Select model' })).toBeTruthy();
+    // Floating Work in (This computer / Terminal SSH)
+    fireEvent.click(screen.getByRole('button', { name: 'Work environment' }));
+    let dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('option', { name: /This computer/i })).toBeTruthy();
+    expect(within(dialog).getByRole('option', { name: /Prod API/i })).toBeTruthy();
+
+    // Floating Folder / Repo (GitHub & Bitbucket)
+    fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }));
+    dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('option', { name: /diezy-labs\/multiplexity/i })).toBeTruthy();
+
+    // AI Provider -> models list cleanly inside one dialog without combobox
+    fireEvent.click(screen.getByRole('button', { name: 'AI Provider' }));
+    dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('option', { name: /Codex CLI/i })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'gpt-5-mini' })).toBeTruthy();
     expect(within(dialog).queryByPlaceholderText(/model/i)).toBeNull();
     expect(within(dialog).queryByRole('combobox')).toBeNull();

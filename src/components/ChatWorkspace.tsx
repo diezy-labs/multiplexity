@@ -7,7 +7,7 @@ import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
 import type { ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
-import { AppIcon, Button, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, useSnackbar } from '@/components/ui';
+import { AppIcon, Button, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,7 +21,7 @@ import ChatProjectModal from './ChatProjectModal';
 import RunTimeline,{type RunStep} from './RunTimeline';
 import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
-import ChatComposer from './ChatComposer';
+import ChatComposer, { type ComposerRepoConnector } from './ChatComposer';
 import type { LibrarySkill } from '@/lib/library';
 import { enabledProvider, providerSettingsEvent, type ProviderSettings } from '@/lib/ai/provider-settings';
 import { composerContext, parseComposerInput, type ComposerMode, type ComposerMenu } from '@/lib/ai/composer';
@@ -103,6 +103,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   attachmentCount.current=attachments.length;
   const [vms, setVms] = useState<VM[]>([]);
   const [vmId, setVmId] = useState('');
+  const [selectedWorkVmId, setSelectedWorkVmId] = useState('');
+  const [repoConnectors, setRepoConnectors] = useState<ComposerRepoConnector[]>([]);
+  const [selectedRepoConnectorId, setSelectedRepoConnectorId] = useState('');
   const [services, setServices] = useState<RunningService[]>([]);
   const [sourceKind, setSourceKind] = useState<'service' | 'file'>('service');
   const [target, setTarget] = useState('');
@@ -165,7 +168,16 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     }), fetch('/api/vms').then(async response => {
       if (!response.ok) throw new Error('Unable to load SSH host list.');
       const data = await response.json(); if (active) setVms(data);
-    })]).catch(error => { if (active) setError(error.message); }).finally(() => { if (active) setLoading(false); });
+    }), fetch('/api/connectors').then(async response => {
+      if (!response.ok) return;
+      const data: { connectors?: Array<{ id: string; kind: string; label: string; baseUrl: string; enabled?: boolean }> } = await response.json();
+      if (!active || !Array.isArray(data.connectors)) return;
+      setRepoConnectors(
+        data.connectors
+          .filter(c => c.enabled !== false && (c.kind === 'ghes' || c.kind === 'bitbucket'))
+          .map(c => ({ id: c.id, kind: c.kind === 'bitbucket' ? 'bitbucket' : 'ghes', label: c.label, baseUrl: c.baseUrl, enabled: true })),
+      );
+    }).catch(() => {})]).catch(error => { if (active) setError(error.message); }).finally(() => { if (active) setLoading(false); });
     const updated = () => { void reloadSettings().catch(() => setError('Unable to load AI Provider.')); };
     window.addEventListener(providerSettingsEvent, updated);
     const query = new URLSearchParams(window.location.search);
@@ -559,7 +571,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       />
       {!embedded && (
         <PageTitleExtra>
-          <span className="ui-tip-wrap" data-tip-pos="bottom" data-tooltip={sidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'}>
+          <Tooltip content={sidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'} side="bottom">
             <button
               type="button"
               aria-label="Toggle chat sidebar"
@@ -569,7 +581,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             >
               <AppIcon name="sidebar" size={16} />
             </button>
-          </span>
+          </Tooltip>
         </PageTitleExtra>
       )}
       <PageActions inline={embedded}>
@@ -601,7 +613,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             </form>
           ) : null}
 
-          <span className="ui-tip-wrap" data-tooltip="Summary">
+          <Tooltip content="Summary" side="bottom">
             <button
               type="button"
               aria-label="Summary"
@@ -611,9 +623,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             >
               <ActionIcon name="summary" />
             </button>
-          </span>
+          </Tooltip>
 
-          <span className="ui-tip-wrap" data-tooltip="Clear history">
+          <Tooltip content="Clear history" side="bottom">
             <button
               type="button"
               onClick={() => setConfirmation({ title: 'Clear messages', target: conversationTitle, description: 'Delete all messages in this conversation? Saved artifacts will remain.', action: clear })}
@@ -623,10 +635,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             >
               <ActionIcon name="trash" />
             </button>
-          </span>
+          </Tooltip>
 
           <div ref={moreRef} className="relative">
-            <span className="ui-tip-wrap" data-tooltip="More">
+            <Tooltip content="More" side="bottom">
               <button
                 type="button"
                 aria-label="Conversation actions"
@@ -637,7 +649,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               >
                 <AppIcon name="dots-horizontal" size={16} />
               </button>
-            </span>
+            </Tooltip>
             {moreOpen && (
               <div role="menu" aria-label="Conversation actions menu" className="chat-topbar-menu space-y-0.5">
                 <button
@@ -761,7 +773,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         <div className="flex-1 min-w-0 flex flex-col">
           <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
             <div className="max-w-3xl mx-auto py-6 space-y-6">{conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
-              {loading && <Skeleton variant="card" label="Loading…" />}
+              {loading && <Skeleton variant="card" label="Loading…" className="rounded-2xl" />}
               {!loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
               {visibleMessages.map((root,index) => {
                 const variants=[root,...messages.filter(item=>item.variantOf===root.id&&root.id!==undefined)];
@@ -853,6 +865,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true});else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
       <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
         provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission} activeProject={activeProject}
+        vms={vms} selectedWorkVmId={selectedWorkVmId} onSelectWorkVmId={id => { setSelectedWorkVmId(id); if (id) setVmId(id); }}
+        repoConnectors={repoConnectors} selectedRepoConnectorId={selectedRepoConnectorId} onSelectRepoConnectorId={setSelectedRepoConnectorId}
         busy={busy} loading={loading} attaching={attaching} stopping={stopping} loadingModels={loadingModels} modelMessage={modelMessage} status={composerStatus} inputRef={inputRef}
         onDraft={changeDraft} onMode={chooseMode} onMenu={setMenu} onProvider={selectProvider}
         onModel={value=>{setModel(value);setEffort('default');setApproval(false);}} onEffort={value=>{setEffort(value);setApproval(false);}} onPermission={value=>{setPermission(value);setApproval(false);}}
@@ -979,10 +993,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       <div
         key={conv.id}
         data-sidebar-menu
-        className={`group relative flex items-center rounded-[0.65rem] border transition-colors ${
+        className={`group relative flex items-center rounded-xl border border-transparent transition-colors ${
           isActive
-            ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]'
-            : 'bg-transparent border-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
+            ? 'bg-[var(--ui-hover)]'
+            : 'bg-transparent hover:bg-[var(--ui-hover)]'
         }`}
       >
         <button
@@ -1128,16 +1142,14 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 <AppIcon name="chat-add" size={15} />
                 <span>New chat</span>
               </button>
-              <label className="flex items-center gap-2 rounded-lg border border-[var(--ui-border)] px-2.5 py-1.5 text-xs transition-colors focus-within:border-[var(--custom-focus,var(--ui-brand))]">
-                <AppIcon name="search" size={13} className="text-[var(--ui-text-muted)] flex-none" />
-                <input
-                  aria-label="Search conversations"
-                  placeholder="Search conversations…"
-                  value={sidebarSearch}
-                  onChange={e => setSidebarSearch(e.target.value)}
-                  className="w-full min-w-0 bg-transparent text-xs focus:outline-none"
-                />
-              </label>
+              <SearchField
+                aria-label="Search conversations"
+                placeholder="Search conversations…"
+                value={sidebarSearch}
+                onChange={e => setSidebarSearch(e.target.value)}
+                wrapperClassName="!min-h-[34px] !py-1 !px-2.5"
+                className="!text-xs"
+              />
             </div>
           )}
           footer={(
@@ -1154,7 +1166,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           <div className="space-y-1">
             <div className="secondary-nav-heading">
               <span>Projects</span>
-              <span className="ui-tip-wrap" data-tooltip="Add project">
+              <Tooltip content="Add project" side="top">
                 <button
                   type="button"
                   aria-label="Add project"
@@ -1163,7 +1175,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 >
                   <AppIcon name="folder-plus" size={14} />
                 </button>
-              </span>
+              </Tooltip>
             </div>
             {projects.length === 0 ? (
               <p className="px-3 py-1 text-xs text-[var(--ui-text-muted)]">No projects yet.</p>
@@ -1176,10 +1188,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                   <div key={project.id} className="space-y-0.5">
                     <div
                       data-sidebar-menu
-                      className={`group relative flex items-center rounded-[0.65rem] border transition-colors ${
+                      className={`group relative flex items-center rounded-xl border border-transparent transition-colors ${
                         isSelected
-                          ? 'bg-[var(--ui-hover)] border-[var(--ui-border-strong)]'
-                          : 'bg-transparent border-transparent hover:bg-[var(--ui-hover)] hover:border-[var(--ui-border)]'
+                          ? 'bg-[var(--ui-hover)]'
+                          : 'bg-transparent hover:bg-[var(--ui-hover)]'
                       }`}
                     >
                       <button

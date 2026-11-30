@@ -26,6 +26,7 @@ export {
 export { SpaLink, type SpaLinkProps } from './SpaLink';
 export { ProviderLogo, type ProviderLogoProps } from './ProviderLogo';
 export { Radio, type RadioProps } from './Radio';
+export { SearchField, type SearchFieldProps } from './SearchField';
 export { Skeleton, type SkeletonProps } from './Skeleton';
 export {
   Snackbar,
@@ -36,3 +37,4 @@ export {
   type SnackbarTone,
 } from './Snackbar';
 export { Switch, type SwitchProps } from './Switch';
+export { Tooltip, type TooltipProps } from './Tooltip';

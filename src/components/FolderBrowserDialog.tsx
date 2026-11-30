@@ -58,7 +58,12 @@ export default function FolderBrowserDialog({
           folders?: FolderEntry[];
           error?: string;
         };
-        if (!res.ok) throw new Error(data.error || 'Unable to list folders.');
+        if (!res.ok) {
+          if (res.status === 404 && data.error === 'Not found') {
+            throw new Error('Folder browser API returned 404 — rebuild/restart backend server or enter folder path above and click Select Folder.');
+          }
+          throw new Error(data.error || 'Unable to list folders.');
+        }
         const resolvedDir = data.dir || targetPath;
         setCurrentDir(resolvedDir);
         setParentDir(data.parent || '');
@@ -193,9 +198,9 @@ export default function FolderBrowserDialog({
               type="button"
               size="sm"
               variant="primary"
-              disabled={!selectedPath && !currentDir}
+              disabled={!selectedPath && !currentDir && !pathDraft.trim()}
               onClick={() => {
-                onSelect(selectedPath || currentDir);
+                onSelect(selectedPath || currentDir || pathDraft.trim());
                 onClose();
               }}
             >
