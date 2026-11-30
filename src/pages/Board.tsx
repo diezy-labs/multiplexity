@@ -269,7 +269,7 @@ export default function BoardPage() {
   }
 
   return (
-    <section className="flex h-full flex-col gap-4 p-4 overflow-hidden" aria-label="Work Board">
+    <section className="flex flex-col gap-4 p-4 lg:h-full lg:overflow-hidden" aria-label="Work Board">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ui-border)] pb-3">
         <div className="flex flex-wrap items-center gap-2">
           <Select

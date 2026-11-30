@@ -1,7 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Select from '@/components/Select';
-import { AppIcon, Button, Card, EmptyState } from '@/components/ui';
+import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs } from '@/components/ui';
+import { openExternalUrl } from '@/lib/ops-preview';
 
 interface ConfluentConnector {
   id: string;
@@ -9,47 +10,169 @@ interface ConfluentConnector {
   baseUrl: string;
   enabled: boolean;
   lastStatus: string;
+  configJson?: Record<string, unknown> | string | null;
+}
+
+interface TopicItem {
+  name: string;
+  partitionsCount?: number;
+}
+
+interface ConsumerGroupItem {
+  groupId: string;
+  state: string;
+  totalLag: number;
+  maxLag: number;
+}
+
+interface SchemaSubjectItem {
+  subject: string;
+  latestVersion: number;
+  schemaType?: string;
+  compatibility?: string;
+}
+
+interface ConfluentMetadata {
+  connectorId?: string;
+  mode?: string;
+  readOnly?: boolean;
+  topics: TopicItem[];
+  consumerGroups: ConsumerGroupItem[];
+  schemas: SchemaSubjectItem[];
+  partialErrors: {
+    topics?: string | null;
+    consumerGroups?: string | null;
+    schemas?: string | null;
+  };
+}
+
+interface CaseOption {
+  id: string;
+  title: string;
+}
+
+type ConfluentTab = 'topics' | 'lag' | 'schemas';
+
+function parseConnectorConfig(raw: ConfluentConnector['configJson']): Record<string, unknown> {
+  if (!raw) return {};
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+function normalizeTopics(raw: unknown): TopicItem[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => {
+      if (typeof item === 'string') return { name: item };
+      if (item && typeof item === 'object') {
+        const obj = item as { name?: unknown; topic_name?: unknown; partitionsCount?: unknown; partitions_count?: unknown };
+        const name = typeof obj.name === 'string' ? obj.name : typeof obj.topic_name === 'string' ? obj.topic_name : JSON.stringify(item);
+        const partitions = typeof obj.partitionsCount === 'number'
+          ? obj.partitionsCount
+          : typeof obj.partitions_count === 'number'
+            ? obj.partitions_count
+            : undefined;
+        return { name, partitionsCount: partitions };
+      }
+      return { name: String(item) };
+    });
+  }
+  if (raw && typeof raw === 'object' && Array.isArray((raw as { data?: unknown }).data)) {
+    return normalizeTopics((raw as { data: unknown[] }).data);
+  }
+  return [];
+}
+
+function lagTone(totalLag: number): 'neutral' | 'warning' | 'danger' {
+  if (totalLag >= 1000) return 'danger';
+  if (totalLag > 0) return 'warning';
+  return 'neutral';
 }
 
 export default function ConfluentPage() {
   const [connectors, setConnectors] = useState<ConfluentConnector[]>([]);
   const [selectedId, setSelectedId] = useState('');
-  const [topics, setTopics] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState<ConfluentTab>('topics');
+  const [metadata, setMetadata] = useState<ConfluentMetadata | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [cases, setCases] = useState<CaseOption[]>([]);
+  const [selectedCaseId, setSelectedCaseId] = useState('');
+  const [savingCase, setSavingCase] = useState(false);
+  const [caseStatus, setCaseStatus] = useState('');
+
   const loadConnectors = useCallback(async () => {
-    const res = await fetch('/api/connectors');
-    if (res.ok) {
-      const data = await res.json();
+    const [cRes, casesRes] = await Promise.all([
+      fetch('/api/connectors'),
+      fetch('/api/cases'),
+    ]);
+    if (cRes.ok) {
+      const data = await cRes.json();
       const list = (data.connectors || []).filter(
         (c: ConfluentConnector & { kind: string }) => c.kind === 'confluent' && c.enabled,
-      );
+      ) as ConfluentConnector[];
       setConnectors(list);
-      if (list.length && !selectedId) setSelectedId(list[0].id);
+      setSelectedId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0]?.id || ''));
     }
-  }, [selectedId]);
+    if (casesRes.ok) {
+      const data = await casesRes.json();
+      const list = (Array.isArray(data.cases) ? data.cases : []) as CaseOption[];
+      setCases(list);
+      setSelectedCaseId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0]?.id || ''));
+    }
+  }, []);
 
   useEffect(() => {
     void loadConnectors();
   }, [loadConnectors]);
 
+  const activeConnector = useMemo(
+    () => connectors.find((c) => c.id === selectedId) ?? null,
+    [connectors, selectedId],
+  );
+  const connectorConfig = useMemo(
+    () => parseConnectorConfig(activeConnector?.configJson),
+    [activeConnector],
+  );
+  const consoleUrl = typeof connectorConfig.consoleUrl === 'string' ? connectorConfig.consoleUrl.trim() : '';
+  const schemaRegistryConfigured = typeof connectorConfig.schemaRegistryUrl === 'string' && connectorConfig.schemaRegistryUrl.trim().length > 0;
+
   async function loadMetadata() {
     if (!selectedId) return;
     setBusy(true);
     setError('');
+    setCaseStatus('');
     try {
       const res = await fetch(`/api/connectors/${encodeURIComponent(selectedId)}/confluent-metadata`);
-      const data = await res.json();
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to load metadata.');
-      const raw = data.topics;
-      if (Array.isArray(raw)) {
-        setTopics(raw.map((t) => (typeof t === 'string' ? t : JSON.stringify(t))));
-      } else if (raw && Array.isArray(raw.data)) {
-        setTopics(raw.data.map((t: { topic_name?: string }) => t.topic_name || JSON.stringify(t)));
-      } else {
-        setTopics([]);
-      }
+
+      const partial = (data.partialErrors && typeof data.partialErrors === 'object'
+        ? data.partialErrors
+        : {}) as ConfluentMetadata['partialErrors'];
+
+      setMetadata({
+        connectorId: typeof data.connectorId === 'string' ? data.connectorId : selectedId,
+        mode: typeof data.mode === 'string' ? data.mode : undefined,
+        readOnly: data.readOnly !== false,
+        topics: normalizeTopics(data.topics),
+        consumerGroups: Array.isArray(data.consumerGroups) ? (data.consumerGroups as ConsumerGroupItem[]) : [],
+        schemas: Array.isArray(data.schemas) ? (data.schemas as SchemaSubjectItem[]) : [],
+        partialErrors: {
+          topics: typeof partial.topics === 'string' ? partial.topics : null,
+          consumerGroups: typeof partial.consumerGroups === 'string' ? partial.consumerGroups : null,
+          schemas: typeof partial.schemas === 'string' ? partial.schemas : null,
+        },
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load metadata.');
     } finally {
@@ -57,16 +180,101 @@ export default function ConfluentPage() {
     }
   }
 
+  async function saveSnapshotToCase() {
+    if (!activeConnector || !metadata) return;
+    setSavingCase(true);
+    setCaseStatus('');
+    try {
+      let targetCaseId = selectedCaseId;
+      if (!targetCaseId) {
+        const createRes = await fetch('/api/cases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `Confluent Metadata: ${activeConnector.label}`,
+            serviceName: activeConnector.label,
+            environment: 'staging',
+          }),
+        });
+        const created = (await createRes.json().catch(() => ({}))) as { case?: { id: string }; error?: string };
+        if (!createRes.ok || !created.case?.id) {
+          throw new Error(created.error || 'Failed to create Evidence Case.');
+        }
+        targetCaseId = created.case.id;
+        setSelectedCaseId(targetCaseId);
+        setCases((prev) => [{ id: targetCaseId, title: `Confluent Metadata: ${activeConnector.label}` }, ...prev]);
+      }
+
+      const snapshotSummary = [
+        `Cluster: ${activeConnector.label} (${activeConnector.baseUrl})`,
+        `Topics (${metadata.topics.length}): ${metadata.topics.map((t) => `${t.name}${t.partitionsCount !== undefined ? ` (${t.partitionsCount}p)` : ''}`).join(', ') || 'none'}`,
+        `Consumer Groups (${metadata.consumerGroups.length}): ${metadata.consumerGroups.map((g) => `${g.groupId} [${g.state}] totalLag=${g.totalLag} maxLag=${g.maxLag}`).join('; ') || 'none'}`,
+        `Schema Subjects (${metadata.schemas.length}): ${metadata.schemas.map((s) => `${s.subject}@v${s.latestVersion} (${s.schemaType || 'SCHEMA'})`).join(', ') || 'none'}`,
+      ].join('\n');
+
+      const res = await fetch(`/api/cases/${encodeURIComponent(targetCaseId)}/evidence`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceType: 'note',
+          clusterLabel: activeConnector.label,
+          namespace: 'confluent',
+          pod: metadata.mode || 'kafka',
+          source: activeConnector.baseUrl,
+          sourceTime: new Date().toISOString(),
+          content: snapshotSummary,
+          metadata: {
+            kind: 'confluent_metadata',
+            connectorId: activeConnector.id,
+            mode: metadata.mode,
+            topicsCount: metadata.topics.length,
+            consumerGroupsCount: metadata.consumerGroups.length,
+            schemasCount: metadata.schemas.length,
+            partialErrors: metadata.partialErrors,
+          },
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to save snapshot to Evidence Case.');
+      setCaseStatus(`Snapshot saved to Evidence Case ${targetCaseId}.`);
+    } catch (err) {
+      setCaseStatus(err instanceof Error ? err.message : 'Failed to save snapshot to Evidence Case.');
+    } finally {
+      setSavingCase(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold">Confluent Topics &amp; Schemas</h2>
-          <p className="text-xs text-[var(--ui-text-muted)]">Read-only topic &amp; schema metadata (without reading event payloads).</p>
+          <h2 className="text-base font-semibold">Confluent Topics, Lag &amp; Schemas</h2>
+          <p className="text-xs text-[var(--ui-text-muted)]">Metadata Only — message payloads are never consumed.</p>
         </div>
-        <Button leadingIcon={<AppIcon name="reload" size={14} />} disabled={busy || !selectedId} onClick={() => void loadMetadata()}>
-          Load Topics
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {consoleUrl && (
+            <Button
+              size="sm"
+              leadingIcon={<AppIcon name="arrow-up-right" size={14} />}
+              onClick={() => void openExternalUrl(consoleUrl)}
+            >
+              Open Console
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            leadingIcon={<AppIcon name="reload" size={14} />}
+            disabled={busy || !selectedId}
+            onClick={() => void loadMetadata()}
+          >
+            {busy ? 'Loading…' : 'Load Metadata'}
+          </Button>
+        </div>
+      </div>
+
+      <div role="note" className="rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] px-3 py-2 text-xs flex items-center gap-2 text-[var(--ui-text-secondary)]">
+        <AppIcon name="trust" size={14} className="shrink-0" />
+        <span>Metadata Only — message payloads are never consumed. Inspect topics, partition counts, consumer group lag, and Schema Registry compatibility safely.</span>
       </div>
 
       {!connectors.length ? (
@@ -74,21 +282,164 @@ export default function ConfluentPage() {
           <EmptyState title="No Confluent connectors yet" description="Add a Confluent connector in Settings → Integrations first." />
         </Card>
       ) : (
-        <Card as="section" className="p-4 space-y-3 text-xs">
-          <div className="max-w-sm">
-            <Select value={selectedId} onChange={(e) => setSelectedId(e.target.value)} aria-label="Select Confluent cluster">
-              {connectors.map((c) => (
-                <option key={c.id} value={c.id}>{c.label} ({c.baseUrl})</option>
-              ))}
-            </Select>
+        <Card as="section" className="p-4 space-y-4 text-xs">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-[16rem] max-w-sm flex-1">
+              <Select value={selectedId} onChange={(e) => { setSelectedId(e.target.value); setMetadata(null); }} aria-label="Select Confluent cluster">
+                {connectors.map((c) => (
+                  <option key={c.id} value={c.id}>{c.label} ({c.baseUrl})</option>
+                ))}
+              </Select>
+            </div>
+            {metadata && (
+              <div className="flex flex-wrap items-center gap-2">
+                {cases.length > 0 && (
+                  <div className="min-w-[13rem]">
+                    <Select aria-label="Target Evidence Case" value={selectedCaseId} onChange={(e) => setSelectedCaseId(e.target.value)}>
+                      {cases.map((c) => (
+                        <option key={c.id} value={c.id}>{c.title}</option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
+                <Button
+                  size="sm"
+                  leadingIcon={<AppIcon name="folder" size={13} />}
+                  disabled={savingCase}
+                  onClick={() => void saveSnapshotToCase()}
+                >
+                  {savingCase ? 'Saving…' : 'Save Metadata to Evidence Case'}
+                </Button>
+              </div>
+            )}
           </div>
+
           {error && <p role="alert" className="text-[var(--ui-danger-fg)]">{error}</p>}
-          {topics.length > 0 && (
-            <ul className="divide-y divide-[var(--ui-border)] rounded-xl border border-[var(--ui-border)]">
-              {topics.map((topic) => (
-                <li key={topic} className="px-3 py-2 font-mono">{topic}</li>
-              ))}
-            </ul>
+          {caseStatus && <p role="status" className="text-[var(--ui-text-muted)]">{caseStatus}</p>}
+
+          {metadata && (
+            <div className="space-y-3">
+              <PanelTabs
+                ariaLabel="Confluent metadata sections"
+                size="sm"
+                value={activeTab}
+                onChange={setActiveTab}
+                tabs={[
+                  { id: 'topics', label: 'Topics', badge: <Badge className="ml-1">{metadata.topics.length}</Badge> },
+                  { id: 'lag', label: 'Consumer Groups & Lag', badge: <Badge className="ml-1">{metadata.consumerGroups.length}</Badge> },
+                  { id: 'schemas', label: 'Schema Registry', badge: <Badge className="ml-1">{metadata.schemas.length}</Badge> },
+                ]}
+              />
+
+              {activeTab === 'topics' && (
+                <div className="space-y-2">
+                  {metadata.partialErrors.topics && (
+                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                      {metadata.partialErrors.topics}
+                    </div>
+                  )}
+                  {metadata.topics.length === 0 ? (
+                    <EmptyState title="No topics returned" description="No Kafka topics were returned for this cluster." />
+                  ) : (
+                    <ul className="divide-y divide-[var(--ui-border)] rounded-xl border border-[var(--ui-border)]">
+                      {metadata.topics.map((topic) => (
+                        <li key={topic.name} className="px-3 py-2 flex items-center justify-between gap-2">
+                          <span className="font-mono font-medium">{topic.name}</span>
+                          {topic.partitionsCount !== undefined && (
+                            <Badge>{topic.partitionsCount} partitions</Badge>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'lag' && (
+                <div className="space-y-2">
+                  {metadata.partialErrors.consumerGroups && (
+                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                      {metadata.partialErrors.consumerGroups}
+                    </div>
+                  )}
+                  {metadata.consumerGroups.length === 0 ? (
+                    <EmptyState title="No consumer group lag entries" description="No consumer group lag metrics were returned." />
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[var(--ui-border)]">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]">
+                            <th className="px-3 py-2 font-semibold">Group ID</th>
+                            <th className="px-3 py-2 font-semibold">State</th>
+                            <th className="px-3 py-2 font-semibold">Total Lag</th>
+                            <th className="px-3 py-2 font-semibold">Max Partition Lag</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--ui-border)]">
+                          {metadata.consumerGroups.map((group) => (
+                            <tr key={group.groupId}>
+                              <td className="px-3 py-2 font-mono">{group.groupId}</td>
+                              <td className="px-3 py-2">
+                                <Badge tone={group.state === 'STABLE' ? 'success' : 'warning'}>{group.state}</Badge>
+                              </td>
+                              <td className="px-3 py-2">
+                                <Badge tone={lagTone(group.totalLag)} dot>
+                                  {group.totalLag.toLocaleString('en-US')}
+                                </Badge>
+                              </td>
+                              <td className="px-3 py-2 font-mono">{group.maxLag.toLocaleString('en-US')}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'schemas' && (
+                <div className="space-y-2">
+                  {metadata.partialErrors.schemas && (
+                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                      {metadata.partialErrors.schemas}
+                    </div>
+                  )}
+                  {metadata.schemas.length === 0 && !metadata.partialErrors.schemas ? (
+                    <EmptyState
+                      title="No Schema Registry subjects"
+                      description={
+                        schemaRegistryConfigured
+                          ? 'Schema Registry returned zero subjects.'
+                          : 'Configure Schema Registry URL in Settings → Integrations.'
+                      }
+                    />
+                  ) : metadata.schemas.length > 0 ? (
+                    <div className="overflow-x-auto rounded-xl border border-[var(--ui-border)]">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]">
+                            <th className="px-3 py-2 font-semibold">Subject</th>
+                            <th className="px-3 py-2 font-semibold">Latest Version</th>
+                            <th className="px-3 py-2 font-semibold">Type</th>
+                            <th className="px-3 py-2 font-semibold">Compatibility</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--ui-border)]">
+                          {metadata.schemas.map((schema) => (
+                            <tr key={schema.subject}>
+                              <td className="px-3 py-2 font-mono">{schema.subject}</td>
+                              <td className="px-3 py-2 font-mono">v{schema.latestVersion}</td>
+                              <td className="px-3 py-2"><Badge>{schema.schemaType || 'AVRO'}</Badge></td>
+                              <td className="px-3 py-2 font-mono">{schema.compatibility || 'DEFAULT'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+            </div>
           )}
         </Card>
       )}

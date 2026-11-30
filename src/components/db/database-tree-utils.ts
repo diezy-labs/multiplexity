@@ -11,6 +11,58 @@ export interface ColumnInfo {
   defaultValue: string | null;
 }
 
+export interface TableEntry {
+  schema?: string;
+  name: string;
+}
+
+/** Normalizes legacy string[] or PG multi-schema { schema, name }[] responses. */
+export function normalizeTableEntries(raw: unknown): TableEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TableEntry[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      out.push({ name: item });
+    } else if (item && typeof item === 'object') {
+      const obj = item as { schema?: unknown; name?: unknown };
+      if (typeof obj.name === 'string' && obj.name) {
+        out.push({
+          schema: typeof obj.schema === 'string' && obj.schema ? obj.schema : undefined,
+          name: obj.name,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Returns sorted unique schema names present in table entries (empty if none). */
+export function getDistinctSchemas(entries: readonly TableEntry[]): string[] {
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (entry.schema) seen.add(entry.schema);
+  }
+  return [...seen].sort((a, b) => (a === 'public' ? -1 : b === 'public' ? 1 : a.localeCompare(b)));
+}
+
+/** Qualifies table identifier for SQL preview (PostgreSQL uses "schema"."table" for non-public schemas). */
+export function formatTableQualifiedSql(
+  dbType: string,
+  dbName: string,
+  tableName: string,
+  schemaName?: string,
+): string {
+  const isPg = dbType.toLowerCase().startsWith('postgres');
+  if (isPg) {
+    const esc = (id: string) => `"${id.replace(/"/g, '""')}"`;
+    if (schemaName && schemaName !== 'public') {
+      return `${esc(schemaName)}.${esc(tableName)}`;
+    }
+    return esc(tableName);
+  }
+  return `\`${dbName}\`.\`${tableName}\``;
+}
+
 export type NodeType = 'database' | 'table' | 'column';
 
 export interface TreeNodeState {

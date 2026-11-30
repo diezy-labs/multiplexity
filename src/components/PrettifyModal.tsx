@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Dialog from '@/components/Dialog';
 import { AppIcon, Button, PanelTabs } from '@/components/ui';
 import { expandNestedJsonStrings, stripAnsiCodes } from '@/lib/toolbox/utils';
 
@@ -72,44 +73,30 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px]" onClick={onClose} aria-hidden="true" />
-      <div role="dialog" aria-modal="true" className="relative w-full max-w-3xl max-h-[85vh] ui-dialog rounded-2xl flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)]">
-          <h2 className="text-lg font-semibold">
-            Prettify Log
-          </h2>
-          <div className="flex items-center gap-2">
-            {/* View toggle */}
-            <PanelTabs
-              ariaLabel="Prettify view mode"
-              size="sm"
-              value={viewMode}
-              onChange={setViewMode}
-              tabs={[
-                { id: 'pretty', label: 'Pretty' },
-                { id: 'raw', label: 'Raw' },
-              ]}
-            />
-            {/* Copy */}
-            <Button
-              type="button"
-              size="sm"
-              leadingIcon={<AppIcon name="copy" size={13} />}
-              onClick={copyToClipboard}
-            >
-              Copy
-            </Button>
-            {/* Close */}
-            <button type="button" onClick={onClose} className="icon-action text-[var(--ui-text-muted)]" aria-label="Close">
-              <AppIcon name="x" size={18} />
-            </button>
-          </div>
+    <Dialog title="Prettify Log" onClose={onClose} className="max-w-3xl">
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--ui-border)]">
+          <PanelTabs
+            ariaLabel="Prettify view mode"
+            size="sm"
+            value={viewMode}
+            onChange={setViewMode}
+            tabs={[
+              { id: 'pretty', label: 'Pretty' },
+              { id: 'raw', label: 'Raw' },
+            ]}
+          />
+          <Button
+            type="button"
+            size="sm"
+            leadingIcon={<AppIcon name="copy" size={13} />}
+            onClick={copyToClipboard}
+          >
+            Copy
+          </Button>
         </div>
 
-        {/* Content */}
-        <div className="flex-1 overflow-auto p-4">
+        <div className="max-h-[65vh] overflow-y-auto pr-1">
           {viewMode === 'raw' ? (
             <pre className="text-xs font-mono whitespace-pre-wrap break-all">
               {rawText}
@@ -119,7 +106,7 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
               {formatted.map((block, i) => (
                 <div key={i}>
                   {block.type === 'json' ? (
-                    <pre className="text-xs font-mono bg-[var(--ui-surface-muted)] rounded-xl p-3 border border-[var(--ui-border)] overflow-x-auto whitespace-pre-wrap">
+                    <pre className="text-xs font-mono bg-[var(--ui-surface-subtle)] rounded-xl p-3 border border-[var(--ui-border)] overflow-x-auto whitespace-pre-wrap">
                       <JsonHighlight json={JSON.stringify(block.content, null, 2)} />
                     </pre>
                   ) : (
@@ -134,7 +121,7 @@ export default function PrettifyModal({ isOpen, onClose, rawText }: PrettifyModa
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -157,21 +144,21 @@ function JsonHighlight({ json }: { json: string }) {
     if (strLit !== undefined) {
       if (colon !== undefined) {
         parts.push(
-          <span key={key++} className="text-cyan-400">
+          <span key={key++} className="text-cyan-800 dark:text-cyan-300">
             {strLit}
           </span>
         );
         parts.push(colon);
       } else {
         parts.push(
-          <span key={key++} className="text-green-400">
+          <span key={key++} className="text-green-800 dark:text-green-300">
             {strLit}
           </span>
         );
       }
     } else if (boolOrNull !== undefined) {
       const cls =
-        boolOrNull === 'null' ? 'text-[var(--ui-text-muted)]' : 'text-purple-400';
+        boolOrNull === 'null' ? 'text-[var(--ui-text-muted)]' : 'text-purple-700 dark:text-purple-300';
       parts.push(
         <span key={key++} className={cls}>
           {boolOrNull}
@@ -179,7 +166,7 @@ function JsonHighlight({ json }: { json: string }) {
       );
     } else if (numLit !== undefined) {
       parts.push(
-        <span key={key++} className="text-yellow-400">
+        <span key={key++} className="text-amber-800 dark:text-amber-300">
           {numLit}
         </span>
       );

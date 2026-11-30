@@ -12,8 +12,15 @@ import ConnectionForm from '@/components/db/ConnectionForm';
 import TableTabs from '@/components/db/TableTabs';
 import type { TableTab } from '@/components/db/TableTabs';
 import type { ConnectionItem } from '@/components/db/ConnectionList';
-import type { ColumnInfo } from '@/components/db/database-tree-utils';
+import {
+  formatTableQualifiedSql,
+  getDistinctSchemas,
+  normalizeTableEntries,
+  type ColumnInfo,
+  type TableEntry,
+} from '@/components/db/database-tree-utils';
 import type { QueryHistoryEntry } from '@/components/db/QueryHistory';
+import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, PanelTabs } from '@/components/ui';
 import type { ConnectionFormData } from '@/components/db/ConnectionForm';
 
@@ -45,6 +52,9 @@ export default function DatabaseManagementPage() {
   // Database tree state — grouped by connection ID
   const [connectionDatabases, setConnectionDatabases] = useState<Record<string, string[]>>({});
   const [tables, setTables] = useState<Record<string, string[]>>({});
+  const [tableEntries, setTableEntries] = useState<Record<string, TableEntry[]>>({});
+  const [selectedSchemas, setSelectedSchemas] = useState<Record<string, string>>({});
+  const [tabSchemas, setTabSchemas] = useState<Record<string, string>>({});
   const [tableStructure, setTableStructure] = useState<Record<string, ColumnInfo[]>>({});
   const [accessDenied, setAccessDenied] = useState<string[]>([]);
   const [treeLoading, setTreeLoading] = useState<Record<string, boolean>>({});
@@ -71,7 +81,7 @@ export default function DatabaseManagementPage() {
   const [confirmQuery, setConfirmQuery] = useState<{ sql: string; selectedText?: string } | null>(null);
 
   // Table action picker state
-  const [tableActionPicker, setTableActionPicker] = useState<{ connId: string; dbName: string; tableName: string } | null>(null);
+  const [tableActionPicker, setTableActionPicker] = useState<{ connId: string; dbName: string; tableName: string; schemaName?: string } | null>(null);
 
   // Error state
   const [apiError, setApiError] = useState<string | null>(null);
@@ -359,7 +369,12 @@ export default function DatabaseManagementPage() {
         }
         return;
       }
-      setTables((prev) => ({ ...prev, [key]: data.tables || [] }));
+      const entries = normalizeTableEntries(data.tables);
+      setTableEntries((prev) => ({ ...prev, [key]: entries }));
+      setTables((prev) => ({
+        ...prev,
+        [key]: entries.map((e) => (e.schema && e.schema !== 'public' ? `${e.schema}.${e.name}` : e.name)),
+      }));
     } catch (err: unknown) {
       setApiError(errMsg(err, 'Failed to load tables'));
     } finally {
@@ -367,13 +382,15 @@ export default function DatabaseManagementPage() {
     }
   }, []);
 
-  const handleExpandTableForConn = useCallback(async (connId: string, dbName: string, tableName: string) => {
+  const handleExpandTableForConn = useCallback(async (connId: string, dbName: string, tableName: string, schemaName?: string) => {
     setActiveConnectionId(connId);
-    const key = `${connId}.${dbName}.${tableName}`;
+    const qualified = schemaName ? `${schemaName}.${tableName}` : tableName;
+    const key = `${connId}.${dbName}.${qualified}`;
     setTreeLoading((prev) => ({ ...prev, [key]: true }));
     try {
+      const schemaQuery = schemaName ? `?schema=${encodeURIComponent(schemaName)}` : '';
       const res = await fetch(
-        `/api/databases/${connId}/schema/${encodeURIComponent(dbName)}/${encodeURIComponent(tableName)}`
+        `/api/databases/${connId}/schema/${encodeURIComponent(dbName)}/${encodeURIComponent(tableName)}${schemaQuery}`
       );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -418,8 +435,9 @@ export default function DatabaseManagementPage() {
   }, [activeConnectionId, fetchHistory]);
 
   // --- Query handlers ---
-  const handlePreviewTable = useCallback(async (connId: string, dbName: string, tableName: string) => {
-    const tabId = `${connId}.${dbName}.${tableName}`;
+  const handlePreviewTable = useCallback(async (connId: string, dbName: string, tableName: string, schemaName?: string) => {
+    const qualified = schemaName && schemaName !== 'public' ? `${schemaName}.${tableName}` : tableName;
+    const tabId = `${connId}.${dbName}.${qualified}`;
 
     // If tab already exists, just switch to it
     const existingTab = tableTabs.find((t) => t.id === tabId);
@@ -430,31 +448,37 @@ export default function DatabaseManagementPage() {
     }
 
     // Show action picker
-    setTableActionPicker({ connId, dbName, tableName });
+    setTableActionPicker({ connId, dbName, tableName, schemaName });
   }, [tableTabs]);
 
   const handleViewTableData = useCallback(async () => {
     if (!tableActionPicker) return;
-    const { connId, dbName, tableName } = tableActionPicker;
+    const { connId, dbName, tableName, schemaName } = tableActionPicker;
     setTableActionPicker(null);
 
-    const tabId = `${connId}.${dbName}.${tableName}`;
+    const qualified = schemaName && schemaName !== 'public' ? `${schemaName}.${tableName}` : tableName;
+    const tabId = `${connId}.${dbName}.${qualified}`;
     const newTab: TableTab = {
       id: tabId,
       connId,
       dbName,
-      tableName,
+      tableName: qualified,
       result: null,
       error: null,
       isLoading: true,
     };
 
+    if (schemaName) {
+      setTabSchemas((prev) => ({ ...prev, [tabId]: schemaName }));
+    }
     setTableTabs((prev) => [...prev, newTab]);
     setActiveTabId(tabId);
     setActivePanel('results');
     setActiveConnectionId(connId);
 
-    const sql = `SELECT * FROM \`${dbName}\`.\`${tableName}\` LIMIT 300`;
+    const targetConn = connections.find((c) => c.id === connId);
+    const qualifiedSql = formatTableQualifiedSql(targetConn?.dbType || 'mysql', dbName, tableName, schemaName);
+    const sql = `SELECT * FROM ${qualifiedSql} LIMIT 300`;
     setSqlValue(sql);
 
     try {
@@ -482,7 +506,7 @@ export default function DatabaseManagementPage() {
     } finally {
       fetchHistory();
     }
-  }, [tableActionPicker, fetchHistory]);
+  }, [tableActionPicker, fetchHistory, connections]);
 
   // DDL modal state
   const [ddlContent, setDdlContent] = useState<{ tableName: string; ddl: string } | null>(null);
@@ -490,12 +514,17 @@ export default function DatabaseManagementPage() {
 
   const handleViewTableDDL = useCallback(async () => {
     if (!tableActionPicker) return;
-    const { connId, dbName, tableName } = tableActionPicker;
+    const { connId, dbName, tableName, schemaName } = tableActionPicker;
     setTableActionPicker(null);
     setDdlLoading(true);
-    setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: '' });
+    const qualifiedLabel = schemaName && schemaName !== 'public' ? `${dbName}.${schemaName}.${tableName}` : `${dbName}.${tableName}`;
+    setDdlContent({ tableName: qualifiedLabel, ddl: '' });
 
-    const sql = `SHOW CREATE TABLE \`${dbName}\`.\`${tableName}\``;
+    const targetConn = connections.find((c) => c.id === connId);
+    const isPg = (targetConn?.dbType || '').toLowerCase().startsWith('postgres');
+    const sql = isPg
+      ? `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = '${(schemaName || 'public').replace(/'/g, "''")}' AND table_name = '${tableName.replace(/'/g, "''")}' ORDER BY ordinal_position`
+      : `SHOW CREATE TABLE \`${dbName}\`.\`${tableName}\``;
 
     try {
       const res = await fetch(`/api/databases/${connId}/query`, {
@@ -514,15 +543,15 @@ export default function DatabaseManagementPage() {
       let ddlText = '';
       if (result.rows && result.rows.length > 0) {
         const row = result.rows[0];
-        ddlText = row['Create Table'] || row['Create View'] || JSON.stringify(row, null, 2);
+        ddlText = row['Create Table'] || row['Create View'] || JSON.stringify(result.rows, null, 2);
       }
-      setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: ddlText });
+      setDdlContent({ tableName: qualifiedLabel, ddl: ddlText });
     } catch (err: unknown) {
-      setDdlContent({ tableName: `${dbName}.${tableName}`, ddl: `-- Error: ${errMsg(err, 'Failed to load DDL')}` });
+      setDdlContent({ tableName: qualifiedLabel, ddl: `-- Error: ${errMsg(err, 'Failed to load DDL')}` });
     } finally {
       setDdlLoading(false);
     }
-  }, [tableActionPicker]);
+  }, [tableActionPicker, connections]);
 
   const handleCopyDDL = useCallback(() => {
     if (ddlContent?.ddl) {
@@ -537,7 +566,13 @@ export default function DatabaseManagementPage() {
       prev.map((t) => (t.id === tabId ? { ...t, isLoading: true, error: null } : t))
     );
 
-    const sql = `SELECT * FROM \`${dbName}\`.\`${tableName}\` LIMIT 300`;
+    const targetConn = connections.find((c) => c.id === connId);
+    const schemaName = tabSchemas[tabId];
+    const dotIdx = !schemaName && tableName.includes('.') ? tableName.indexOf('.') : -1;
+    const resolvedSchema = schemaName || (dotIdx > 0 ? tableName.slice(0, dotIdx) : undefined);
+    const rawTable = dotIdx > 0 ? tableName.slice(dotIdx + 1) : tableName;
+    const qualifiedSql = formatTableQualifiedSql(targetConn?.dbType || 'mysql', dbName, rawTable, resolvedSchema);
+    const sql = `SELECT * FROM ${qualifiedSql} LIMIT 300`;
 
     try {
       const res = await fetch(`/api/databases/${connId}/query`, {
@@ -562,7 +597,7 @@ export default function DatabaseManagementPage() {
         )
       );
     }
-  }, []);
+  }, [connections, tabSchemas]);
 
   const handleCloseTab = useCallback((tabId: string) => {
     setTableTabs((prev) => {
@@ -832,12 +867,15 @@ export default function DatabaseManagementPage() {
                   />
                 )}
               </div>
-              <div className="flex-1 overflow-y-auto px-3 pb-3">
+              <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
                 {connections.filter((c) => c.status === 'connected').length > 0 ? (
                   <ConnectionTreeView
                     connections={connections.filter((c) => c.status === 'connected')}
                     connectionDatabases={connectionDatabases}
                     tables={tables}
+                    tableEntries={tableEntries}
+                    selectedSchemas={selectedSchemas}
+                    onSelectSchema={(dbKey, schema) => setSelectedSchemas((prev) => ({ ...prev, [dbKey]: schema }))}
                     tableStructure={tableStructure}
                     accessDenied={accessDenied}
                     treeLoading={treeLoading}
@@ -1078,6 +1116,9 @@ interface ConnectionTreeViewProps {
   connections: ConnectionItem[];
   connectionDatabases: Record<string, string[]>;
   tables: Record<string, string[]>;
+  tableEntries: Record<string, TableEntry[]>;
+  selectedSchemas: Record<string, string>;
+  onSelectSchema: (dbKey: string, schema: string) => void;
   tableStructure: Record<string, ColumnInfo[]>;
   accessDenied: string[];
   treeLoading: Record<string, boolean>;
@@ -1085,8 +1126,8 @@ interface ConnectionTreeViewProps {
   searchQuery: string;
   onExpandConnection: (connId: string) => void;
   onExpandDatabase: (connId: string, dbName: string) => void;
-  onExpandTable: (connId: string, dbName: string, tableName: string) => void;
-  onPreviewTable: (connId: string, dbName: string, tableName: string) => void;
+  onExpandTable: (connId: string, dbName: string, tableName: string, schemaName?: string) => void;
+  onPreviewTable: (connId: string, dbName: string, tableName: string, schemaName?: string) => void;
   onSelectConnection: (connId: string) => void;
 }
 
@@ -1094,6 +1135,9 @@ function ConnectionTreeView({
   connections,
   connectionDatabases,
   tables,
+  tableEntries,
+  selectedSchemas,
+  onSelectSchema,
   tableStructure,
   accessDenied,
   treeLoading,
@@ -1137,15 +1181,16 @@ function ConnectionTreeView({
     });
   }
 
-  function handleToggleTable(connId: string, dbName: string, tableName: string) {
-    const key = `${connId}.${dbName}.${tableName}`;
+  function handleToggleTable(connId: string, dbName: string, tableName: string, schemaName?: string) {
+    const qualified = schemaName ? `${schemaName}.${tableName}` : tableName;
+    const key = `${connId}.${dbName}.${qualified}`;
     setExpandedTables((prev) => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
       } else {
         next.add(key);
-        onExpandTable(connId, dbName, tableName);
+        onExpandTable(connId, dbName, tableName, schemaName);
       }
       return next;
     });
@@ -1222,10 +1267,15 @@ function ConnectionTreeView({
                     const isDbExpanded = expandedDatabases.has(dbKey);
                     const isDbLoading = treeLoading[dbKey] ?? false;
                     const isDbAccessDenied = accessDenied.includes(dbKey);
-                    const allDbTables = tables[dbKey] ?? [];
+                    const entries = tableEntries[dbKey] ?? normalizeTableEntries(tables[dbKey] ?? []);
+                    const distinctSchemas = getDistinctSchemas(entries);
+                    const activeSchema = selectedSchemas[dbKey] || 'all';
+                    const schemaFiltered = activeSchema === 'all'
+                      ? entries
+                      : entries.filter((entry) => entry.schema === activeSchema);
                     const dbTables = query
-                      ? allDbTables.filter((t) => t.toLowerCase().includes(query) || dbName.toLowerCase().includes(query))
-                      : allDbTables;
+                      ? schemaFiltered.filter((t) => t.name.toLowerCase().includes(query) || (t.schema || '').toLowerCase().includes(query) || dbName.toLowerCase().includes(query))
+                      : schemaFiltered;
 
                     return (
                       <li key={dbKey} role="treeitem" aria-expanded={isDbExpanded}>
@@ -1260,14 +1310,32 @@ function ConnectionTreeView({
 
                         {/* Tables list */}
                         {isDbExpanded && !isDbAccessDenied && (
-                          <ul className="ml-4 mt-0.5 space-y-0.5" role="group">
+                          <ul className="ml-4 mt-0.5 space-y-0.5 overflow-x-hidden" role="group">
+                            {distinctSchemas.length > 0 && (
+                              <li className="px-1 pb-1">
+                                <Select
+                                  aria-label={`Schema filter for ${dbName}`}
+                                  className="w-full ui-field-sm"
+                                  value={activeSchema}
+                                  onChange={(e) => onSelectSchema(dbKey, e.target.value)}
+                                >
+                                  <option value="all">All schemas ({distinctSchemas.length})</option>
+                                  {distinctSchemas.map((schemaName) => (
+                                    <option key={schemaName} value={schemaName}>{schemaName}</option>
+                                  ))}
+                                </Select>
+                              </li>
+                            )}
                             {dbTables.length === 0 && !isDbLoading && (
                               <li className="px-2 py-1 text-xs text-[var(--ui-text-muted)] italic">
                                 No tables found
                               </li>
                             )}
-                            {dbTables.map((tableName) => {
-                              const tableKey = `${conn.id}.${dbName}.${tableName}`;
+                            {dbTables.map((entry) => {
+                              const tableName = entry.name;
+                              const schemaName = entry.schema;
+                              const displayName = schemaName && schemaName !== 'public' ? `${schemaName}.${tableName}` : tableName;
+                              const tableKey = `${conn.id}.${dbName}.${schemaName ? `${schemaName}.${tableName}` : tableName}`;
                               const isTableExpanded = expandedTables.has(tableKey);
                               const isTableLoading = treeLoading[tableKey] ?? false;
                               const columns = tableStructure[tableKey] ?? [];
@@ -1277,14 +1345,14 @@ function ConnectionTreeView({
                                   {/* Table node */}
                                   <button
                                     type="button"
-                                    onClick={() => handleToggleTable(conn.id, dbName, tableName)}
+                                    onClick={() => handleToggleTable(conn.id, dbName, tableName, schemaName)}
                                     onDoubleClick={(e) => {
                                       e.preventDefault();
-                                      onPreviewTable(conn.id, dbName, tableName);
+                                      onPreviewTable(conn.id, dbName, tableName, schemaName);
                                     }}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
-                                      onPreviewTable(conn.id, dbName, tableName);
+                                      onPreviewTable(conn.id, dbName, tableName, schemaName);
                                     }}
                                     className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                                   >
@@ -1293,8 +1361,13 @@ function ConnectionTreeView({
                                     </span>
                                     <AppIcon name="spreadsheet" size={13} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
                                     <span className="truncate">
-                                      {tableName}
+                                      {displayName}
                                     </span>
+                                    {schemaName && (
+                                      <span className="ml-auto text-[10px] text-[var(--ui-text-muted)] shrink-0">
+                                        {schemaName}
+                                      </span>
+                                    )}
                                     {isTableLoading && (
                                       <span className="ml-auto flex-shrink-0"><LoadingSpinner /></span>
                                     )}

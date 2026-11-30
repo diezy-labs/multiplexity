@@ -7,6 +7,9 @@ import {
   isDatabaseAccessDenied,
   getNodeIcon,
   getChevron,
+  normalizeTableEntries,
+  getDistinctSchemas,
+  formatTableQualifiedSql,
 } from '../../src/components/db/database-tree-utils';
 import type { ColumnInfo } from '../../src/components/db/database-tree-utils';
 
@@ -164,6 +167,31 @@ describe('database-tree-utils', () => {
 
     it('should return right arrow for collapsed state', () => {
       expect(getChevron(false)).toBe('▶');
+    });
+  });
+
+  describe('PostgreSQL multi-schema utilities (FE-TECH-05)', () => {
+    it('normalizes legacy string[] and PG { schema, name }[] responses', () => {
+      expect(normalizeTableEntries(['users', { schema: 'billing', name: 'invoices' }])).toEqual([
+        { name: 'users' },
+        { schema: 'billing', name: 'invoices' },
+      ]);
+    });
+
+    it('returns sorted distinct schemas with public first', () => {
+      const schemas = getDistinctSchemas([
+        { schema: 'orders', name: 'items' },
+        { schema: 'public', name: 'users' },
+        { schema: 'billing', name: 'invoices' },
+        { schema: 'billing', name: 'payments' },
+      ]);
+      expect(schemas).toEqual(['public', 'billing', 'orders']);
+    });
+
+    it('qualifies PostgreSQL non-public schema tables as "schema"."table"', () => {
+      expect(formatTableQualifiedSql('postgresql', 'app_db', 'invoices', 'billing')).toBe('"billing"."invoices"');
+      expect(formatTableQualifiedSql('postgresql', 'app_db', 'users', 'public')).toBe('"users"');
+      expect(formatTableQualifiedSql('mysql', 'app_db', 'users')).toBe('`app_db`.`users`');
     });
   });
 });

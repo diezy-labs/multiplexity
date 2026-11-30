@@ -943,7 +943,7 @@ export default function DashboardPage() {
         <PageActions>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setCardsCollapsed(value => !value)}
-              aria-expanded={!cardsCollapsed} aria-controls="vm-card-grid"
+              aria-expanded={!cardsCollapsed} aria-controls={!cardsCollapsed && !isLoading && vms.length > 0 ? 'vm-card-grid' : undefined}
               aria-label={cardsCollapsed ? 'Show SSH hosts' : 'Hide SSH hosts'}
               className="icon-action text-[var(--ui-text-muted)]">
               <AppIcon name={cardsCollapsed ? 'caret-right' : 'caret-down'} size={16} />

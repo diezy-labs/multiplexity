@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import ConfirmDialog from '@/components/ConfirmDialog';
 import IntegrationsSettings from '@/components/IntegrationsSettings';
 import MarkdownOutput from '@/components/MarkdownOutput';
+import McpToolRunnerModal from '@/components/McpToolRunnerModal';
 import Select from '@/components/Select';
 import { useLibraryApps } from '@/components/LibraryProvider';
 import { AppIcon, Badge, Button, EmptyState, PanelTabs, ProviderLogo, SecondaryShell, SecondarySidebar, Skeleton, Switch } from '@/components/ui';
@@ -16,6 +17,7 @@ import {
   type AppState,
   type LibraryApp,
   type LibraryMcpServer,
+  type LibraryMcpTool,
   type LibraryPolicySummary,
   type LibrarySkill,
   type LibrarySkillDetail,
@@ -247,6 +249,7 @@ function AppDetail({
   const [permFilter, setPermFilter] = useState<'all' | 'read' | 'write'>('all');
   const [permSearch, setPermSearch] = useState('');
   const [skillBusyId, setSkillBusyId] = useState('');
+  const [runningMcp, setRunningMcp] = useState<{ server: LibraryMcpServer; tool: LibraryMcpTool } | null>(null);
 
   useEffect(() => {
     if (!state.connections.some(c => c.id === selectedConnId)) {
@@ -473,20 +476,52 @@ function AppDetail({
         )}
 
         {app.id === 'mcp' && mcpServers && mcpServers.length > 0 && (
-          <div className="space-y-1.5 pt-1">
+          <div className="space-y-2 pt-1">
             <h4 className="text-xs font-semibold uppercase tracking-wide library-muted">
               Discovered MCP Server Tools ({mcpServers.reduce((n, s) => n + s.tools.length, 0)})
             </h4>
             {mcpServers.map(srv => (
-              <div key={srv.id} className="library-skill-row">
-                <div className="min-w-0 flex-1">
-                  <strong className="block truncate text-sm">{srv.label}</strong>
-                  <span className="library-muted block truncate font-mono text-xs">{srv.transport} · {srv.target}</span>
+              <div key={srv.id} className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2">
+                <div className="library-skill-row !p-0 !border-0 hover:!bg-transparent">
+                  <div className="min-w-0 flex-1">
+                    <strong className="block truncate text-sm">{srv.label}</strong>
+                    <span className="library-muted block truncate font-mono text-xs">{srv.transport} · {srv.target}</span>
+                  </div>
+                  <Badge tone={srv.tools.length > 0 ? 'success' : 'neutral'}>{srv.tools.length} tools</Badge>
                 </div>
-                <Badge tone={srv.tools.length > 0 ? 'success' : 'neutral'}>{srv.tools.length} tools</Badge>
+                {srv.tools.length > 0 && (
+                  <ul className="divide-y divide-[var(--ui-border)] rounded-lg border border-[var(--ui-border)]">
+                    {srv.tools.map((tool) => (
+                      <li key={tool.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <span className="font-mono font-semibold">{tool.name}</span>
+                          {tool.description && (
+                            <span className="library-muted block truncate">{tool.description}</span>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          leadingIcon={<AppIcon name="play" size={13} />}
+                          disabled={srv.enabled === false}
+                          onClick={() => setRunningMcp({ server: srv, tool })}
+                        >
+                          Inspect / Run Tool
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             ))}
           </div>
+        )}
+
+        {runningMcp && (
+          <McpToolRunnerModal
+            server={runningMcp.server}
+            tool={runningMcp.tool}
+            onClose={() => setRunningMcp(null)}
+          />
         )}
 
         {policies && (
