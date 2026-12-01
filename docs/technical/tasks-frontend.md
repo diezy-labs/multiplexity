@@ -8,7 +8,7 @@
 
 ## Phase 1 — Vertical Slices & Contract Closing
 
-- [ ] **`FE-TECH-01` `[P1]` Implement **MCP Read-Only Tool Runner & HITL Confirmation Modal** (`#24`)**
+- [x] **`FE-TECH-01` `[P1]` Implement **MCP Read-Only Tool Runner & HITL Confirmation Modal** (`#24`)**
   - **Dependencies:** `DES-TECH-01` (Backend `POST /api/mcp/{id}/call` already exists in [`mcp.rs`](../../rust/app/src/pilot/mcp.rs#L303))
   - **Target Files:** [`src/pages/Library.tsx`](../../src/pages/Library.tsx#L243), new `src/components/McpToolRunnerModal.tsx` (reusing [`Dialog.tsx`](../../src/components/Dialog.tsx) & [`MarkdownOutput.tsx`](../../src/components/MarkdownOutput.tsx))
   - **Technical Scope:**
@@ -19,7 +19,7 @@
     - **Given** a probed MCP server with tool `smoke_inspect`, **When** user clicks Run Tool, fills `service: "checkout"`, and confirms, **Then** `POST /api/mcp/{id}/call` sends `confirmed: true` and renders the redacted output; **When** cancelled before confirm, **Then** zero `POST .../call` requests occur.
   - **DoD:** Vitest test covering modal render, cancel (0 fetches), confirm (`confirmed: true`), and `412`/`400` error display; `npm run typecheck`, `npm run lint`, `npm test` pass.
 
-- [ ] **`FE-TECH-02` `[P1]` Upgrade **`Confluent.tsx`** & Integrations Form for Lag, Schema Registry & Save-to-Case (`#23`)**
+- [x] **`FE-TECH-02` `[P1]` Upgrade **`Confluent.tsx`** & Integrations Form for Lag, Schema Registry & Save-to-Case (`#23`)**
   - **Dependencies:** `BE-TECH-04`, `DES-TECH-03`
   - **Target Files:** [`src/pages/Confluent.tsx`](../../src/pages/Confluent.tsx), [`src/components/IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx)
   - **Technical Scope:**
@@ -30,7 +30,7 @@
     - **Given** `GET /api/connectors/{id}/confluent-metadata` returns topics + consumer lag + `partialErrors.schemas`, **When** `Confluent.tsx` renders, **Then** Topics & Lag tables render cleanly while Schema Registry tab displays the scoped error banner, and clicking Save to Case attaches the snapshot to selected case.
   - **DoD:** Vitest unit test covering multi-tab Confluent state, partial error resilience, and Save-to-Case flow.
 
-- [ ] **`FE-TECH-03` `[P1]` Add Checkmarx Edition Form & Structured SCA Lockfile UI in `Investigate` (`#22`)**
+- [x] **`FE-TECH-03` `[P1]` Add Checkmarx Edition Form & Structured SCA Lockfile UI in `Investigate` (`#22`)**
   - **Dependencies:** `BE-TECH-03`, `DES-TECH-02`
   - **Target Files:** [`src/components/IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx), [`src/pages/Investigate.tsx`](../../src/pages/Investigate.tsx)
   - **Technical Scope:**
@@ -41,7 +41,7 @@
     - **Given** an Evidence Item containing Checkmarx SCA metadata (`lodash@4.17.20`, `fixedVersion: "4.17.21"`, `lockfileMatch: "matched"`), **When** opened in `Investigate.tsx`, **Then** severity, upgrade target, and lockfile badge render clearly and can be selected in AI Send Preview.
   - **DoD:** Vitest tests verify Checkmarx settings payload & structured Evidence Item rendering.
 
-- [ ] **`FE-TECH-04` `[P1]` Wire Jira Issue / JQL Lookup & Bitbucket/GHES Cards in `Investigate` (`#21`)**
+- [x] **`FE-TECH-04` `[P1]` Wire Jira Issue / JQL Lookup & Bitbucket/GHES Cards in `Investigate` (`#21`)**
   - **Dependencies:** `BE-TECH-05`, `DES-TECH-02`
   - **Target Files:** [`src/pages/Investigate.tsx`](../../src/pages/Investigate.tsx), [`src/pages/CodeReview.tsx`](../../src/pages/CodeReview.tsx)
   - **Technical Scope:**
@@ -51,7 +51,7 @@
     - **Given** an active case with `revision: "abc1234"` and imported PR at commit `"def5678"`, **When** displayed in `Investigate.tsx`, **Then** a non-blocking revision mismatch badge appears and user can jump cleanly to `/code-review` via `<Link>`.
   - **DoD:** Vitest tests cover Jira lookup, revision mismatch badge, and SPA navigation.
 
-- [ ] **`FE-TECH-05` `[P2]` Add PostgreSQL Schema Picker & Standardize `PrettifyModal` on `Dialog.tsx`**
+- [x] **`FE-TECH-05` `[P2]` Add PostgreSQL Schema Picker & Standardize `PrettifyModal` on `Dialog.tsx`**
   - **Dependencies:** `BE-TECH-06`, `DES-TECH-04`
   - **Target Files:** [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx), `src/components/db/DBTreeView.tsx` (or schema sidebar component), [`src/components/PrettifyModal.tsx`](../../src/components/PrettifyModal.tsx)
   - **Technical Scope:**
@@ -62,7 +62,7 @@
     - **Given** `PrettifyModal` opens and closes via Escape, **When** tested with React Testing Library, **Then** `<dialog>` accessibility attributes (`aria-modal`, `role="dialog"`) and XSS escaping remain intact.
   - **DoD:** Existing `db-tree-view.test.ts` + `presentation.test.tsx` updated & passing.
 
-- [ ] **`FE-TECH-06` `[P2]` Add `allowedRepoRoots` Configuration in `Settings -> Policies`**
+- [x] **`FE-TECH-06` `[P2]` Add `allowedRepoRoots` Configuration in `Settings -> Policies`**
   - **Dependencies:** `BE-TECH-07`
   - **Target Files:** [`src/pages/Settings.tsx`](../../src/pages/Settings.tsx)
   - **Technical Scope:**

@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { createServer } = require('node:http');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
@@ -27,10 +29,10 @@ function createHttpClient(origin) {
       signal: AbortSignal.timeout(15000),
     });
     const allowed = Array.isArray(expected) ? expected : [expected];
-    assert.ok(
-      allowed.includes(response.status),
-      `${method} ${route}: expected ${allowed.join('/')} got ${response.status}`
-    );
+    if (!allowed.includes(response.status)) {
+      const errText = await response.text().catch(() => '');
+      assert.fail(`${method} ${route}: expected ${allowed.join('/')} got ${response.status} (${errText})`);
+    }
     for (const cookie of response.headers.getSetCookie()) {
       const pair = cookie.split(';')[0];
       const separator = pair.indexOf('=');
@@ -69,6 +71,97 @@ async function startMockServer(handler) {
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
     url,
+    close: () => new Promise(resolve => server.close(resolve)),
+  };
+}
+
+function generateLocalhostCert() {
+  const derLen = n => (n < 128 ? Buffer.from([n]) : n < 256 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 255]));
+  const tlv = (tag, b) => Buffer.concat([Buffer.from([tag]), derLen(b.length), b]);
+  const seq = (...a) => tlv(0x30, Buffer.concat(a));
+  const set = (...a) => tlv(0x31, Buffer.concat(a));
+  const oid = bytes => tlv(0x06, Buffer.from(bytes));
+  const utf8 = s => tlv(0x0c, Buffer.from(s));
+  const utc = s => tlv(0x17, Buffer.from(s));
+  const int = b => (b[0] & 0x80 ? tlv(0x02, Buffer.concat([Buffer.from([0]), b])) : tlv(0x02, b));
+  const bitstr = b => tlv(0x03, Buffer.concat([Buffer.from([0]), b]));
+  const alg = seq(oid([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])); // ecdsa-with-SHA256
+  const validity = seq(utc('250101000000Z'), utc('350101000000Z'));
+  const toPem = der => `-----BEGIN CERTIFICATE-----\n${der.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`;
+
+  const caKeys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const leafKeys = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const caName = seq(set(seq(oid([0x55, 0x04, 0x03]), utf8('Smoke Test CA'))));
+  const leafName = seq(set(seq(oid([0x55, 0x04, 0x03]), utf8('127.0.0.1'))));
+
+  // Root CA (CA:TRUE, keyCertSign) + leaf server cert (CA:FALSE, serverAuth, SAN IP:127.0.0.1) for rustls/webpki.
+  const caExts = seq(
+    seq(oid([0x55, 0x1d, 0x13]), Buffer.from([0x01, 0x01, 0xff]), tlv(0x04, seq(Buffer.from([0x01, 0x01, 0xff])))),
+    seq(oid([0x55, 0x1d, 0x0f]), Buffer.from([0x01, 0x01, 0xff]), tlv(0x04, bitstr(Buffer.from([0x04]))))
+  );
+  const caTbs = seq(
+    tlv(0xa0, int(Buffer.from([2]))),
+    int(Buffer.from([1])),
+    alg,
+    caName,
+    validity,
+    caName,
+    caKeys.publicKey.export({ type: 'spki', format: 'der' }),
+    tlv(0xa3, caExts)
+  );
+  const caDer = seq(caTbs, alg, bitstr(crypto.sign('sha256', caTbs, caKeys.privateKey)));
+
+  const leafExts = seq(
+    seq(oid([0x55, 0x1d, 0x13]), Buffer.from([0x01, 0x01, 0xff]), tlv(0x04, seq())),
+    seq(oid([0x55, 0x1d, 0x0f]), Buffer.from([0x01, 0x01, 0xff]), tlv(0x04, bitstr(Buffer.from([0x80])))),
+    seq(oid([0x55, 0x1d, 0x25]), tlv(0x04, seq(oid([0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01])))),
+    seq(oid([0x55, 0x1d, 0x11]), tlv(0x04, seq(tlv(0x87, Buffer.from([127, 0, 0, 1])))))
+  );
+  const leafTbs = seq(
+    tlv(0xa0, int(Buffer.from([2]))),
+    int(Buffer.from([2])),
+    alg,
+    caName,
+    validity,
+    leafName,
+    leafKeys.publicKey.export({ type: 'spki', format: 'der' }),
+    tlv(0xa3, leafExts)
+  );
+  const leafDer = seq(leafTbs, alg, bitstr(crypto.sign('sha256', leafTbs, caKeys.privateKey)));
+  return {
+    ca: toPem(caDer),
+    cert: toPem(leafDer),
+    key: leafKeys.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+  };
+}
+
+async function startHttpsMockServer(handler) {
+  const { ca, cert, key } = generateLocalhostCert();
+  const server = https.createServer({ cert, key }, (req, res) => {
+    let raw = '';
+    req.on('data', chunk => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      let body = null;
+      if (raw) {
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          body = raw;
+        }
+      }
+      handler(req, res, { raw, body });
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const url = `https://127.0.0.1:${server.address().port}`;
+  return {
+    url,
+    cert: ca,
     close: () => new Promise(resolve => server.close(resolve)),
   };
 }
@@ -194,12 +287,12 @@ async function verifyMcpHitlAndPagination(clientA) {
       'MCP probe must paginate via nextCursor to discover both tools'
     );
 
-    // 412 Precondition Required when confirmed !== true
+    // 428 Precondition Required when confirmed !== true
     await clientA.call(
       `/api/mcp/${mcpId}/call`,
       'POST',
       { tool: 'smoke_inspect', arguments: { service: 'checkout' } },
-      412
+      428
     );
 
     // 400 Bad Request for unprobed tool name
@@ -266,7 +359,7 @@ async function verifyOrgRedactionOnPersistence(clientA, caseId) {
       runKey: 'PAY-BUILD-7',
     });
     const caseDetails = await clientA.call(`/api/cases/${caseId}`);
-    const persistedCi = caseDetails.evidence.find(item => item.id === ciRun.itemId);
+    const persistedCi = caseDetails.items.find(item => item.id === ciRun.itemId);
     assert.ok(persistedCi, 'Persisted CI run evidence item missing');
     assert.ok(
       !persistedCi.content.includes('CORP-4821') && persistedCi.content.includes('[REDACTED]'),
@@ -353,7 +446,9 @@ async function verifyMultiUserBola({ origin, directory, clientA, caseAId, dbAId,
   );
 
   // 3. Database schema BOLA & identifier validation (BE-TECH-06)
-  await clientA.call(`/api/databases/${dbAId}/schema/..`, 'GET', undefined, 400);
+  // Node fetch() normalizes dot segments in URL paths, so verify identifier() via oversized path and ?schema=.. query param.
+  await clientA.call(`/api/databases/${dbAId}/schema/${'a'.repeat(256)}`, 'GET', undefined, 400);
+  await clientA.call(`/api/databases/${dbAId}/schema/appdb?schema=..`, 'GET', undefined, 400);
   await clientB.call(`/api/databases/${dbAId}/schema/appdb?schema=billing`, 'GET', undefined, 404);
   await clientB.call(`/api/databases/${dbAId}/schema/appdb/invoices?schema=billing`, 'GET', undefined, 404);
 
@@ -581,7 +676,7 @@ async function verifyConfluentContract(clientA) {
 
 async function verifyJiraAndScmContract(clientA, caseId) {
   const scmJiraMock = await startMockServer((req, res) => {
-    if (req.url === '/rest/api/2/issue/PAY-412') {
+    if (req.url.startsWith('/rest/api/2/issue/PAY-412')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -619,6 +714,29 @@ async function verifyJiraAndScmContract(clientA, caseId) {
     res.writeHead(404).end('{}');
   });
 
+  const bbHttpsMock = await startHttpsMockServer((req, res) => {
+    if (req.url.startsWith('/rest/api/latest/projects/PAY/repos/checkout/pull-requests')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          values: [
+            {
+              id: 42,
+              title: 'Fix payment retry CORP-4821',
+              state: 'OPEN',
+              author: { user: { displayName: 'Bob Dev' } },
+              fromRef: { displayId: 'fix/retry', latestCommit: 'deadbeef1234' },
+              toRef: { displayId: 'main' },
+              links: { self: [{ href: 'https://git.internal/pr/42' }] },
+            },
+          ],
+        })
+      );
+      return;
+    }
+    res.writeHead(404).end('{}');
+  });
+
   try {
     const jira = await clientA.call('/api/connectors', 'POST', {
       kind: 'jira',
@@ -634,11 +752,20 @@ async function verifyJiraAndScmContract(clientA, caseId) {
     assert.ok(!jiraRes.issues[0].summary.includes('CORP-4821') && jiraRes.issues[0].summary.includes('[REDACTED]'));
     assert.equal(jiraRes.issues[0].status, 'In Progress');
 
+    // Enforce HTTPS-only SCM connector URL guard
+    await clientA.call(
+      '/api/connectors',
+      'POST',
+      { kind: 'bitbucket', label: 'Insecure Bitbucket', baseUrl: scmJiraMock.url, token: 'bb-tok' },
+      400
+    );
+
     const bb = await clientA.call('/api/connectors', 'POST', {
       kind: 'bitbucket',
       label: 'Smoke Bitbucket',
-      baseUrl: scmJiraMock.url,
+      baseUrl: bbHttpsMock.url,
       token: 'bb-tok',
+      caPem: bbHttpsMock.cert,
     });
     const bbRun = await clientA.call(`/api/cases/${caseId}/ci-run`, 'POST', {
       connectorId: bb.connector.id,
@@ -649,13 +776,14 @@ async function verifyJiraAndScmContract(clientA, caseId) {
     assert.equal(bbRun.metadata?.targetBranch, 'main');
     assert.equal(bbRun.metadata?.commitSha, 'deadbeef1234');
     const caseDetails = await clientA.call(`/api/cases/${caseId}`);
-    const bbItem = caseDetails.evidence.find(e => e.id === bbRun.itemId);
+    const bbItem = caseDetails.items.find(e => e.id === bbRun.itemId);
     assert.ok(bbItem && !bbItem.content.includes('CORP-4821') && bbItem.content.includes('[REDACTED]'));
 
     await clientA.call(`/api/connectors/${jira.connector.id}`, 'DELETE');
     await clientA.call(`/api/connectors/${bb.connector.id}`, 'DELETE');
     console.log('SMOKE_JIRA_SCM_OK');
   } finally {
+    await bbHttpsMock.close();
     await scmJiraMock.close();
   }
 }

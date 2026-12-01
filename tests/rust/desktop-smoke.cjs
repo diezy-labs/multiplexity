@@ -1,9 +1,10 @@
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const assert = require('node:assert/strict');
+const { cleanupSmokeCredential } = require('./browser-lib.cjs');
 const { loginFixture, verifyCodeReview, verifyLibrary } = require('./code-review-flow.cjs');
 const { verifyAIProviders } = require('./ai-provider-flow.cjs');
 const root = path.resolve(__dirname, '../..');
@@ -125,7 +126,17 @@ async function main() {
   console.log('TAURI_RUST_DESKTOP_SMOKE_OK');
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(() => {
-  if (!child?.pid) return;
-  if (process.platform === 'win32') spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
-  else child.kill();
+  try {
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32') {
+        execFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+      } else {
+        child.kill();
+      }
+    }
+  } catch {
+    // Ignore already-exited process during teardown.
+  }
+  cleanupSmokeCredential(directory);
+  fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
