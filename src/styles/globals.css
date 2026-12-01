@@ -253,6 +253,9 @@ dialog::backdrop {
 .cm-editor .cm-placeholder {
   color: var(--ui-text-muted) !important;
 }
+.dark .cm-editor .cm-placeholder {
+  color: var(--ui-text-secondary) !important;
+}
 
 .dark .cm-editor .cm-content ::selection {
   background-color: #2563eb !important;

@@ -65,7 +65,13 @@ async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.goto(`${page.url().split('/').slice(0, 3).join('/')}${route}`, { waitUntil: 'domcontentloaded' });
   await waitForRouteSettled(evaluate, route);
-  await evaluate(`document.documentElement.classList.toggle('dark', ${JSON.stringify(theme === 'dark')})`);
+  await evaluate(`(() => {
+    document.documentElement.classList.toggle('dark', ${JSON.stringify(theme === 'dark')});
+    for (const anim of document.getAnimations?.() || []) {
+      try { if (Number.isFinite(anim.effect?.getComputedTiming?.().endTime)) anim.finish(); } catch {}
+    }
+  })()`);
+  await new Promise(resolve => setTimeout(resolve, 250));
 
   const overflow = await evaluate(
     '({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth })'

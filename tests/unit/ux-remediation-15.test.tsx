@@ -197,13 +197,13 @@ describe('15-Point UIUX Remediation Verification', () => {
     expect(screen.queryByRole('button', { name: 'Computing speed' })).toBeNull();
 
     // Floating Work in (This computer / Terminal SSH)
-    fireEvent.click(screen.getByRole('button', { name: 'Work environment' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Work environment:/ }));
     let dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('option', { name: /This computer/i })).toBeTruthy();
     expect(within(dialog).getByRole('option', { name: /Prod API/i })).toBeTruthy();
 
     // Floating Folder / Repo (GitHub & Bitbucket)
-    fireEvent.click(screen.getByRole('button', { name: 'Connect repository' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Connect repository:/ }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('option', { name: /diezy-labs\/multiplexity/i })).toBeTruthy();
 
