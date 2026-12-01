@@ -2,10 +2,11 @@
 
 - **Repository:** `multiplexity`
 - **Baseline Historis:** `main` @ `5a7b26a` (`NO-GO` — lihat Bagian 1–5)
-- **Update Audit Track D (Terbaru):** `feat/work-board` @ `cc3032d` (termasuk remediasi `0f4f183`, `78e0a06`, `cc3032d`) — **CONDITIONAL GO (Debug/Dev Verified; Release Bundle & Visual/A11y Pending — lihat Bagian 6)**
-- **Tanggal Audit:** 2026-11-29
+- **Update Audit Track D:** `feat/work-board` @ `cc3032d` (`CONDITIONAL GO` — lihat Bagian 6.A–6.C)
+- **Update Verifikasi Integrasi Phase 2 (Terbaru):** `feat/uiux-remediation` @ `3fd0f20` (+ remediasi verifikasi QA/A11y/Test) — **GO (Automated Web, Rust, WCAG 2.2 AA & Release Tauri Verified; `QA-TECH-06` Live Staging UAT Pending)**
+- **Tanggal Audit:** 2026-12-01
 - **Standar Acuan:** `skills-qa-master` (Modern Testing Pyramid, Bug Triage `S0`–`S3`, OWASP API Top 10 / ASVS, Visual & Accessibility Gate, UAT Go/No-Go)
-- **Keputusan Release Gate (Baseline `main @ 5a7b26a`):** **NO-GO** → **Track D `feat/work-board @ cc3032d`:** **CONDITIONAL GO**
+- **Keputusan Release Gate (Baseline `main @ 5a7b26a`):** **NO-GO** → **Track D:** **CONDITIONAL GO** → **Phase 2 (`feat/uiux-remediation`):** **GO (Automated Release Gate Pass; Live Office Staging UAT `QA-TECH-06` Terjadwal)**
 
 ---
 
@@ -207,6 +208,30 @@ Seluruh temuan pemblokir (`S1`/`S2`) pada baseline `main @ 5a7b26a` telah direme
 | **Rust HTTP + Socket.IO Smoke** | `MULTIPLEXITY_SMOKE_SERVER=.../rust/target/agent/debug/multiplexity-server.exe node tests/rust/smoke.cjs` | **PASS (`0`)** — `RUST_HTTP_SOCKET_SMOKE_OK` |
 | **Tauri WebView2 E2E (Debug)** | `cargo build --manifest-path src-tauri/Cargo.toml` + `node tests/rust/desktop-smoke.cjs --debug` | **PASS (`0`)** — `TAURI_WEBVIEW_LIBRARY_OK`, `TAURI_WEBVIEW_CODE_REVIEW_OK`, `TAURI_WEBVIEW_AI_PROVIDERS_OK`, `TAURI_RUST_DESKTOP_SMOKE_OK` |
 
-### C. Catatan Kondisi Tersisa (`Conditional Go`)
+### C. Catatan Kondisi Tersisa (`Conditional Go` Track D)
 1. **Release Desktop Artifact Belum Direbuild:** `rust/target/release/multiplexity-desktop.exe` masih bertanggal `2026-11-26` (sebelum perubahan `feat/work-board`), sehingga gate release penuh memerlukan `npm run desktop:build` + `npm run desktop:smoke` (tanpa `--debug`). Di host saat ini, `rust/target/debug/multiplexity-server.exe` juga sedang aktif berjalan sehingga rebuild ke `rust/target/debug` untuk binary server akan terkena lock Windows (`os error 5`) kecuali menggunakan `CARGO_TARGET_DIR` terpisah (`rust/target/agent`).
 2. **Gate Luar Otomasi Lokal (`PENDING`):** Audit visual/WCAG 2.2 AA (`@axe-core/playwright` lintas viewport `375px`/`768px`/`1440px`), isolasi `user_id` pada `ai_connections`/`ai_settings`, serta pengujian live ke infrastruktur staging nyata (SSH/DB/OCP/Jira/AI CLI) belum dijalankan pada sesi ini.
+
+### D. Verifikasi Integrasi Phase 2 (`feat/uiux-remediation` @ `3fd0f20` + Remediasi Verifikasi)
+
+Seluruh deliverable Phase 0–1 (`DES-TECH-01..04`, `BE-TECH-01..07`, `FE-TECH-01..06`, `QA-TECH-01..05`, dan remediasi UI/UX 12 poin) telah terintegrasi pada branch `feat/uiux-remediation` (base `3fd0f20`) dan diverifikasi ulang pasca-remediasi temuan QA/A11y:
+
+1. **Temuan & Perbaikan Selama Gate Phase 2:**
+   - **Isolasi CredMan di Test & Smoke (`pilot/tests.rs`, `tests/rust/browser-lib.cjs`, `tests/rust/desktop-smoke.cjs`):** `pilot/tests.rs` `test_app()` dipindahkan ke `Store::memory()` agar `cargo test` tidak membocorkan entri Windows Credential Manager (`607` entri test stale dibersihkan sambil mempertahankan `.local-dev/rust/keyring-id`), dan `cleanupSmokeCredential` ditambahkan pada teardown smoke/desktop.
+   - **Validasi Identifier & Parity Kontrak (`databases.rs`, `tests/rust/smoke.cjs`, `McpToolRunnerModal.tsx`):** `databases::identifier` kini menolak `"."` dan `".."`; `tests/rust/smoke.cjs` disesuaikan dengan response `GET /api/cases/{id}` (`items`), status `428 PRECONDITION_REQUIRED` pada `POST /api/mcp/{id}/call` (dengan parity `428`/`412` di `McpToolRunnerModal.tsx`), query string mock Jira, serta CA+leaf HTTPS mock (`caPem`) untuk guard HTTPS-only Bitbucket/SCM; batas waktu proses Windows `taskkill` di `ai/tests.rs` `cli_cancellation_stops_process_promptly` disesuaikan ke `< 10s`.
+   - **WCAG 2.2 AA Zero-Violation (`SQLEditor.tsx`, `ThemeToggle.tsx`, `ChatComposer.tsx`, `globals.css`, `tests/rust/a11y-smoke.cjs`):** Menghapus `opacity-50` pada `.cm-editor` disabled dan menaikkan kontras `.dark .cm-editor .cm-placeholder` (`--ui-text-secondary`) agar placeholder SQL memenuhi kontras `>= 4.5:1`; menyelaraskan `aria-label` tombol `Work environment` / `Connect repository` dan `ThemeToggle` (`showLabel`) agar memuat teks terlihat sesuai WCAG 2.5.3 (`label-content-name-mismatch`); serta menuntaskan transisi animasi terbatas sebelum audit `axe-core`.
+
+| Gate | Perintah | Hasil Terobservasi (`2026-12-01`) |
+| :--- | :--- | :--- |
+| **TypeScript Typecheck** | `npm run typecheck` | **PASS (`0`)** |
+| **ESLint** | `npm run lint` | **PASS (`0`)** |
+| **Vite Production Build** | `npm run build:web` | **PASS (`0`)** (`529 modules`) |
+| **Vitest Unit Suite** | `npm test -- --maxWorkers=2` | **PASS (`0`)** — **37 files passed (37), 426 passed (426)** |
+| **Cargo Clippy (Backend & Tauri)** | `cargo clippy --all-targets -- -D warnings` (`rust/Cargo.toml` & `src-tauri/Cargo.toml`) | **PASS (`0`)** (`0` warnings) |
+| **Rust Unit & Integration** | `cargo test --manifest-path rust/Cargo.toml` | **PASS (`0`)** — **63 passed, 0 failed, 0 ignored** |
+| **Rust HTTP + Socket.IO Smoke** | `MULTIPLEXITY_SMOKE_SERVER=.../rust/target/agent/debug/multiplexity-server.exe node tests/rust/smoke.cjs` | **PASS (`0`)** — `SMOKE_BOLA_OK`, `SMOKE_ORG_REDACTION_OK`, `SMOKE_MCP_HITL_OK`, `SMOKE_CHECKMARX_OK`, `SMOKE_CONFLUENT_OK`, `SMOKE_JIRA_SCM_OK`, `RUST_HTTP_SOCKET_SMOKE_OK` |
+| **Playwright Browser E2E** | `MULTIPLEXITY_SMOKE_SERVER=.../rust/target/agent/debug/multiplexity-server.exe node tests/rust/run-browser.cjs` | **PASS (`0`)** — `RUST_BROWSER_ENGINE=channel(msedge)`, `RUST_BROWSER_LIBRARY_OK`, `RUST_BROWSER_CODE_REVIEW_OK`, `RUST_BROWSER_AI_PROVIDERS_OK`, `RUST_BROWSER_SMOKE_OK` |
+| **WCAG 2.2 AA Accessibility Gate** | `MULTIPLEXITY_SMOKE_SERVER=.../rust/target/agent/debug/multiplexity-server.exe node tests/rust/a11y-smoke.cjs` | **PASS (`0`)** — **`78` scans (`13` routes x `3` viewports x `2` themes), `0` critical, `0` serious, `0` overflow, `0` keyboard failures, `0` page errors** |
+| **Release Tauri Desktop Build** | `npm run desktop:build` | **PASS (`0`)** — `rust/target/release/multiplexity-desktop.exe` built cleanly (`529` modules + release cargo LTO) |
+| **Release Tauri WebView2 Smoke** | `npm run desktop:smoke` | **PASS (`0`)** — `TAURI_WEBVIEW_LIBRARY_OK`, `TAURI_WEBVIEW_CODE_REVIEW_OK`, `TAURI_WEBVIEW_AI_PROVIDERS_OK`, `TAURI_RUST_DESKTOP_SMOKE_OK` |
+| **Staging Pilot UAT (`QA-TECH-06`)** | Koneksi real tenant kantor (OpenShift, SSH/DB, Checkmarx/Jira/Bitbucket/Confluent, MCP HTTP) | **PENDING (`[ ]`)** — Memerlukan akses VPN/tenant staging langsung saat UAT |

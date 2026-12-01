@@ -8,7 +8,7 @@
 
 ## Phase 0 — Security & Schema Enablers (Unblock Parallel FE & QA)
 
-- [ ] **`BE-TECH-01` `[P0]` Migrate `ai_connections` & `ai_settings` to Per-User (`user_id`) Scoping**
+- [x] **`BE-TECH-01` `[P0]` Migrate `ai_connections` & `ai_settings` to Per-User (`user_id`) Scoping**
   - **Dependencies:** ADR-004 ([`database-design.md`](database-design.md#migration-1--ai_connections-user-isolation-be-tech-01))
   - **Target Files:** [`rust/app/src/schema.sql`](../../rust/app/src/schema.sql#L64-L72), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/ai/settings.rs`](../../rust/app/src/ai/settings.rs), [`rust/app/src/ai.rs`](../../rust/app/src/ai.rs), [`rust/app/src/ai/tests.rs`](../../rust/app/src/ai/tests.rs)
   - **Technical Scope:**
@@ -19,7 +19,7 @@
     - **Given** Account A saves an OpenAI API key in `/api/ai/settings`, **When** Account B calls `GET /api/ai/settings` or `POST /api/ai/chat` with `provider: "openai"`, **Then** Account B sees `configured: false` and receives `400`/`403` without consuming Account A's key.
   - **DoD:** Migration test (legacy -> `v2` backfill) + BOLA multi-user regression test pass in `cargo test`; `cargo clippy --all-targets -- -D warnings` = `0`.
 
-- [ ] **`BE-TECH-02` `[P0]` Enforce `redact_for_user` Across Evidence/CI/Jira Persistence + Pre-Connect DNS SSRF Guard**
+- [x] **`BE-TECH-02` `[P0]` Enforce `redact_for_user` Across Evidence/CI/Jira Persistence + Pre-Connect DNS SSRF Guard**
   - **Dependencies:** None (immediate security hardening)
   - **Target Files:** [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs#L165), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L87), [`rust/app/src/integrations.rs`](../../rust/app/src/integrations.rs#L51)
   - **Technical Scope:**
@@ -34,7 +34,7 @@
 
 ## Phase 1 — Backlog `#21`, `#22`, `#23`, `#24` & SRE Parity Vertical Slices
 
-- [ ] **`BE-TECH-03` `[P1]` Checkmarx Editions (`cxone` / `cxsast` / `sca`), Structured Findings, Lockfile Matching & SARIF Dedup (`#22`)**
+- [x] **`BE-TECH-03` `[P1]` Checkmarx Editions (`cxone` / `cxsast` / `sca`), Structured Findings, Lockfile Matching & SARIF Dedup (`#22`)**
   - **Dependencies:** `BE-TECH-02`
   - **Target Files:** [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L329), [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
   - **Technical Scope:**
@@ -47,7 +47,7 @@
     - **Given** a `checkmarx` connector (`edition: "cxone"`) and mock server returning paginated SCA results for `lodash@4.17.20`, **When** `POST /api/cases/{id}/ci-run` executes against a case linked to a local repo with `package-lock.json`, **Then** `Evidence Item` stores structured `installedVersion`, `fixedVersion`, `lockfileMatch`, and skips duplicate re-insertion if the same `dedup_key` already arrived via SARIF.
   - **DoD:** Mock HTTP fixture tests for Checkmarx One, CxSAST, SCA lockfile match, and SARIF dedup pass in `cargo test`.
 
-- [ ] **`BE-TECH-04` `[P1]` Confluent Consumer Lag Summary, Schema Registry Subjects & Config Split (`#23`)**
+- [x] **`BE-TECH-04` `[P1]` Confluent Consumer Lag Summary, Schema Registry Subjects & Config Split (`#23`)**
   - **Dependencies:** `BE-TECH-02`
   - **Target Files:** [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L609-L645), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
   - **Technical Scope:**
@@ -61,7 +61,7 @@
     - **Given** a Confluent connector with `baseUrl`, `clusterId`, and `schemaRegistryUrl`, **When** `GET /api/connectors/{id}/confluent-metadata` is called, **Then** it returns normalized `{ topics, consumerGroups, schemas, partialErrors }` without calling any message-consume API; **When** Schema Registry returns `403`, **Then** `topics` still returns `200` with `partialErrors.schemas` explaining the denial.
   - **DoD:** Mock server tests for Cloud & Platform metadata + partial failure pass in `cargo test`.
 
-- [ ] **`BE-TECH-05` `[P1]` Unified Jira Issue/JQL Read & Bitbucket/GHES Investigation Intake (`#21`)**
+- [x] **`BE-TECH-05` `[P1]` Unified Jira Issue/JQL Read & Bitbucket/GHES Investigation Intake (`#21`)**
   - **Dependencies:** `BE-TECH-02`
   - **Target Files:** [`rust/app/src/pilot/mod.rs`](../../rust/app/src/pilot/mod.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L510-L590), [`rust/app/src/scm/mod.rs`](../../rust/app/src/scm/mod.rs)
   - **Technical Scope:**
@@ -71,7 +71,7 @@
     - **Given** a Jira DC connector (`authType: "bearer"` or `"basic"`), **When** fetching issue `PAY-412`, **Then** `Evidence Item` stores summary, status, assignee, issue URL, and redacted excerpt (no raw token leakage).
   - **DoD:** Regression tests in `pilot/tests.rs` pass for Jira issue fetch, Bitbucket PR intake, and GHES PR intake.
 
-- [ ] **`BE-TECH-06` `[P2]` Fix PostgreSQL Multi-Schema Introspection (`databases.rs`)**
+- [x] **`BE-TECH-06` `[P2]` Fix PostgreSQL Multi-Schema Introspection (`databases.rs`)**
   - **Dependencies:** None
   - **Target Files:** [`rust/app/src/databases.rs`](../../rust/app/src/databases.rs#L585-L700), [`rust/app/src/tests.rs`](../../rust/app/src/tests.rs)
   - **Technical Scope:**
@@ -81,7 +81,7 @@
     - **Given** a PostgreSQL connection containing tables in schema `billing`, **When** `GET /api/databases/{id}/schema/{database}` is requested, **Then** tables in `billing` and `public` are returned with explicit `schema` metadata and columns resolve for `billing.invoices`.
   - **DoD:** Unit/integration tests in `rust/app/src/` verify non-`public` schema query builder & identifier quoting.
 
-- [ ] **`BE-TECH-07` `[P2]` MCP `2025-11-25` Cursor/isError Compliance, `allowed_repo_roots` Policy & Guarded `stdio` Decision Gate (`#20`, `#24`)**
+- [x] **`BE-TECH-07` `[P2]` MCP `2025-11-25` Cursor/isError Compliance, `allowed_repo_roots` Policy & Guarded `stdio` Decision Gate (`#20`, `#24`)**
   - **Dependencies:** ADR-001, `BE-TECH-02`
   - **Target Files:** [`rust/app/src/pilot/policies.rs`](../../rust/app/src/pilot/policies.rs), [`rust/app/src/pilot/git_apply.rs`](../../rust/app/src/pilot/git_apply.rs), [`rust/app/src/pilot/mcp.rs`](../../rust/app/src/pilot/mcp.rs#L172)
   - **Technical Scope:**

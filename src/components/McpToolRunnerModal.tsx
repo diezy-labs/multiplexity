@@ -159,8 +159,8 @@ export default function McpToolRunnerModal({
       const data = (await res.json().catch(() => ({}))) as Partial<McpCallResult> & { error?: string; detail?: string };
       if (!res.ok) {
         const msg = data.error || data.detail || `MCP call failed (HTTP ${res.status}).`;
-        if (res.status === 412) {
-          throw new Error(`412 Precondition Required: ${msg} Review parameters and confirm again.`);
+        if (res.status === 428 || res.status === 412) {
+          throw new Error(`${res.status} Precondition Required: ${msg} Review parameters and confirm again.`);
         }
         throw new Error(msg);
       }

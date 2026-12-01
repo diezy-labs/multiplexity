@@ -149,8 +149,8 @@ describe('10-point UX Polish (WorkBoard, Layout, Chat Header & Composer)', () =>
     expect((within(screen.getByRole('dialog')).getByLabelText('Custom model ID') as HTMLInputElement).value).toBe('gpt-5.2');
 
     // Floating Workbar above composer lets user switch local computer vs SSH host & repo connectors
-    expect(screen.getByRole('button', { name: 'Work environment' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Connect repository' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Work environment:/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Connect repository:/ })).toBeTruthy();
 
     // Point 10: Floating transparent Summary panel opens cleanly
     fireEvent.click(screen.getByRole('button', { name: 'Summary' }));

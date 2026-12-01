@@ -256,7 +256,7 @@ export default function SQLEditor({
       <div
         ref={editorRef}
         className={`min-h-[120px] max-h-[200px] overflow-auto ${
-          disabled ? 'opacity-50 pointer-events-none' : ''
+          disabled ? 'bg-[var(--ui-surface-subtle)] pointer-events-none' : ''
         }`}
         data-testid="sql-editor-codemirror"
       />
