@@ -15,9 +15,9 @@
   2. **HITL Confirmation Dialog (`Dialog.tsx`):**
      - Header badge: `Read-Only MCP Call` + Server Label + Origin URL.
      - Read-only argument preview (JSON formatted) + edit fields derived from `inputSchema`.
-     - Explicit guardrail note: *"MCP tools have zero write access to Git, SSH, or OpenShift. Output is capped (24k chars) and passes org redaction."*
+     - Explicit guardrail note: *"The server declares this tool read-only. Confirm that you trust the server and its credentials grant only read access. Text output is capped at 24k characters and redacted."*
      - Disabled submit if server is disabled or tool was not probed.
-  3. **Result / Edge States:** Redacted output viewer (`MarkdownOutput` / monospace block with copy + "Save to Evidence Case" button), HTTP timeout/error alert, `412 Precondition Required` recovery, and loading spinner.
+  3. **Result / Edge States:** Redacted output viewer (`MarkdownOutput` / monospace block with copy + "Save to Evidence Case" button), HTTP timeout/error alert, `428 Precondition Required` recovery, and loading spinner.
 - **Deliverable:** Frame in `multiplexity-pages-complete.figcraft` (`08 · Library App Detail`) + edge-state table in spec.
 - **Acceptance Criteria (Given / When / Then):**
   - **Given** a designer hands off the MCP runner spec to FE, **When** reviewed against MCP `2025-11-25` consent rules, **Then** every invocation displays server identity, tool name, exact JSON arguments, and read-only boundary notice before confirmation is clickable.

@@ -30,7 +30,7 @@
     "rust:dev:test": "node tests/rust/dev-smoke.cjs",
     "rust:check": "cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings",
     "tauri": "tauri",
-    "web:test": "npm run build:web && npm run rust:smoke && npm run rust:browser:test && npm run rust:dev:test",
+    "web:test": "npm run build:web && npm run rust:smoke && npm run rust:browser:test && npm run rust:a11y:test && npm run rust:dev:test",
     "lint": "eslint src vite.config.mts --ext .ts,.tsx",
     "test": "vitest --run",
     "test:watch": "vitest",

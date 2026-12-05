@@ -9,7 +9,7 @@ const {
   createCdpEvaluator,
   resolveAxeAnalyzer,
 } = require('./browser-lib.cjs');
-const { waitFor } = require('./code-review-flow.cjs');
+const { waitFor, withMcpFixture } = require('./code-review-flow.cjs');
 
 const VIEWPORTS = [
   { name: 'mobile', width: 375, height: 812 },
@@ -25,6 +25,8 @@ const AUTHENTICATED_ROUTES = [
   '/chat',
   '/workspace',
   '/library',
+  '/library?app=mcp',
+  '/code-review?source=fixture&pr=demo%2Frelease-notes%2F17',
   '/board',
   '/activity',
   '/databases',
@@ -65,6 +67,13 @@ async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.goto(`${page.url().split('/').slice(0, 3).join('/')}${route}`, { waitUntil: 'domcontentloaded' });
   await waitForRouteSettled(evaluate, route);
+  if (route === '/library?app=mcp') {
+    await page.getByRole('button', { name: 'Inspect / Run Tool' }).click();
+    await page.getByRole('dialog', { name: 'Run MCP Tool: smoke_inspect' }).waitFor();
+  }
+  if (route.startsWith('/code-review?')) {
+    await page.getByRole('heading', { name: /Use UTC dates in release notes/ }).waitFor();
+  }
   await evaluate(`(() => {
     document.documentElement.classList.toggle('dark', ${JSON.stringify(theme === 'dark')});
     for (const anim of document.getAnimations?.() || []) {
@@ -208,14 +217,16 @@ async function main() {
     await evaluate("document.querySelector('button[type=submit]').click()");
     await waitFor(evaluate, "location.pathname === '/' && document.body.textContent.includes('Terminal SSH')", 'dashboard login');
 
-    for (const theme of THEMES) {
-      await setTheme(evaluate, theme, true);
-      for (const viewport of VIEWPORTS) {
-        for (const route of AUTHENTICATED_ROUTES) {
-          checks.push(await scanRoute({ page, evaluate, analyze: axe.analyze, route, theme, viewport }));
+    await withMcpFixture(evaluate, async () => {
+      for (const theme of THEMES) {
+        await setTheme(evaluate, theme, true);
+        for (const viewport of VIEWPORTS) {
+          for (const route of AUTHENTICATED_ROUTES) {
+            checks.push(await scanRoute({ page, evaluate, analyze: axe.analyze, route, theme, viewport }));
+          }
         }
       }
-    }
+    });
 
     const keyboardChecks = await verifyKeyboardNavigation(page, evaluate, server.origin);
     await authContext.close();

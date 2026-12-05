@@ -1,7 +1,7 @@
 # Multiplexity
 
 Versi aktif **0.3.0** menggunakan **Vite + React + backend Rust bersama + Tauri**.
-Panduan aktif: [Menjalankan dan memverifikasi versi Rust](docs/rust-migration.md).
+Spesifikasi aktif dan pemeriksaan rilis tersedia di [dokumen teknis](docs/technical/README.md).
 
 ```powershell
 npm install
@@ -15,8 +15,7 @@ npm run desktop:dist
 Memerlukan Node.js 22.12+, Rust 1.97+, Windows C++ Build Tools dan WebView2 untuk
 build desktop Windows. Data Rust dimulai dari profil baru. Windows Hello dinonaktifkan.
 Backend web dan desktop menggunakan library Rust yang sama; Node hanya untuk
-tooling development/build. Perintah `legacy:*` mempertahankan implementasi lama
-sebagai referensi selama verifikasi.
+tooling development/build. Jalankan `npm run web:test` untuk memverifikasi alur web dan aksesibilitas.
 
 ---
 

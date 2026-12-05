@@ -17,7 +17,7 @@
     - Submit `POST /api/mcp/{id}/call` with `{ tool, arguments, confirmed: true }` ONLY upon explicit confirmation click; display redacted `output`, bounded character warning if truncated, and **"Save to Evidence Case"** option (via `POST /api/cases/{caseId}/evidence` with `sourceType: "note"` or `"ci_run"` metadata).
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** a probed MCP server with tool `smoke_inspect`, **When** user clicks Run Tool, fills `service: "checkout"`, and confirms, **Then** `POST /api/mcp/{id}/call` sends `confirmed: true` and renders the redacted output; **When** cancelled before confirm, **Then** zero `POST .../call` requests occur.
-  - **DoD:** Vitest test covering modal render, cancel (0 fetches), confirm (`confirmed: true`), and `412`/`400` error display; `npm run typecheck`, `npm run lint`, `npm test` pass.
+  - **DoD:** Vitest test covering modal render, cancel (0 fetches), confirm (`confirmed: true`), and `428`/`400` error display; `npm run typecheck`, `npm run lint`, `npm test` pass.
 
 - [x] **`FE-TECH-02` `[P1]` Upgrade **`Confluent.tsx`** & Integrations Form for Lag, Schema Registry & Save-to-Case (`#23`)**
   - **Dependencies:** `BE-TECH-04`, `DES-TECH-03`

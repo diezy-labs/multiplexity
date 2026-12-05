@@ -575,10 +575,10 @@ pub async fn fetch_ci_run(
             None,
         )
         .await?;
-        let (formatted, mut meta) = super::jira_scm::format_jira_evidence(&issues, key);
-        meta["connectorId"] = json!(connector_id);
-        let content = super::policies::redact_for_user(&state, &user.id, &formatted);
-        let redaction_status = if content != formatted { "redacted" } else { "clean" };
+        let (formatted, meta) = super::jira_scm::format_jira_evidence(&issues, key);
+        let redactor = super::policies::redactor(&state, &user.id);
+        let mut safe = super::cases::SanitizedEvidence::new(&redactor, &formatted, &url, meta, false);
+        safe.metadata["connectorId"] = json!(connector_id);
         let item_id = Uuid::new_v4().to_string();
         state.db.execute(
             "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -587,15 +587,15 @@ pub async fn fetch_ci_run(
                 json!(case_id),
                 json!(user.id),
                 json!("ci_run"),
-                json!(url),
+                json!(safe.source),
                 json!(chrono::Utc::now().to_rfc3339()),
-                json!(redaction_status),
-                json!(content),
-                json!(meta.to_string()),
+                json!(safe.status()),
+                json!(safe.content),
+                json!(safe.metadata.to_string()),
             ],
         )?;
         return Ok(Json(
-            json!({ "itemId": item_id, "sourceUrl": url, "metadata": meta }),
+            json!({ "itemId": item_id, "sourceUrl": safe.source, "metadata": safe.metadata }),
         ));
     }
 
@@ -693,7 +693,7 @@ pub async fn fetch_ci_run(
     }
     let text = crate::body_limited(resp, 2_000_000).await?;
     let parsed: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
-    let (formatted, mut meta) = match kind {
+    let (formatted, meta) = match kind {
         "bamboo" => format_bamboo_summary(&parsed, key),
         "sonarqube" => format_sonarqube_summary(&parsed, key),
         "bitbucket" | "ghes" => super::jira_scm::format_scm_summary(kind, &base, key, &parsed),
@@ -702,9 +702,9 @@ pub async fn fetch_ci_run(
             json!({ "kind": kind, "runKey": key }),
         ),
     };
-    meta["connectorId"] = json!(connector_id);
-    let content = super::policies::redact_for_user(&state, &user.id, &formatted);
-    let redaction_status = if content != formatted { "redacted" } else { "clean" };
+    let redactor = super::policies::redactor(&state, &user.id);
+    let mut safe = super::cases::SanitizedEvidence::new(&redactor, &formatted, &url, meta, false);
+    safe.metadata["connectorId"] = json!(connector_id);
     let item_id = Uuid::new_v4().to_string();
     state.db.execute(
         "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -713,15 +713,15 @@ pub async fn fetch_ci_run(
             json!(case_id),
             json!(user.id),
             json!("ci_run"),
-            json!(url),
+            json!(safe.source),
             json!(chrono::Utc::now().to_rfc3339()),
-            json!(redaction_status),
-            json!(content),
-            json!(meta.to_string()),
+            json!(safe.status()),
+            json!(safe.content),
+            json!(safe.metadata.to_string()),
         ],
     )?;
     Ok(Json(
-        json!({ "itemId": item_id, "sourceUrl": url, "metadata": meta }),
+        json!({ "itemId": item_id, "sourceUrl": safe.source, "metadata": safe.metadata }),
     ))
 }
 

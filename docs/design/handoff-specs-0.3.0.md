@@ -24,7 +24,7 @@
      - `Origin`: `srv.target` (`font-mono`) + `srv.transport` (`http`)
      - `Tool`: `tool.name` (`font-mono`)
    - **Mandatory Guardrail Banner (`role="note"` using `--ui-warning-soft` / `--ui-warning-fg` + `warning` icon):**
-     - *"MCP tools have zero write access to Git, SSH, or OpenShift. Output is capped (24k chars) and passes org redaction."*
+     - *"The server declares this tool read-only. Confirm that you trust the server and its credentials grant only read access. Text output is capped at 24k characters and redacted."*
    - **Parameter Input & Read-Only JSON Preview:**
      - Render typed inputs for top-level `inputSchema.properties` (text/number/boolean/enum) with inline validation on blur/submit for `required` keys; fallback/toggle to raw JSON editor when schema is complex/nested.
      - Always display a **Read-Only Formatted JSON Argument Preview** (`<pre className="ui-card ... font-mono">`) synced live from the inputs so the human reviewer sees the exact `arguments` object sent to `POST /api/mcp/{id}/call`.
@@ -41,7 +41,7 @@
 | **Success (`isError: false`)** | Displays `Badge tone="success"` (`Completed · Read-Only`), redacted `output` in `MarkdownOutput` or monospace block (`max-h-72 overflow-auto`), **`Copy Output`** button, and **`Save to Evidence Case`** selector + action (`POST /api/cases/{caseId}/evidence` with `sourceType: "note"`, redacted `content`, and `metadata: { mcpServer, tool }`). |
 | **Truncated (`truncated: true`)** | Displays `Badge tone="warning" iconName="warning"` (`Output truncated at 24k chars`) alongside the output viewer. |
 | **Tool-Level Error (`200 OK` + `isError: true`)** | Renders `role="alert"` danger banner (`--ui-danger-soft` / `--ui-danger-fg`) showing scrubbed `output` without closing modal so user can adjust arguments. |
-| **`412 Precondition Required` / `400 Bad Request` / `15s` Timeout** | Preserves user-entered arguments; displays `role="alert"` error message (`data.error`) plus contextual recovery hint (e.g., `"Re-probe server tools in Integrations if the tool list changed."`). |
+| **`428 Precondition Required` / `400 Bad Request` / `15s` Timeout** | Preserves user-entered arguments; displays `role="alert"` error message (`data.error`) plus contextual recovery hint (e.g., `"Re-probe server tools in Integrations if the tool list changed."`). |
 
 ### C. Accessibility & Keyboard Notes
 - Must use [`Dialog.tsx`](../../src/components/Dialog.tsx) (`<dialog>`, `showModal()`, Escape dismiss, focus trap & return focus to the triggering `Inspect / Run Tool` button).

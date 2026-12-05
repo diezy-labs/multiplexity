@@ -71,6 +71,7 @@ export interface LibraryMcpTool {
   readonly name: string;
   readonly description?: string;
   readonly inputSchema?: Record<string, unknown>;
+  readonly readOnly?: boolean;
 }
 
 export interface LibraryMcpServer {
@@ -224,11 +225,11 @@ export const APP_METADATA: Record<string, AppDetailMeta> = {
     overview: [
       'Register stdio or HTTP Model Context Protocol (MCP) tool servers.',
       'Probe server health and inspect dynamically discovered MCP tool schemas.',
-      'Enable discovered MCP tools directly inside Chat & Investigate sessions.',
+      'Inspect and confirm read-only tool calls from Library.',
     ],
     permissions: [
       { id: 'mcp-probe', group: 'read', name: 'Probe servers & list discovered tools', description: 'Inspect tool names, descriptions, and input schemas.', state: 'allow' },
-      { id: 'mcp-exec', group: 'write', name: 'Invoke MCP tool calls in agent runs', description: 'Runtime invocations respect composer tool selection & safety policies.', state: 'ask' },
+      { id: 'mcp-exec', group: 'write', name: 'Confirm read-only MCP tool calls', description: 'Run eligible tools manually against a trusted server with read-only credentials.', state: 'ask' },
     ],
     skillIds: ['debugger', 'diagnose', 'explain', 'summarize'],
   },

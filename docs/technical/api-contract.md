@@ -5,7 +5,8 @@
 > - **AuthN:** Cookie `HttpOnly; SameSite=Lax; Max-Age=28800`, strict `Host` & `Origin` middleware (`check_origin`), constant-time CSRF (`ct_eq`) on `/api/auth/*`, `DefaultBodyLimit` = `12 MB`.  
 > - **Error Taxonomy (Current + RFC 9457 Target Alignment):**  
 >   - Current Rust `AppError` returns `{"error": "<sanitized message>"}` with semantic HTTP status (`400`, `401`, `403`, `404`, `409`, `410`, `412`, `428`, `429`, `500`).  
->   - **Rule for New/Updated Endpoints (`BE-TECH-01..07`):** Preserve `"error"` string for backward compatibility while optionally adding RFC 9457 fields (`status`, `title`, `detail`, `code`) without leaking internal SQL/tokens.
+>   - Evidence writes redact free-text content, source values, and structured metadata using the account policy. Case reads also filter text values in existing rows.
+> - **Rule for New/Updated Endpoints (`BE-TECH-01..07`):** Preserve `"error"` string for backward compatibility while optionally adding RFC 9457 fields (`status`, `title`, `detail`, `code`) without leaking internal SQL/tokens.
 
 ---
 
@@ -143,6 +144,7 @@ Verified external upstream documentation ([`checkmarx.stoplight.io`](https://che
   }
 }
 ```
+- **Unavailable lag:** A missing or invalid group metric is returned as `null`. The endpoint reports `partialErrors.consumerGroups` and retains the group and available metadata.
 - **Invariant:** Zero calls to `/consumers/*/records` or any message payload consumption API. Partial upstream failures populate `partialErrors.<section>` instead of failing the whole request if `topics` succeeds.
 
 ---
@@ -171,8 +173,10 @@ Verified external specification (`https://modelcontextprotocol.io/specification/
   "readOnly": true
 }
 ```
+- **Read-only eligibility:** Listed tools expose an application-computed `readOnly` flag. Execution requires a uniquely named probed tool with `annotations.readOnlyHint: true` and no conflicting destructive hint. Re-probe existing servers to refresh annotations. The caller confirms that the configured server is trusted and its upstream credentials are read-only. The upstream server enforces those credentials.
 - **Error Responses:**
-  - `412 Precondition Required` if `confirmed !== true`.
+  - `403 Forbidden` for a probed tool with missing, conflicting, or ambiguous read-only metadata.
+  - `428 Precondition Required` if `confirmed !== true`.
   - `400 Bad Request` if `tool` is not in probed `tools_json`, server disabled, `transport != "http"` (unless opt-in `stdio`), or HTTP protocol error.
   - `200 OK` with `"isError": true` when the MCP server returns a tool-level error (`result.isError: true`), scrubbed via `redact_for_user`.
 

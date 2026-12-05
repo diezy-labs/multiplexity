@@ -1,14 +1,13 @@
 # Technical Architecture, Crosscheck & Delivery Specs — Multiplexity (`0.3.0`)
 
-> **Role:** Technical Lead / Software Architect ([`/technical-lead`](file:///C:/Users/90188094/.gemini/config/skills/technical-lead/SKILL.md))  
 > **Audited Documentation (`docs/product/`):**  
-> - [`local-first-roadmap.md`](../product/local-first-roadmap.md) (Product Positioning, Pilot Strategy, Navigation & Decisions)  
-> - [`tickets.md`](../product/tickets.md) (Foundation `#1–#12`, Wave A `#13–#16`, Wave B `#17–#20`, Wave C `#21–#24`)  
-> - [`enterprise-integration-research.md`](../product/enterprise-integration-research.md)  
-> - [`plugin-and-toolbox-research.md`](../product/plugin-and-toolbox-research.md)  
-> - [`ai-provider-research.md`](../product/ai-provider-research.md)  
+> - [`local-first-roadmap.md`](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/local-first-roadmap.md) (Product Positioning, Pilot Strategy, Navigation & Decisions)
+> - [`tickets.md`](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/tickets.md) (Foundation `#1–#12`, Wave A `#13–#16`, Wave B `#17–#20`, Wave C `#21–#24`)
+> - [`enterprise-integration-research.md`](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/enterprise-integration-research.md)
+> - [`plugin-and-toolbox-research.md`](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/plugin-and-toolbox-research.md)
+> - [`ai-provider-research.md`](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/ai-provider-research.md)
 > - [`multiplexity-pages-complete.figcraft`](../design/multiplexity-pages-complete.figcraft) (`16` pages) & [`multiplexity-uiux-redesign.figcraft`](../design/multiplexity-uiux-redesign.figcraft) (`13` pages)  
-> **Codebase Verified:** `feat/work-board` @ `cc3032d` (PR #3 -> `main`) & [`docs/qa-audit-report.md`](../qa-audit-report.md)
+> **Codebase Crosscheck:** `main` @ `7a003b0` and its audit follow-up. Historical baseline: [`docs/qa-audit-report.md`](https://github.com/diezy-labs/multiplexity/blob/d5558256360b5404b4b74820a33428a505559f6a/docs/qa-audit-report.md)
 
 ---
 
@@ -31,17 +30,13 @@
 
 ## 2. Executive Crosscheck: PRD & Backlog (`#1–#24` + Work Board) vs Codebase Reality
 
-> [!NOTE]
-> Contrary to stale notes inside `local-first-roadmap.md` and `#1–#12` *What to build* blocks (which were authored on 25 Nov 2026 before Waves A/B/C and `feat/work-board`), the actual codebase at `feat/work-board @ cc3032d` **already implemented most of Foundation `#1–#20`** plus legacy Node/Electron removal. Below is the exact fact-checked state as observed directly in source files.
+| Scope | Crosschecked locally | Pilot evidence still required |
+| :--- | :--- | :--- |
+| Foundation and Waves A/B | Evidence Cases, redacted AI preview, local worktree and diff review, operation receipts, and offline Toolbox | OpenShift logs through a reviewed local diff with a real non-production service and approved provider |
+| Wave C | Jira/SCM intake, Checkmarx/SARIF, Confluent metadata, and manually confirmed MCP calls scoped to probed read-only tools | Vendor authentication, tenant read permissions, trusted MCP server scopes, and a traceable ticket-to-checkout flow |
+| Work Board and QA | Account-scoped Work Board, PostgreSQL multi-schema support, browser and accessibility gates | Windows release smoke and staging sign-off for the candidate under review |
 
-### Summary Scorecard
-
-| Scope | Backlog / PRD Items | Implemented & Verified | Partial / Gap Open | Critical Gaps Summary |
-| :--- | :--- | :--- | :--- | :--- |
-| **Foundation + Wave A (`#1–#16`)** | Evidence Case, SARIF, AI Preview + Chat, Git Worktree Apply/Check, Investigate, Workspace, Activity, Bamboo/Sonar | **Yes** (`cases.rs`, `git_apply.rs`, `ops.rs`, `connectors.rs`, `Investigate.tsx`, `Workspace.tsx`, `Activity.tsx`) | Minor gap | `add_evidence` (`cases.rs:165`), `fetch_ci_run` (`connectors.rs:588`), and `save_jira_draft` (`connectors.rs:705`) call base `redact()` rather than user custom `redact_for_user()` (`BE-TECH-02`). |
-| **Wave B (`#17–#20`)** | Real OpenShift Restart, VM/Kong Preview + Receipt, Offline Toolbox, Policies, Legacy Cleanup | **Yes** (`OpsPreviewDialog.tsx`, `ops.rs`, `policies.rs`, `src/lib/toolbox/`, `PrettifyModal.tsx`) | Minor gap | `tests/rust/browser-smoke.cjs` & `run-browser.cjs` still `require('electron')` after `electron` package removal (`QA-TECH-01`); `PrettifyModal.tsx` still uses manual overlay div instead of `Dialog.tsx` (`FE-TECH-05`). |
-| **Wave C (`#21–#24`)** | Bitbucket/GHES + Jira, Checkmarx + Lockfile, Confluent Lag/Schemas, Sandboxed MCP | **Partial** (`scm/*`, `jira_drafts`, `confluent` `/topics`, `mcp.rs` HTTP RPC) | **Yes (`4` Open Slices)** | 1) `#21`: No Jira issue/JQL read; Bitbucket/GHES inside `fetch_ci_run` falls back to raw text.<br/>2) `#22`: Checkmarx lacks `cxone`/`cxsast`/`sca` editions, OAuth flow, SCA lockfile matching, and cross-source SARIF dedup (`connectors.rs:329,554`).<br/>3) `#23`: Confluent only reads `/topics`; missing consumer lag, Schema Registry, and Save-to-Case (`connectors.rs:609`, `Confluent.tsx`).<br/>4) `#24`: Backend `/api/mcp/{id}/call` works (`mcp.rs:303`), **but FE has 0 UI/HITL modal calling it** (`Library.tsx` / `IntegrationsSettings.tsx`). |
-| **Cross-Cutting Audit & Track D (`Work Board`)** | Multi-user isolation, PG multi-schema, `Work Board` (`/board`) | `Work Board` (`/board`) **Implemented** (`board/*`, `Board.tsx`, `53/53` Cargo tests, `410/410` Vitest) | **3 Open Audit Items** | 1) `ai_connections` & `ai_settings` lack `user_id` scoping (`schema.sql:64,126` vs per-user `ai_provider_profiles`) (`BE-TECH-01`).<br/>2) PostgreSQL metadata hardcodes `'public'` schema (`databases.rs:606`) (`BE-TECH-06`).<br/>3) Release binary `multiplexity-desktop.exe` needs rebuild (`QA-TECH-05`) & WCAG 2.2 AA E2E pending (`QA-TECH-02`). |
+See the [FRD](frd.md) for requirement-level status and [QA-TECH-06](tasks-qa.md#pilot-sign-off) for the staging gate.
 
 ---
 

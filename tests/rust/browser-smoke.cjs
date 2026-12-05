@@ -8,7 +8,7 @@ const {
   launchPlaywrightBrowser,
   createCdpEvaluator,
 } = require('./browser-lib.cjs');
-const { verifyCodeReview, verifyLibrary, waitFor, painted } = require('./code-review-flow.cjs');
+const { verifyCodeReview, verifyLibrary, verifyWorkBoard, waitFor, painted } = require('./code-review-flow.cjs');
 const { verifyAIProviders } = require('./ai-provider-flow.cjs');
 
 async function main() {
@@ -52,6 +52,8 @@ async function main() {
       },
     });
     console.log('RUST_BROWSER_LIBRARY_OK');
+    await verifyWorkBoard(evaluate);
+    console.log('RUST_BROWSER_WORK_BOARD_OK');
 
     await verifyCodeReview(evaluate, {
       resize: async width => {

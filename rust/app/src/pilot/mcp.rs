@@ -18,6 +18,23 @@ const MAX_TOOLS: usize = 200;
 const MAX_CALL_OUTPUT_CHARS: usize = 24_000;
 const MAX_STDIO_BYTES: usize = 2_000_000;
 
+fn tool_is_read_only(tool: &Value) -> bool {
+    let annotations = &tool["annotations"];
+    annotations["readOnlyHint"] == true
+        && annotations.get("destructiveHint").is_none_or(|hint| hint == false)
+}
+
+fn public_tools(tools: &Value) -> Vec<Value> {
+    let Some(tools) = tools.as_array() else { return Vec::new() };
+    tools.iter().filter_map(|tool| {
+        let name = tool["name"].as_str().filter(|name| !name.is_empty())?;
+        let unique = tools.iter().filter(|entry| entry["name"].as_str() == Some(name)).count() == 1;
+        let mut public = tool.clone();
+        public["readOnly"] = json!(unique && tool_is_read_only(tool));
+        Some(public)
+    }).collect()
+}
+
 fn sanitize_mcp(row: &Value) -> Value {
     let tools: Value = serde_json::from_str(row["tools_json"].as_str().unwrap_or("[]"))
         .unwrap_or_else(|_| json!([]));
@@ -33,8 +50,7 @@ fn sanitize_mcp(row: &Value) -> Value {
         "hasCa": !row["ca_pem"].as_str().unwrap_or("").is_empty(),
         "enabled": row["enabled"].as_i64().unwrap_or(1) != 0,
         "lastStatus": row["last_status"],
-        "tools": tools,
-        "readOnly": true,
+        "tools": public_tools(&tools),
     })
 }
 
@@ -442,7 +458,7 @@ pub async fn probe_mcp(
             "UPDATE mcp_servers SET last_status='ok',tools_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",
             &[json!(tools_val.to_string()), json!(id), json!(user.id)],
         )?;
-        return Ok(Json(json!({ "status": "ok", "tools": tools_val, "pages": 1, "truncated": false })));
+        return Ok(Json(json!({ "status": "ok", "tools": public_tools(&tools_val), "pages": 1, "truncated": false })));
     }
     if transport != "http" {
         return Err(AppError::bad_request(
@@ -537,49 +553,35 @@ pub async fn probe_mcp(
         "UPDATE mcp_servers SET last_status='ok',tools_json=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",
         &[json!(list.to_string()), json!(id), json!(user.id)],
     )?;
-    Ok(Json(json!({ "status": "ok", "tools": list, "pages": pages, "truncated": truncated })))
+    Ok(Json(json!({ "status": "ok", "tools": public_tools(&list), "pages": pages, "truncated": truncated })))
 }
 
-fn redact_json_value(redactor: &super::policies::UserRedactor, value: Value) -> Value {
-    match value {
-        Value::String(s) => Value::String(redactor.redact(&s)),
-        Value::Array(arr) => {
-            Value::Array(arr.into_iter().map(|v| redact_json_value(redactor, v)).collect())
-        }
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .map(|(k, v)| (k, redact_json_value(redactor, v)))
-                .collect(),
-        ),
-        other => other,
-    }
-}
-
-fn extract_mcp_call_output(resp_json: &Value) -> (bool, String, Value) {
+fn extract_mcp_call_output(
+    resp_json: &Value,
+    redactor: &super::policies::UserRedactor,
+) -> (bool, String, Value) {
     let result = &resp_json["result"];
-    let is_error = result
-        .get("isError")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let is_error = result["isError"].as_bool().unwrap_or(false);
+    let mut structured = result["structuredContent"].clone();
+    redactor.redact_json(&mut structured, true);
     let output_text = match result.get("content") {
         Some(Value::Array(blocks)) => blocks
             .iter()
-            .filter_map(|b| {
-                b.get("text")
-                    .and_then(Value::as_str)
-                    .map(String::from)
-                    .or_else(|| Some(b.to_string()))
+            .map(|block| {
+                if let Some(text) = block["text"].as_str() {
+                    redactor.redact(text)
+                } else {
+                    let mut safe_block = block.clone();
+                    redactor.redact_json(&mut safe_block, true);
+                    safe_block.to_string()
+                }
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Some(Value::String(s)) => s.clone(),
-        _ => resp_json.to_string(),
+        Some(Value::String(text)) => redactor.redact(text),
+        _ if !structured.is_null() => structured.to_string(),
+        _ => String::new(),
     };
-    let structured = result
-        .get("structuredContent")
-        .filter(|v| !v.is_null())
-        .cloned()
-        .unwrap_or(Value::Null);
     (is_error, output_text, structured)
 }
 
@@ -615,12 +617,19 @@ pub async fn call_mcp_tool(
     }
     let probed_tools: Value = serde_json::from_str(row["tools_json"].as_str().unwrap_or("[]"))
         .unwrap_or_else(|_| json!([]));
-    if !probed_tools
+    let mut matching = probed_tools
         .as_array()
-        .is_some_and(|arr| arr.iter().any(|t| t["name"].as_str() == Some(tool_name)))
-    {
+        .into_iter()
+        .flatten()
+        .filter(|tool| tool["name"].as_str() == Some(tool_name));
+    let Some(tool) = matching.next() else {
         return Err(AppError::bad_request(
             "Requested MCP tool was not discovered during server probe.",
+        ));
+    };
+    if matching.next().is_some() || !tool_is_read_only(tool) {
+        return Err(AppError::forbidden(
+            "MCP execution requires an unambiguous read-only tool. Review the server tools and probe again.",
         ));
     }
     let rpc_payload = json!({
@@ -684,20 +693,14 @@ pub async fn call_mcp_tool(
             &state, &user.id, msg,
         )));
     }
-    let (is_error, raw_output, raw_structured) = extract_mcp_call_output(&resp_json);
-    let truncated = raw_output.chars().count() > MAX_CALL_OUTPUT_CHARS;
-    let bounded: String = raw_output.chars().take(MAX_CALL_OUTPUT_CHARS).collect();
-    let user_redactor = super::policies::redactor(&state, &user.id);
-    let redacted = user_redactor.redact(&bounded);
-    let structured = if raw_structured.is_null() {
-        Value::Null
-    } else {
-        redact_json_value(&user_redactor, raw_structured)
-    };
+    let redactor = super::policies::redactor(&state, &user.id);
+    let (is_error, redacted, structured) = extract_mcp_call_output(&resp_json, &redactor);
+    let truncated = redacted.chars().count() > MAX_CALL_OUTPUT_CHARS;
+    let bounded: String = redacted.chars().take(MAX_CALL_OUTPUT_CHARS).collect();
     Ok(Json(json!({
         "tool": tool_name,
         "isError": is_error,
-        "output": redacted,
+        "output": bounded,
         "structuredContent": structured,
         "truncated": truncated,
         "readOnly": true,

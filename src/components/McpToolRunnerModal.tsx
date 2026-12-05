@@ -19,7 +19,6 @@ interface McpCallResult {
   output: string;
   structuredContent?: unknown;
   truncated?: boolean;
-  readOnly?: boolean;
 }
 
 interface CaseOption {
@@ -129,7 +128,7 @@ export default function McpToolRunnerModal({
   }, [jsonText]);
 
   const serverDisabled = server.enabled === false;
-  const canSubmit = !busy && !serverDisabled && parsedJson.value !== null && !parsedJson.error;
+  const canSubmit = !busy && !serverDisabled && tool.readOnly === true && parsedJson.value !== null && !parsedJson.error;
 
   function updateFieldValue(field: string, nextVal: unknown) {
     const base = parsedJson.value ? { ...parsedJson.value } : {};
@@ -170,7 +169,6 @@ export default function McpToolRunnerModal({
         output: typeof data.output === 'string' ? data.output : JSON.stringify(data.structuredContent ?? '', null, 2),
         structuredContent: data.structuredContent ?? null,
         truncated: Boolean(data.truncated),
-        readOnly: data.readOnly ?? true,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'MCP tool execution failed.');
@@ -259,7 +257,7 @@ export default function McpToolRunnerModal({
           {tool.description && <p className="text-[var(--ui-text-secondary)]">{tool.description}</p>}
           <p role="note" className="text-[var(--ui-text-muted)] flex items-start gap-1.5">
             <AppIcon name="info" size={14} className="mt-0.5 shrink-0" />
-            <span>MCP tools have zero write access to Git, SSH, or OpenShift. Output is capped (24k chars) and passes org redaction.</span>
+            <span>The server declares this tool read-only. Confirm that you trust the server and its credentials grant only read access. Text output is capped at 24k characters and redacted.</span>
           </p>
         </div>
 

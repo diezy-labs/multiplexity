@@ -32,6 +32,37 @@ fn require_case(
         .ok_or_else(|| AppError::not_found("Evidence Case not found."))
 }
 
+pub(super) struct SanitizedEvidence {
+    pub content: String,
+    pub source: String,
+    pub metadata: Value,
+    pub changed: bool,
+}
+
+impl SanitizedEvidence {
+    pub(super) fn new(
+        redactor: &super::policies::UserRedactor,
+        content: &str,
+        source: &str,
+        mut metadata: Value,
+        redact_keys: bool,
+    ) -> Self {
+        let safe_content = redactor.redact(content);
+        let safe_source = redactor.redact(source);
+        let changed_metadata = redactor.redact_json(&mut metadata, redact_keys);
+        Self {
+            changed: changed_metadata || safe_content != content || safe_source != source,
+            content: safe_content,
+            source: safe_source,
+            metadata,
+        }
+    }
+
+    pub(super) fn status(&self) -> &'static str {
+        if self.changed { "redacted" } else { "clean" }
+    }
+}
+
 pub async fn list_cases(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -106,10 +137,37 @@ pub async fn get_case(
     Path(id): Path<String>,
 ) -> ApiResult {
     let case = require_case(&state, &user.id, &id)?;
-    let items = state.db.query(
+    let mut items = state.db.query(
         "SELECT * FROM evidence_items WHERE case_id=? AND user_id=? ORDER BY created_at DESC",
         &[json!(id), json!(user.id)],
     )?;
+    let redactor = super::policies::redactor(&state, &user.id);
+    for item in &mut items {
+        let metadata = item["metadata_json"].as_str()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_else(|| json!({}));
+        let safe = SanitizedEvidence::new(
+            &redactor,
+            item["content"].as_str().unwrap_or(""),
+            item["source_url"].as_str().unwrap_or(""),
+            metadata,
+            false,
+        );
+        let mut changed = safe.changed;
+        for field in ["cluster_label", "namespace_name", "pod_name", "source_time"] {
+            if let Some(text) = item[field].as_str() {
+                let redacted = redactor.redact(text);
+                changed |= redacted != text;
+                item[field] = json!(redacted);
+            }
+        }
+        if changed {
+            item["redaction_status"] = json!("redacted");
+        }
+        item["content"] = json!(safe.content);
+        item["source_url"] = json!(safe.source);
+        item["metadata_json"] = json!(safe.metadata.to_string());
+    }
     Ok(Json(json!({ "case": case, "items": items })))
 }
 
@@ -162,17 +220,23 @@ pub async fn add_evidence(
         raw_time
     };
     let bounded: String = raw_content.chars().take(MAX_EXCERPT_CHARS).collect();
-    let redacted = super::policies::redact_for_user(&state, &user.id, &bounded);
-    let redaction_status = if redacted != bounded {
-        "redacted"
-    } else {
-        "clean"
-    };
+    let redactor = super::policies::redactor(&state, &user.id);
+    let mut safe = SanitizedEvidence::new(
+        &redactor,
+        &bounded,
+        &source_url,
+        body.get("metadata").cloned().unwrap_or_else(|| json!({})),
+        true,
+    );
+    let safe_cluster = redactor.redact(&cluster_label);
+    let safe_namespace = redactor.redact(&namespace_name);
+    let safe_pod = redactor.redact(&pod_name);
+    let safe_time = redactor.redact(&source_time);
+    safe.changed |= safe_cluster != cluster_label
+        || safe_namespace != namespace_name
+        || safe_pod != pod_name
+        || safe_time != source_time;
     let item_id = Uuid::new_v4().to_string();
-    let metadata = body
-        .get("metadata")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
     state.db.execute(
         "INSERT INTO evidence_items(id,case_id,user_id,source_type,cluster_label,namespace_name,pod_name,source_url,source_time,redaction_status,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         &[
@@ -180,14 +244,14 @@ pub async fn add_evidence(
             json!(case_id),
             json!(user.id),
             json!(source_type),
-            json!(cluster_label),
-            json!(namespace_name),
-            json!(pod_name),
-            json!(source_url),
-            json!(source_time),
-            json!(redaction_status),
-            json!(redacted),
-            json!(metadata.to_string()),
+            json!(safe_cluster),
+            json!(safe_namespace),
+            json!(safe_pod),
+            json!(safe.source),
+            json!(safe_time),
+            json!(safe.status()),
+            json!(safe.content),
+            json!(safe.metadata.to_string()),
         ],
     )?;
     state.db.execute(
@@ -269,6 +333,7 @@ pub async fn import_sarif(
         }
     }
 
+    let redactor = super::policies::redactor(&state, &user.id);
     let mut imported = 0usize;
     let mut duplicates = 0usize;
     for run in runs {
@@ -313,21 +378,21 @@ pub async fn import_sarif(
                 "[{severity}] {rule} ({tool})\nFile: {file}:{line}\nRevision: {}\nMessage: {message}",
                 if revision.is_empty() { "unknown" } else { &revision }
             );
-            let content = super::policies::redact_for_user(&state, &user.id, &raw_content);
-            let redaction_status = if content != raw_content {
-                "redacted"
-            } else {
-                "clean"
-            };
-            let meta = json!({
-                "tool": tool,
-                "ruleId": rule,
-                "severity": severity,
-                "file": file,
-                "line": line,
-                "revision": revision,
-                "canonicalDedupKey": canonical_key,
-            });
+            let mut safe = SanitizedEvidence::new(
+                &redactor,
+                &raw_content,
+                if source_name.is_empty() { tool } else { &source_name },
+                json!({
+                    "tool": tool,
+                    "ruleId": rule,
+                    "severity": severity,
+                    "file": file,
+                    "line": line,
+                    "revision": revision,
+                }),
+                false,
+            );
+            safe.metadata["canonicalDedupKey"] = json!(canonical_key);
             state.db.execute(
                 "INSERT INTO evidence_items(id,case_id,user_id,source_type,source_url,source_time,redaction_status,dedup_key,content,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 &[
@@ -335,12 +400,12 @@ pub async fn import_sarif(
                     json!(case_id),
                     json!(user.id),
                     json!("sarif"),
-                    json!(if source_name.is_empty() { tool } else { &source_name }),
+                    json!(safe.source),
                     json!("sarif-import"),
-                    json!(redaction_status),
+                    json!(safe.status()),
                     json!(dedup_key),
-                    json!(content),
-                    json!(meta.to_string()),
+                    json!(safe.content),
+                    json!(safe.metadata.to_string()),
                 ],
             )?;
             imported += 1;

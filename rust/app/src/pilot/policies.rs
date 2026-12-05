@@ -141,6 +141,60 @@ impl UserRedactor {
         }
         output
     }
+
+    pub(super) fn redact_json(&self, value: &mut Value, redact_keys: bool) -> bool {
+        match value {
+            Value::String(text) => {
+                let redacted = self.redact(text);
+                let changed = redacted != *text;
+                *text = redacted;
+                changed
+            }
+            Value::Array(values) => {
+                let mut changed = false;
+                for value in values {
+                    changed |= self.redact_json(value, redact_keys);
+                }
+                changed
+            }
+            Value::Object(fields) => {
+                let mut changed = false;
+                for (key, value) in fields.iter_mut() {
+                    let credential_field = matches!(
+                        key.to_ascii_lowercase().replace(['_', '-'], "").as_str(),
+                        "apikey" | "password" | "passwd" | "accesstoken" | "refreshtoken"
+                            | "token" | "secret" | "clientsecret" | "privatekey"
+                            | "authorization" | "cookie" | "setcookie"
+                    );
+                    if credential_field && !value.is_null() {
+                        changed |= value.as_str() != Some("[REDACTED]");
+                        *value = json!("[REDACTED]");
+                    } else {
+                        changed |= self.redact_json(value, redact_keys);
+                    }
+                }
+                if redact_keys {
+                    let keys: Vec<_> = fields.keys().filter_map(|key| {
+                        let redacted = self.redact(key);
+                        (redacted != *key).then(|| (key.clone(), redacted))
+                    }).collect();
+                    let mut suffix = 0;
+                    for (key, safe_key) in keys {
+                        let Some(value) = fields.shift_remove(&key) else { continue };
+                        let mut unique_key = safe_key.clone();
+                        while fields.contains_key(&unique_key) {
+                            suffix += 1;
+                            unique_key = format!("{safe_key} ({suffix})");
+                        }
+                        fields.insert(unique_key, value);
+                        changed = true;
+                    }
+                }
+                changed
+            }
+            _ => false,
+        }
+    }
 }
 
 pub fn redactor(state: &AppState, user_id: &str) -> UserRedactor {
