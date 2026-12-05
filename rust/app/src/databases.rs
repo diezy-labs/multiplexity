@@ -902,7 +902,13 @@ fn first_values(result: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 fn identifier(value: &str) -> Result<(), AppError> {
-    if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) {
+    // Reject empty, oversized, control chars, and path traversal components
+    if value.is_empty()
+        || value.len() > 255
+        || value.chars().any(char::is_control)
+        || value == ".."
+        || value == "."
+    {
         Err(AppError::bad_request("Invalid database identifier"))
     } else {
         Ok(())
@@ -1142,5 +1148,7 @@ mod tests {
             ("public".to_owned(), "users".to_owned())
         );
         assert!(resolve_pg_table_target("", Some("billing")).is_err());
+        assert!(identifier("..").is_err());
+        assert!(identifier(".").is_err());
     }
 }

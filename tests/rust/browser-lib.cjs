@@ -1,6 +1,7 @@
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execSync } = require('node:child_process');
 
 const BIN_EXT = process.platform === 'win32' ? '.exe' : '';
 
@@ -119,6 +120,23 @@ function resolveServerBinary(root = resolveWorkspaceRoot()) {
   );
 }
 
+function cleanupSmokeCredential(dataDir) {
+  if (process.platform !== 'win32' || !dataDir) return;
+  const resolved = path.resolve(dataDir);
+  const tempRoot = path.resolve(os.tmpdir());
+  // Only delete Credential Manager entries created for OS-temp smoke directories.
+  if (!resolved.toLowerCase().startsWith(tempRoot.toLowerCase() + path.sep)) return;
+  try {
+    const idPath = path.join(resolved, 'keyring-id');
+    if (!fs.existsSync(idPath)) return;
+    const identity = fs.readFileSync(idPath, 'utf8').trim();
+    if (!/^[0-9a-f]{64}$/i.test(identity)) return;
+    execSync(`cmdkey /delete:"${identity}.Multiplexity Rust"`, { windowsHide: true, stdio: 'ignore' });
+  } catch {
+    // Best-effort cleanup so teardown never masks the primary test outcome.
+  }
+}
+
 async function startRustServer({ root = resolveWorkspaceRoot(), dataDir, frontendDir, serverBin } = {}) {
   const resolvedFrontend = frontendDir || resolveFrontendDir(root);
   const resolvedBin = serverBin || resolveServerBinary(root);
@@ -174,31 +192,36 @@ async function startRustServer({ root = resolveWorkspaceRoot(), dataDir, fronten
     frontendDir: resolvedFrontend,
     process: child,
     stop: async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      await new Promise(resolve => {
-        const timer = setTimeout(() => {
-          if (process.platform === 'win32' && child.pid) {
-            spawn(
-              path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
-              ['/PID', String(child.pid), '/T', '/F'],
-              { windowsHide: true, stdio: 'ignore' }
-            ).once('exit', () => resolve());
-          } else {
-            try { child.kill('SIGKILL'); } catch {}
-            resolve();
-          }
-        }, 2500);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-        try {
-          child.kill();
-        } catch {
-          clearTimeout(timer);
-          resolve();
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          await new Promise(resolve => {
+            const timer = setTimeout(() => {
+              if (process.platform === 'win32' && child.pid) {
+                spawn(
+                  path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+                  ['/PID', String(child.pid), '/T', '/F'],
+                  { windowsHide: true, stdio: 'ignore' }
+                ).once('exit', () => resolve());
+              } else {
+                try { child.kill('SIGKILL'); } catch {}
+                resolve();
+              }
+            }, 2500);
+            child.once('exit', () => {
+              clearTimeout(timer);
+              resolve();
+            });
+            try {
+              child.kill();
+            } catch {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
         }
-      });
+      } finally {
+        cleanupSmokeCredential(dataDir);
+      }
     },
   };
 }
@@ -335,6 +358,7 @@ module.exports = {
   resolveFrontendDir,
   resolveServerBinary,
   startRustServer,
+  cleanupSmokeCredential,
   launchPlaywrightBrowser,
   createCdpEvaluator,
   resolveAxeAnalyzer,

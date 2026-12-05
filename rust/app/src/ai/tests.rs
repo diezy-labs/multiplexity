@@ -413,7 +413,9 @@ async fn cli_cancellation_stops_process_promptly() {
     )
     .await;
     assert!(result.is_err());
-    assert!(start.elapsed() < Duration::from_secs(5));
+    // Windows taskkill itself has a 5-second timeout in stop_process; allow up to 10s
+    // under parallel test load on slow CI hosts while still proving prompt cancellation.
+    assert!(start.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]

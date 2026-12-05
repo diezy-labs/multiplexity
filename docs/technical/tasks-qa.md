@@ -8,7 +8,7 @@
 
 ## Phase 0 — Broken & Stale Test Gate Repairs
 
-- [ ] **`QA-TECH-01` `[P0]` Migrate `tests/rust/browser-smoke.cjs` & `run-browser.cjs` from Legacy `electron` to Playwright/Chromium**
+- [x] **`QA-TECH-01` `[P0]` Migrate `tests/rust/browser-smoke.cjs` & `run-browser.cjs` from Legacy `electron` to Playwright/Chromium**
   - **Dependencies:** None (unblocks `npm run rust:browser:test` & `npm run web:test`)
   - **Target Files:** [`tests/rust/run-browser.cjs`](../../tests/rust/run-browser.cjs), [`tests/rust/browser-smoke.cjs`](../../tests/rust/browser-smoke.cjs), [`package.json`](../../package.json)
   - **Technical Scope:**
@@ -18,7 +18,7 @@
     - **Given** `dist/client` is built and Rust server binary is compiled, **When** running `npm run rust:browser:test`, **Then** headless Chromium tests complete end-to-end with `EXIT=0` and zero console/page errors.
   - **DoD:** `npm run rust:browser:test` & `npm run web:test` execute cleanly on Windows without requiring Electron.
 
-- [ ] **`QA-TECH-02` `[P1]` Add Automated Visual & WCAG 2.2 AA Accessibility Gate (`@axe-core/playwright`)**
+- [x] **`QA-TECH-02` `[P1]` Add Automated Visual & WCAG 2.2 AA Accessibility Gate (`@axe-core/playwright`)**
   - **Dependencies:** `QA-TECH-01`, `DES-TECH-04`
   - **Target Files:** New `tests/rust/a11y-smoke.cjs` (or integrated into Playwright browser runner), [`package.json`](../../package.json)
   - **Technical Scope:**
@@ -32,7 +32,7 @@
 
 ## Phase 1 — Security, Contract & Release Smoke Expansion
 
-- [ ] **`QA-TECH-03` `[P1]` Extend `tests/rust/smoke.cjs` for Multi-User AI BOLA, Work Board, MCP HITL & Policy Guardrails**
+- [x] **`QA-TECH-03` `[P1]` Extend `tests/rust/smoke.cjs` for Multi-User AI BOLA, Work Board, MCP HITL & Policy Guardrails**
   - **Dependencies:** `BE-TECH-01`, `BE-TECH-02`, `FE-TECH-01`
   - **Target Files:** [`tests/rust/smoke.cjs`](../../tests/rust/smoke.cjs)
   - **Technical Scope:**
@@ -45,7 +45,7 @@
     - **Given** isolated temp `MULTIPLEXITY_DATA_DIR`, **When** `node tests/rust/smoke.cjs` executes, **Then** all security/BOLA/HITL assertions pass with `RUST_HTTP_SOCKET_SMOKE_OK` (`EXIT=0`).
   - **DoD:** Verified against newly compiled Rust binary after every BE slice lands.
 
-- [ ] **`QA-TECH-04` `[P1]` Add Contract & Resilience Tests for Checkmarx (`#22`), Confluent (`#23`), Jira/SCM (`#21`) & PG Schemas (`BE-TECH-06`)**
+- [x] **`QA-TECH-04` `[P1]` Add Contract & Resilience Tests for Checkmarx (`#22`), Confluent (`#23`), Jira/SCM (`#21`) & PG Schemas (`BE-TECH-06`)**
   - **Dependencies:** `BE-TECH-03`, `BE-TECH-04`, `BE-TECH-05`, `BE-TECH-06`, `FE-TECH-02`, `FE-TECH-03`
   - **Target Files:** [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs), [`tests/rust/smoke.cjs`](../../tests/rust/smoke.cjs), [`tests/unit/`](../../tests/unit)
   - **Technical Scope:**
@@ -58,7 +58,7 @@
     - **Given** mock Checkmarx, Confluent, and Jira instances return error/partial/paginated responses, **When** `cargo test` and Vitest execute, **Then** status badges, partial errors, and redaction invariants match [`api-contract.md`](api-contract.md) 100%.
   - **DoD:** Zero regressions in `cargo test` (`53+` passing) and `vitest` (`34+` files passing).
 
-- [ ] **`QA-TECH-05` `[P1]` Rebuild & Verify Release Tauri Desktop Bundle (`multiplexity-desktop.exe`)**
+- [x] **`QA-TECH-05` `[P1]` Rebuild & Verify Release Tauri Desktop Bundle (`multiplexity-desktop.exe`)**
   - **Dependencies:** `BE-TECH-01`..`BE-TECH-06`, `FE-TECH-01`..`FE-TECH-05`
   - **Target Files:** [`scripts/rust-desktop.cjs`](../../scripts/rust-desktop.cjs), [`tests/rust/desktop-smoke.cjs`](../../tests/rust/desktop-smoke.cjs), [`tests/rust/smoke.cjs`](../../tests/rust/smoke.cjs)
   - **Technical Scope:**

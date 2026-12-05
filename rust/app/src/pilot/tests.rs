@@ -6,7 +6,15 @@ use tower::ServiceExt;
 
 fn test_app() -> Result<(AppState, Router), AppError> {
     let dir = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;
-    let state = AppState::new(dir.keep())?;
+    // Use an in-memory store in unit tests so Cargo runs do not leak entries into Windows Credential Manager.
+    let state = AppState {
+        db: std::sync::Arc::new(crate::store::Store::memory()?),
+        data_dir: dir.keep(),
+        client: reqwest::Client::new(),
+        origin: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
+        external_open: None,
+        review_previews: std::sync::Arc::default(),
+    };
     let router = super::router().with_state(state.clone());
     Ok((state, router))
 }

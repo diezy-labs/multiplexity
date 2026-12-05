@@ -232,7 +232,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           <Tooltip content="Select local computer or connected Terminal SSH" side="top">
             <button
               type="button"
-              aria-label="Work environment"
+              aria-label={`Work environment: ${selectedWorkVm ? selectedWorkVm.label : 'This computer'}`}
               aria-haspopup="dialog"
               aria-expanded={menu === 'work-in'}
               disabled={locked}
@@ -249,7 +249,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           <Tooltip content="Connect GitHub or Bitbucket repository" side="top">
             <button
               type="button"
-              aria-label="Connect repository"
+              aria-label={`Connect repository: ${selectedRepo ? selectedRepo.label : props.activeProject ? props.activeProject.name : 'GitHub / Bitbucket'}`}
               aria-haspopup="dialog"
               aria-expanded={menu === 'repos'}
               disabled={locked}

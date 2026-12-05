@@ -202,8 +202,8 @@ describe('Chat Workspace, Composer & General Components Teardown', () => {
     // Effort & Computing speed removed; Work environment, Connect repository & AI Provider sit cleanly around ChatComposer
     expect(screen.queryByLabelText(/effort$/i)).toBeNull();
     expect(screen.queryByLabelText('Computing speed')).toBeNull();
-    expect(screen.getByLabelText('Work environment')).toBeTruthy();
-    expect(screen.getByLabelText('Connect repository')).toBeTruthy();
+    expect(screen.getByLabelText(/^Work environment:/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Connect repository:/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText('AI Provider'));
     expect(within(screen.getByRole('dialog')).getByText('Connected AI Providers')).toBeTruthy();
     expect(within(screen.getByRole('dialog')).getByText('Select model')).toBeTruthy();
