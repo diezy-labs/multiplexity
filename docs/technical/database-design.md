@@ -67,33 +67,30 @@ erDiagram
 
 ### C. Pilot Investigation, Policy, MCP & Work Board
 
-| Table | PK & Scoping | Constraints & Indexes | Known Gap / Required Change | Source Reference |
+| Table | PK & Scoping | Constraints & Indexes | Runtime Notes | Source Reference |
 | :--- | :--- | :--- | :--- | :--- |
 | `evidence_cases` | `id`, `user_id` | `INDEX (user_id, updated_at DESC)` | Complete | [`store.rs`](../../rust/app/src/store.rs#L96-L109) |
-| `evidence_items` | `id`, `case_id` FK, `user_id` | `source_type IN ('openshift_log','sarif','ci_run','note')`, `INDEX (case_id, user_id, created_at DESC)` | Add unique/indexed `(case_id, user_id, dedup_key)` lookup for fast Checkmarx/SARIF cross-source dedup (`BE-TECH-03`) | [`store.rs`](../../rust/app/src/store.rs#L110-L126) |
-| `pilot_connectors` | `id`, `user_id` | `kind IN ('bamboo','sonarqube','jira','bitbucket','ghes','checkmarx','confluent')`, `ghes_ca_pem` | Add `secondary_url` / `config_json` for Checkmarx edition (`cxone`/`cxsast`/`sca`) & Confluent Schema Registry URL (`BE-TECH-03`, `BE-TECH-04`) | [`store.rs`](../../rust/app/src/store.rs#L127-L144) |
-| `mcp_servers` | `id`, `user_id` | `transport IN ('stdio','http')`, `ca_pem`, `tools_json` | `save_mcp` restricts runtime to `'http'` unless opt-in `stdio` sandbox enabled | [`store.rs`](../../rust/app/src/store.rs#L153-L168) |
-| `user_policies` | `user_id` PK | `allowed_nonprod_envs`, `custom_redaction_patterns`, `max_ai_payload_chars`, `allowed_test_commands` | Optional `allowed_repo_roots` column for workspace git allowlist (`BE-TECH-07`) | [`store.rs`](../../rust/app/src/store.rs#L145-L152) |
+| `evidence_items` | `id`, `case_id` FK, `user_id` | `source_type IN ('openshift_log','sarif','ci_run','note')`, `INDEX (case_id, user_id, created_at DESC)` | Content, source fields, and structured metadata are redacted before new writes. Reads filter previously stored text using the account’s current policy. Checkmarx and SARIF use canonical dedup keys. | [`store.rs`](../../rust/app/src/store.rs#L110-L126) |
+| `pilot_connectors` | `id`, `user_id` | `kind IN ('bamboo','sonarqube','jira','bitbucket','ghes','checkmarx','confluent')`, `ghes_ca_pem` | `config_json` holds connector edition and optional endpoint metadata. | [`store.rs`](../../rust/app/src/store.rs#L127-L144) |
+| `mcp_servers` | `id`, `user_id` | `transport IN ('stdio','http')`, `ca_pem`, `tools_json` | HTTP is the default. Local stdio requires explicit enablement and an allowlisted executable. Tool calls require a unique read-only declaration. | [`store.rs`](../../rust/app/src/store.rs#L153-L168) |
+| `user_policies` | `user_id` PK | `allowed_nonprod_envs`, `custom_redaction_patterns`, `max_ai_payload_chars`, `allowed_test_commands` | `allowed_repo_roots` optionally restricts Git checkouts. | [`store.rs`](../../rust/app/src/store.rs#L145-L152) |
 | `jira_drafts` | `id`, `case_id` FK, `user_id` | `idempotency_key`, `status`, `issue_key` | Complete | [`store.rs`](../../rust/app/src/store.rs#L169-L182) |
 | `operation_receipts` | `id`, `user_id` | `status IN ('success','denied','timeout','unknown')`, `INDEX (user_id, created_at DESC)` | Add index on `(user_id, environment, status, created_at DESC)` if activity volume grows | [`store.rs`](../../rust/app/src/store.rs#L183-L200) |
 | `ai_provider_profiles`, `board_roles`, `boards`, `board_stages`, `board_cards`, `board_card_runs` | `user_id` scoped | `UNIQUE(board_id, issue_key)`, `priority IN ('low','medium','high','urgent')`, run `status` CHECK constraint | Complete in `store.rs` | [`store.rs`](../../rust/app/src/store.rs) |
-| **`ai_connections` / `ai_settings`** | **GLOBAL PK (`provider` / `'default'`)** | **NO `user_id` COLUMN** | **CRITICAL GAP (`S2-3`):** Shared across local accounts; requires expand-and-contract migration to per-user scoping (`BE-TECH-01`) | [`schema.sql`](../../rust/app/src/schema.sql#L64-L72), [`schema.sql`](../../rust/app/src/schema.sql#L126-L136) |
+| `ai_connections_v2` and `ai_settings_v2` | `(user_id, provider)` and `user_id` respectively | Runtime reads are account-scoped. | Legacy rows are copied only for a workspace with one account. | [Migration and schema](../../rust/app/src/store.rs#L288) |
 
 ---
 
-## 3. Required Schema & Query Fixes (Expand-and-Contract Plan)
+## 3. Schema and query behavior
 
 ### Migration 1 — `ai_connections` User Isolation (`BE-TECH-01`)
-1. **Expand:** Create `ai_connections_v2(user_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', api_key_encrypted TEXT NOT NULL DEFAULT '', api_key_iv TEXT NOT NULL DEFAULT '', api_key_auth_tag TEXT NOT NULL DEFAULT '', cli_path TEXT NOT NULL DEFAULT '', endpoint TEXT NOT NULL DEFAULT '', profile_json TEXT NOT NULL DEFAULT '{}', updated_at DATETIME DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (user_id, provider))`.
-2. **Backfill:** On first migration, copy existing global rows to every existing row in `users` (or single existing owner if `users` has 1 row) so zero single-user workspaces break on upgrade.
-3. **Contract:** Switch `ai/settings.rs` queries to filter `WHERE user_id=?`, remove global fallback reads from `ai_settings`, and drop `ai_connections_old` only after verification.
+
+The store creates `ai_connections_v2` and `ai_settings_v2`. A workspace with exactly one existing account receives the legacy settings and connections during migration. With multiple accounts, the application requires each account to configure its own credentials. Runtime queries use the scoped tables.
 
 ### Migration 2 — Connector Extension Metadata (`BE-TECH-03`, `BE-TECH-04`)
-- Add `config_json TEXT NOT NULL DEFAULT '{}'` to `pilot_connectors` (via `PRAGMA table_info('pilot_connectors')` idempotent guard):
-  - **Checkmarx:** `{"edition":"cxone"|"cxsast"|"sca","projectId":"...","authFlow":"bearer"|"oauth_client","tokenUrl":"..."}`
-  - **Confluent:** `{"mode":"cloud"|"platform","clusterId":"...","schemaRegistryUrl":"https://...","consoleUrl":"https://..."}`
-- Avoid breaking existing `pilot_connectors` callers (`config_json` defaults to `'{}'`).
 
-### Migration 3 — PostgreSQL Non-`public` Schema Introspection (`BE-TECH-06`)
-- Currently [`rust/app/src/databases.rs`](../../rust/app/src/databases.rs#L606) hardcodes `table_schema = 'public'` in `information_schema.tables` and `information_schema.columns`.
-- Update queries to accept optional `schema` filter or return non-system schemas (`table_schema NOT IN ('pg_catalog', 'information_schema')`) with `schema.table` qualification (`SELECT table_schema, table_name ...`) so PostgreSQL teams working in microservice schemas (`orders`, `billing`, etc.) see their tables and columns.
+`pilot_connectors.config_json` defaults to an empty object. Checkmarx uses `edition`, `projectId`, `authFlow`, and `iamTokenUrl`. Confluent uses `mode`, `clusterId`, `schemaRegistryUrl`, and `consoleUrl`.
+
+### PostgreSQL non-public schema introspection (`BE-TECH-06`)
+
+[Table and column lookup](../../rust/app/src/databases.rs#L920) supports explicit schema filtering and returns the table's schema. A column lookup with an unqualified table and no schema parameter defaults to `public`.

@@ -169,7 +169,26 @@ async function verifyLibrary(evaluate, { capture } = {}) {
   await click(evaluate, button('Continue'), 'delete fixture skill');
   await waitFor(evaluate, "location.search === '?section=skills' && !document.querySelector('dialog[open]')", 'skill catalog after deletion');
 
-  // Verify GET /api/mcp aligns with Library MCP app rendering
+  await withMcpFixture(evaluate, async () => {
+    await evaluate("location.assign('/library?app=mcp'); true").catch(() => {});
+    await waitFor(evaluate, text('Smoke MCP') + ' && Boolean(' + button('Inspect / Run Tool') + ')', 'Library renders the probed MCP tool');
+    await click(evaluate, button('Inspect / Run Tool'), 'open read-only MCP runner');
+    await waitFor(evaluate, text('Run MCP Tool: smoke_inspect'), 'MCP runner opens');
+    await click(evaluate, button('Cancel'), 'close MCP runner without running');
+  });
+}
+
+async function verifyWorkBoard(evaluate) {
+  await click(evaluate, "document.querySelector('nav a[href=\"/library\"]')", 'Library for Work Board');
+  await click(evaluate, "document.querySelector('a[href=\"/library?app=work-board\"]')", 'Work Board Library detail');
+  await click(evaluate, "document.querySelector('main a[href=\"/board\"]')", 'open Work Board');
+  await waitFor(evaluate, "location.pathname === '/board' && !!document.querySelector('section[aria-label=\"Work Board\"]')", 'Work Board page');
+  await click(evaluate, button('Create First Board'), 'open create board dialog');
+  await waitFor(evaluate, text('Create Work Board', "document.querySelector('dialog[open]')"), 'Work Board dialog');
+  await click(evaluate, button('Cancel'), 'close create board dialog');
+}
+
+async function withMcpFixture(evaluate, verify) {
   const mcpServer = createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => { raw += chunk; });
@@ -182,7 +201,7 @@ async function verifyLibrary(evaluate, { capture } = {}) {
         res.writeHead(202).end();
       } else if (rpc.method === 'tools/list') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [{ name: 'smoke_inspect', description: 'Inspect service' }] } }));
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { tools: [{ name: 'smoke_inspect', description: 'Inspect service', annotations: { readOnlyHint: true } }] } }));
       } else {
         res.writeHead(400).end('{}');
       }
@@ -199,17 +218,19 @@ async function verifyLibrary(evaluate, { capture } = {}) {
     createdMcpId = saved.server?.id || '';
     assert.ok(createdMcpId);
     const probed = await evaluate(`fetch('/api/mcp/' + ${JSON.stringify(createdMcpId)} + '/probe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(r => r.json())`);
-    assert.equal(probed.tools?.length, 1);
+    assert.equal(probed.tools?.[0]?.readOnly, true);
     const apiMcp = await evaluate("fetch('/api/mcp').then(r => r.json())");
-    assert.equal(apiMcp.servers?.find(s => s.id === createdMcpId)?.tools?.length, 1);
-    await evaluate("location.assign('/library?app=mcp'); true").catch(() => {});
-    await waitFor(evaluate, "document.body.textContent.includes('Discovered MCP Server Tools (1)') && document.body.textContent.includes('Smoke MCP') && document.body.textContent.includes('1 tools')", 'Library renders /api/mcp servers and tools');
+    assert.equal(apiMcp.servers?.find(s => s.id === createdMcpId)?.tools?.[0]?.readOnly, true);
+    await verify();
   } finally {
     if (createdMcpId) {
       await evaluate(`fetch('/api/mcp/' + ${JSON.stringify(createdMcpId)}, { method: 'DELETE' })`).catch(() => {});
     }
-    await new Promise(resolve => mcpServer.close(resolve));
+    await new Promise(resolve => {
+      mcpServer.close(resolve);
+      mcpServer.closeAllConnections();
+    });
   }
 }
 
-module.exports = { loginFixture, verifyCodeReview, verifyLibrary, waitFor, painted };
+module.exports = { loginFixture, verifyCodeReview, verifyLibrary, verifyWorkBoard, withMcpFixture, waitFor, painted };

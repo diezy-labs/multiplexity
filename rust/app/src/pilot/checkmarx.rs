@@ -752,10 +752,20 @@ pub(crate) async fn fetch_checkmarx_evidence(
         }
     }
 
-    let meta = json!({
+    let redactor = super::policies::redactor(state, user_id);
+    let mut changed_findings = false;
+    let mut safe_findings = findings.clone();
+    for finding in &mut safe_findings {
+        let dedup_key = finding["dedupKey"].take();
+        let sarif_match_id = finding["sarifMatchItemId"].take();
+        changed_findings |= redactor.redact_json(finding, false);
+        finding["dedupKey"] = dedup_key;
+        finding["sarifMatchItemId"] = sarif_match_id;
+    }
+
+    let mut meta = json!({
         "kind": "checkmarx",
         "edition": edition,
-        "connectorId": row["id"],
         "runKey": scan_key,
         "commitSha": commit_sha,
         "summary": {
@@ -764,13 +774,16 @@ pub(crate) async fn fetch_checkmarx_evidence(
             "medium": medium,
             "low": low,
         },
-        "findings": findings,
     });
+    let changed_meta = redactor.redact_json(&mut meta, false);
+    let safe_source = redactor.redact(&source_url);
+    meta["connectorId"] = row["id"].clone();
+    meta["findings"] = json!(safe_findings);
 
     if !findings.is_empty() && new_findings.is_empty() {
         return Ok(json!({
             "itemId": Value::Null,
-            "sourceUrl": source_url,
+            "sourceUrl": safe_source,
             "duplicatesSkipped": duplicates_skipped,
             "metadata": meta,
         }));
@@ -804,8 +817,8 @@ pub(crate) async fn fetch_checkmarx_evidence(
         new_findings.len(),
         lines.join("\n")
     );
-    let redacted = super::policies::redact_for_user(state, user_id, &summary_text);
-    let redaction_status = if redacted != summary_text {
+    let redacted = redactor.redact(&summary_text);
+    let redaction_status = if redacted != summary_text || safe_source != source_url || changed_meta || changed_findings {
         "redacted"
     } else {
         "clean"
@@ -822,7 +835,7 @@ pub(crate) async fn fetch_checkmarx_evidence(
             json!(case_id),
             json!(user_id),
             json!("ci_run"),
-            json!(source_url),
+            json!(safe_source),
             json!(chrono::Utc::now().to_rfc3339()),
             json!(redaction_status),
             json!(primary_dedup),
@@ -833,7 +846,7 @@ pub(crate) async fn fetch_checkmarx_evidence(
 
     Ok(json!({
         "itemId": item_id,
-        "sourceUrl": source_url,
+        "sourceUrl": safe_source,
         "duplicatesSkipped": duplicates_skipped,
         "metadata": meta,
     }))

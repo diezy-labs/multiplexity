@@ -630,7 +630,7 @@ async fn mcp_streamable_http_handshake_and_probe_guard() -> Result<(), AppError>
                         "tools/list" => (
                             StatusCode::OK,
                             [("content-type", "application/json")],
-                            json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_issues","description":"List issues"}]}}).to_string(),
+                            json!({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"list_issues","description":"List issues","annotations":{"readOnlyHint":true}},{"name":"unknown_scope","readOnly":true},{"name":"conflicting_scope","annotations":{"readOnlyHint":true,"destructiveHint":true}}]}}).to_string(),
                         )
                             .into_response(),
                         "tools/call" => (
@@ -680,6 +680,21 @@ async fn mcp_streamable_http_handshake_and_probe_guard() -> Result<(), AppError>
     .await?;
     assert_eq!(st_probe, StatusCode::OK);
     assert_eq!(probe_res["tools"][0]["name"], "list_issues");
+    assert_eq!(probe_res["tools"][0]["readOnly"], true);
+    assert_eq!(probe_res["tools"][1]["readOnly"], false);
+    assert_eq!(probe_res["tools"][2]["readOnly"], false);
+
+    for tool in ["unknown_scope", "conflicting_scope"] {
+        let (status, _) = call(
+            &router,
+            &alice,
+            Method::POST,
+            &format!("/api/mcp/{mid}/call"),
+            Some(json!({ "tool": tool, "confirmed": true })),
+        ).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    assert!(!seen_headers.lock().expect("MCP log").iter().any(|(m, _, _)| m == "tools/call"));
 
     // Calling unknown tool rejected
     let (st_unknown_tool, _) = call(
@@ -786,7 +801,7 @@ async fn git_apply_rejects_symlink_and_handles_new_file_undo() -> Result<(), App
 
 #[tokio::test]
 async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError> {
-    let (_state, router) = test_app()?;
+    let (state, router) = test_app()?;
     let alice = User { id: "alice".into(), username: "alice".into() };
 
     let (st_pol, _) = call(
@@ -807,12 +822,19 @@ async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError
         &alice,
         Method::POST,
         &format!("/api/cases/{cid}/evidence"),
-        Some(json!({ "content": "pod crash secret CORP-4242" })),
+        Some(json!({
+            "content": "pod crash",
+            "source": "https://example.invalid/CORP-4242",
+            "metadata": { "details": [{ "CORP-1234": "CORP-5678", "count": 2 }], "accessToken": "fixture-value" }
+        })),
     )
     .await?;
     assert_eq!(st_ev, StatusCode::OK);
     assert_eq!(ev_res["item"]["redaction_status"], "redacted");
-    assert!(!ev_res["item"]["content"].as_str().unwrap_or("").contains("CORP-4242"));
+    assert_eq!(ev_res["item"]["source_url"], "https://example.invalid/[REDACTED]");
+    let metadata: Value = serde_json::from_str(ev_res["item"]["metadata_json"].as_str().unwrap_or(""))
+        .expect("stored evidence metadata");
+    assert_eq!(metadata, json!({ "details": [{ "[REDACTED]": "[REDACTED]", "count": 2 }], "accessToken": "[REDACTED]" }));
 
     let (st_draft, draft_res) = call(
         &router,
@@ -844,7 +866,7 @@ async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError
                 axum::Json(json!({
                     "buildState": "Failed",
                     "buildReason": "Token CORP-7777 leaked",
-                    "plan": { "shortName": "main" },
+                    "plan": { "shortName": "release-CORP-3456" },
                     "vcsRevisionKey": "abc"
                 }))
             }),
@@ -860,7 +882,7 @@ async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError
     )
     .await?;
     let conn_id = conn_saved["connector"]["id"].as_str().unwrap_or("");
-    let (st_ci, _) = call(
+    let (st_ci, ci_result) = call(
         &router,
         &alice,
         Method::POST,
@@ -869,11 +891,25 @@ async fn be_tech_02_custom_redaction_and_dns_ssrf_guard() -> Result<(), AppError
     )
     .await?;
     assert_eq!(st_ci, StatusCode::OK);
+    assert_eq!(ci_result["metadata"]["branch"], "release-[REDACTED]");
+    let stored = state.db.one(
+        "SELECT metadata_json, redaction_status FROM evidence_items WHERE id=?",
+        &[ci_result["itemId"].clone()],
+    )?.expect("persisted CI evidence");
+    assert_eq!(stored["redaction_status"], "redacted");
+    assert!(!stored["metadata_json"].as_str().unwrap_or("").contains("CORP-3456"));
+
+    // Older rows are filtered on retrieval under the current user policy.
+    state.db.execute(
+        "UPDATE evidence_items SET metadata_json=? WHERE id=?",
+        &[json!(r#"{"branch":"old-CORP-5678"}"#), ci_result["itemId"].clone()],
+    )?;
     let (_, case_detail) = call(&router, &alice, Method::GET, &format!("/api/cases/{cid}"), None).await?;
     let items = case_detail["items"].as_array().cloned().unwrap_or_default();
     let ci_item = items.iter().find(|i| i["source_type"] == "ci_run").expect("ci_run item");
     assert!(!ci_item["content"].as_str().unwrap_or("").contains("CORP-7777"));
     assert!(ci_item["content"].as_str().unwrap_or("").contains("[REDACTED]"));
+    assert!(ci_item["metadata_json"].as_str().unwrap_or("").contains("old-[REDACTED]"));
     server.abort();
 
     // Direct IP and DNS SSRF guard checks
@@ -1210,6 +1246,8 @@ async fn be_tech_04_confluent_lag_schemas_and_partial_errors() -> Result<(), App
     let consumed_flag = consumed_records.clone();
     let sr_forbidden = Arc::new(Mutex::new(false));
     let sr_forbidden_flag = sr_forbidden.clone();
+    let lag_forbidden = Arc::new(Mutex::new(false));
+    let lag_forbidden_flag = lag_forbidden.clone();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -1224,8 +1262,15 @@ async fn be_tech_04_confluent_lag_schemas_and_partial_errors() -> Result<(), App
             .route("/kafka/v3/clusters/lkc-123/consumer-groups", get(|| async {
                 axum::Json(json!({ "data": [{ "consumer_group_id": "billing-consumer", "state": "STABLE" }] }))
             }))
-            .route("/kafka/v3/clusters/lkc-123/consumer-groups/billing-consumer/lag-summary", get(|| async {
-                axum::Json(json!({ "total_lag": 1420, "max_lag": 950 }))
+            .route("/kafka/v3/clusters/lkc-123/consumer-groups/billing-consumer/lag-summary", get(move || {
+                let forbidden = *lag_forbidden_flag.lock().expect("lag permissions");
+                async move {
+                    if forbidden {
+                        (StatusCode::FORBIDDEN, axum::Json(json!({})))
+                    } else {
+                        (StatusCode::OK, axum::Json(json!({ "total_lag": 1420, "max_lag": 950 })))
+                    }
+                }
             }))
             .route("/subjects", get(move || {
                 let flag = sr_forbidden_flag.clone();
@@ -1300,6 +1345,13 @@ async fn be_tech_04_confluent_lag_schemas_and_partial_errors() -> Result<(), App
     assert_eq!(part["topics"][0]["name"], "orders.created");
     assert_eq!(part["consumerGroups"][0]["totalLag"], 1420);
     assert!(part["partialErrors"]["schemas"].as_str().unwrap_or("").contains("403"));
+    *lag_forbidden.lock().expect("lag permissions") = true;
+    let (st_lag, lag) = call(&router, &alice, Method::GET, &format!("/api/connectors/{cid}/confluent-metadata"), None).await?;
+    assert_eq!(st_lag, StatusCode::OK);
+    assert_eq!(lag["topics"][0]["name"], "orders.created");
+    assert!(lag["consumerGroups"][0]["totalLag"].is_null());
+    assert!(lag["consumerGroups"][0]["maxLag"].is_null());
+    assert!(lag["partialErrors"]["consumerGroups"].as_str().is_some());
     assert!(!*consumed_records.lock().expect("lock"));
 
     server.abort();
@@ -1483,12 +1535,21 @@ async fn be_tech_07_mcp_pagination_is_error_stdio_gate_and_allowed_repo_roots() 
                     "tools/list" => {
                         let cursor = payload["params"]["cursor"].as_str();
                         let res = if cursor.is_none() {
-                            json!({"tools":[{"name":"tool_a","description":"A"}],"nextCursor":"page-2"})
+                            json!({"tools":[{"name":"tool_a","description":"A","annotations":{"readOnlyHint":true}}],"nextCursor":"page-2"})
                         } else {
-                            json!({"tools":[{"name":"tool_b","description":"B"}]})
+                            json!({"tools":[{"name":"tool_b","description":"B","annotations":{"readOnlyHint":true}}]})
                         };
                         (StatusCode::OK, [("content-type", "application/json")], json!({"jsonrpc":"2.0","id":id,"result":res}).to_string()).into_response()
                     }
+                    "tools/call" if payload["params"]["name"] == "tool_a" => (
+                        StatusCode::OK,
+                        [("content-type", "application/json")],
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "structuredContent": { "token": "fixture-value", "count": 3 } }
+                        }).to_string(),
+                    ).into_response(),
                     "tools/call" => (
                         StatusCode::OK,
                         [("content-type", "application/json")],
@@ -1545,7 +1606,19 @@ async fn be_tech_07_mcp_pagination_is_error_stdio_gate_and_allowed_repo_roots() 
     assert_eq!(st_call, StatusCode::OK);
     assert_eq!(call_res["isError"], true);
     assert!(call_res["output"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
-    assert!(call_res["structuredContent"]["secret"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
+    assert_eq!(call_res["structuredContent"]["secret"], "[REDACTED]");
+
+    let (status, structured_only) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/mcp/{mid}/call"),
+        Some(json!({ "tool": "tool_a", "confirmed": true })),
+    ).await?;
+    assert_eq!(status, StatusCode::OK);
+    let expected = json!({ "token": "[REDACTED]", "count": 3 });
+    assert_eq!(structured_only["structuredContent"], expected);
+    assert_eq!(structured_only["output"], expected.to_string());
 
     // allowedRepoRoots policy enforcement
     let allowed_parent = tempfile::tempdir().map_err(|_| AppError::internal("tempdir failed"))?;

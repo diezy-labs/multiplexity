@@ -23,6 +23,7 @@
   - **Dependencies:** None (immediate security hardening)
   - **Target Files:** [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs#L165), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L87), [`rust/app/src/integrations.rs`](../../rust/app/src/integrations.rs#L51)
   - **Technical Scope:**
+    - Apply account-specific redaction to evidence content, source fields, and structured metadata before writing it. Filter older text values when reading a case.
     - Replace bare `redact(...)` calls in `cases::add_evidence` (`cases.rs:165`), `connectors::fetch_ci_run` (`connectors.rs:588`), and `connectors::save_jira_draft` (`connectors.rs:705`) with `crate::pilot::policies::redact_for_user(&state, &user.id, ...)`.
     - Enhance outbound SSRF validation for connector & MCP probes (`resolve` / connect guard) to reject hostnames resolving to link-local (`169.254.0.0/16`, `fe80::/10`), CGNAT/metadata (`100.64.0.0/10`), and unspecified (`0.0.0.0`, `::`) IPs while respecting explicit internal host policy for office MCP/HTTP instances.
   - **Acceptance Criteria (Given / When / Then):**

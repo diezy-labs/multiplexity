@@ -1,7 +1,7 @@
 # QA Team Tasks — Test Automation, Security & Release Gates (`0.3.0`)
 
 > **Owner Role:** QA (`SDET / Quality Architect`)  
-> **Reference Audit & Strategy:** [`docs/qa-audit-report.md`](../qa-audit-report.md), [`api-contract.md`](api-contract.md), [`docs/design/tasks-design.md`](../design/tasks-design.md)  
+> **Reference Audit & Strategy:** [`docs/qa-audit-report.md`](https://github.com/diezy-labs/multiplexity/blob/d5558256360b5404b4b74820a33428a505559f6a/docs/qa-audit-report.md), [`api-contract.md`](api-contract.md), [`docs/design/tasks-design.md`](../design/tasks-design.md)
 > **Goal:** Transition release gate from **CONDITIONAL GO** (`feat/work-board @ cc3032d`) to full **GO** across Web + Tauri Desktop.
 
 ---
@@ -22,11 +22,11 @@
   - **Dependencies:** `QA-TECH-01`, `DES-TECH-04`
   - **Target Files:** New `tests/rust/a11y-smoke.cjs` (or integrated into Playwright browser runner), [`package.json`](../../package.json)
   - **Technical Scope:**
-    - Run `@axe-core/playwright` across all primary & Library routes (`/login`, `/`, `/investigate`, `/chat`, `/workspace`, `/library`, `/board`, `/activity`, `/databases`, `/konga`, `/openshift`, `/confluent`, `/settings`) at three viewports (`375x812`, `768x1024`, `1440x960`) in both **Light** and **Dark** themes.
+    - Run `@axe-core/playwright` across all primary & Library routes (`/login`, `/`, `/investigate`, `/chat`, `/workspace`, `/library`, the MCP runner dialog, the populated `/code-review` demo, `/board`, `/activity`, `/databases`, `/konga`, `/openshift`, `/confluent`, `/settings`) at three viewports (`375x812`, `768x1024`, `1440x960`) in both **Light** and **Dark** themes.
     - Verify keyboard-only navigation (sidebar groups, modal focus trap/restore, composer popovers) and check zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`).
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** the Playwright suite scans all routes at `375px`, `768px`, and `1440px`, **When** evaluated by axe-core, **Then** `0` `critical` or `serious` WCAG 2.2 AA violations are reported.
-  - **DoD:** A11y gate script outputs JSON summary in `.test-artifacts/` and fails CI on any `critical`/`serious` regression.
+  - **DoD:** A11y gate script outputs JSON summary in `.test-artifacts/` and fails `npm run web:test` on any `critical`/`serious` regression.
 
 ---
 
@@ -39,7 +39,7 @@
     - Add live HTTP assertions covering:
       1. Multi-user isolation: Account B cannot read/use Account A's `ai_connections` (`BE-TECH-01`), `board_cards`, or `ai_provider_profiles`.
       2. Org custom redaction parity on `POST /api/cases/{id}/evidence`, `POST /api/cases/{id}/ci-run`, and `POST /api/cases/{id}/jira-drafts` (`BE-TECH-02`).
-      3. `POST /api/mcp/{id}/call` rejects missing `confirmed: true` with `412`, rejects unprobed tool names with `400`, and returns `redact_for_user` output when confirmed (`#24`).
+      3. `POST /api/mcp/{id}/call` rejects missing `confirmed: true` with `428`, rejects unprobed tool names with `400`, rejects tools lacking clear read-only metadata with `403`, and returns `redact_for_user` output when confirmed (`#24`).
       4. Support `CARGO_TARGET_DIR` / `MULTIPLEXITY_SMOKE_SERVER` cleanly in `npm run rust:smoke` fallback messaging when `rust/target/debug/multiplexity-server.exe` is file-locked on Windows.
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** isolated temp `MULTIPLEXITY_DATA_DIR`, **When** `node tests/rust/smoke.cjs` executes, **Then** all security/BOLA/HITL assertions pass with `RUST_HTTP_SOCKET_SMOKE_OK` (`EXIT=0`).
@@ -58,19 +58,19 @@
     - **Given** mock Checkmarx, Confluent, and Jira instances return error/partial/paginated responses, **When** `cargo test` and Vitest execute, **Then** status badges, partial errors, and redaction invariants match [`api-contract.md`](api-contract.md) 100%.
   - **DoD:** Zero regressions in `cargo test` (`53+` passing) and `vitest` (`34+` files passing).
 
-- [x] **`QA-TECH-05` `[P1]` Rebuild & Verify Release Tauri Desktop Bundle (`multiplexity-desktop.exe`)**
+- [ ] **`QA-TECH-05` `[P1]` Rebuild & Verify Release Tauri Desktop Bundle (`multiplexity-desktop.exe`)**
   - **Dependencies:** `BE-TECH-01`..`BE-TECH-06`, `FE-TECH-01`..`FE-TECH-05`
   - **Target Files:** [`scripts/rust-desktop.cjs`](../../scripts/rust-desktop.cjs), [`tests/rust/desktop-smoke.cjs`](../../tests/rust/desktop-smoke.cjs), [`tests/rust/smoke.cjs`](../../tests/rust/smoke.cjs)
   - **Technical Scope:**
     - Ensure release frontend staging (`scripts/rust-stage-frontend.cjs`) packages latest Vite assets including `/board`, `/confluent`, MCP runner, and updated `ChatComposer`.
-    - Run `npm run desktop:build` followed by `npm run desktop:smoke` (non-`--debug` release executable verification) verifying `/login`, Library, Code Review, AI Provider onboarding, and Work Board navigation inside WebView2.
+    - On Windows, run `npm run desktop:build` followed by `npm run desktop:smoke` for the candidate commit (non-`--debug` release executable verification) verifying `/login`, Library, Code Review, AI Provider onboarding, and Work Board navigation inside WebView2.
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** release binary `rust/target/release/multiplexity-desktop.exe` built from current HEAD, **When** `npm run desktop:smoke` runs, **Then** `TAURI_RUST_DESKTOP_SMOKE_OK` passes with `EXIT=0`.
   - **DoD:** Artifact timestamp matches release commit; `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` = `0`.
 
 - [ ] **`QA-TECH-06` `[P2]` Pilot Staging UAT Sign-Off Checklist (On-Prem Real Connectivity)**
-  - **Dependencies:** `QA-TECH-01`..`QA-TECH-05` + Pilot Tenant Access (`docs/product/enterprise-integration-research.md` checklist)
-  - **Target Files:** [`docs/qa-audit-report.md`](../qa-audit-report.md) (final sign-off update)
+  - **Dependencies:** `QA-TECH-01`..`QA-TECH-05` + Pilot tenant access and the [enterprise integration checklist](https://github.com/diezy-labs/multiplexity/blob/3fd0f20d05315976346e63d2e613a92f89ef1b8a/docs/product/enterprise-integration-research.md)
+  - **Target:** Record the release evidence in [Pilot sign-off](#pilot-sign-off).
   - **Technical Scope:**
     - Execute manual/hybrid verification against authorized staging instances:
       1. OpenShift cluster with Enterprise CA PEM (`insecureTls = false`) -> Pod Logs -> `Evidence Case` -> AI Send Preview -> `rollout-restart` non-prod (`OperationReceipt` in `/activity`).
@@ -78,5 +78,9 @@
       3. Checkmarx / Bamboo / SonarQube / Jira / Bitbucket DC / Confluent read-only connectivity under office VPN/proxy.
       4. MCP Streamable HTTP internal tool call with HITL confirmation & redacted output.
   - **Acceptance Criteria (Given / When / Then):**
-    - **Given** all automated gates + 4 staging pilot scenarios complete without severity `S0`/`S1`/`S2` defects, **When** QA updates `docs/qa-audit-report.md`, **Then** release gate transitions from `CONDITIONAL GO` to `GO`.
-  - **DoD:** Signed UAT table recorded in `docs/qa-audit-report.md` with baseline pilot diagnosis time metrics captured.
+    - **Given** all automated gates + 4 staging pilot scenarios complete without severity `S0`/`S1`/`S2` defects, **When** QA records the signed staging evidence, **Then** release gate transitions from `CONDITIONAL GO` to `GO`.
+  - **DoD:** Signed UAT table with baseline pilot diagnosis time metrics captured.
+
+### Pilot sign-off
+
+Status: **Pending staging execution**. Record the candidate commit, Windows release smoke status, approved tenant and service, scenario results, diagnosis-time baseline, and reviewer sign-off here.

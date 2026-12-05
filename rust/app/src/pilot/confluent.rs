@@ -182,6 +182,7 @@ async fn fetch_consumer_groups(
         .unwrap_or_default();
 
     let mut groups = Vec::new();
+    let mut missing_lag = false;
     for item in list.into_iter().take(MAX_GROUPS) {
         let group_id = item["consumer_group_id"]
             .as_str()
@@ -211,16 +212,15 @@ async fn fetch_consumer_groups(
                 (
                     lval.get("total_lag")
                         .or_else(|| lval.get("totalLag"))
-                        .cloned()
-                        .unwrap_or(Value::Null),
+                        .and_then(Value::as_u64),
                     lval.get("max_lag")
                         .or_else(|| lval.get("maxLag"))
-                        .cloned()
-                        .unwrap_or(Value::Null),
+                        .and_then(Value::as_u64),
                 )
             }
-            _ => (Value::Null, Value::Null),
+            _ => (None, None),
         };
+        missing_lag |= total_lag.is_none() || max_lag.is_none();
         groups.push(json!({
             "groupId": group_id,
             "state": state,
@@ -228,7 +228,7 @@ async fn fetch_consumer_groups(
             "maxLag": max_lag,
         }));
     }
-    (groups, None)
+    (groups, missing_lag.then(|| "Lag metrics are unavailable for some consumer groups.".to_owned()))
 }
 
 async fn fetch_schemas(

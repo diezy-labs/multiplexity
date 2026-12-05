@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { LibraryProvider } from '@/components/LibraryProvider';
 import { SnackbarProvider } from '@/components/ui';
@@ -36,7 +36,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     vi.unstubAllGlobals();
   });
 
-  it('FE-TECH-01: McpToolRunnerModal cancels with 0 /call fetches, confirms with confirmed:true, renders 412/400 errors, and saves to case', async () => {
+  it('FE-TECH-01: McpToolRunnerModal cancels with 0 /call fetches, confirms with confirmed:true, renders 428/400 errors, and saves to case', async () => {
     const calls: { url: string; method: string; body?: string }[] = [];
     let callStatus = 200;
     vi.stubGlobal(
@@ -46,8 +46,8 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
         const method = init?.method || 'GET';
         calls.push({ url, method, body: init?.body ? String(init.body) : undefined });
         if (url === '/api/mcp/mcp-1/call' && method === 'POST') {
-          if (callStatus === 412) {
-            return jsonResponse({ error: 'HITL confirmation required' }, 412);
+          if (callStatus === 428) {
+            return jsonResponse({ error: 'HITL confirmation required' }, 428);
           }
           if (callStatus === 400) {
             return jsonResponse({ error: 'Unknown tool' }, 400);
@@ -80,6 +80,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
       tools: [
         {
           name: 'smoke_inspect',
+          readOnly: true,
           description: 'Inspect service',
           inputSchema: {
             type: 'object',
@@ -104,8 +105,8 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(calls.filter((c) => c.url.includes('/call'))).toHaveLength(0);
 
-    // Re-open and test 412 then 200
-    callStatus = 412;
+    // Re-open and test 428 then 200
+    callStatus = 428;
     rerender(
       <SnackbarProvider>
         <McpToolRunnerModal server={server} tool={server.tools[0]} onClose={onClose} />
@@ -114,7 +115,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     fireEvent.change(screen.getByLabelText('Argument service'), { target: { value: 'checkout' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Run/i }));
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('412 Precondition Required');
+    expect(screen.getByRole('alert').textContent).toContain('428 Precondition Required');
 
     callStatus = 200;
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Run/i }));
@@ -154,7 +155,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
                 transport: 'http',
                 target: 'https://mcp.internal/rpc',
                 lastStatus: 'ok',
-                tools: [{ name: 'smoke_inspect', description: 'Inspect service' }],
+                tools: [{ name: 'smoke_inspect', description: 'Inspect service', readOnly: true }],
               },
             ],
           });
@@ -209,7 +210,10 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
             mode: 'cloud',
             readOnly: true,
             topics: [{ name: 'orders.created', partitionsCount: 12 }],
-            consumerGroups: [{ groupId: 'billing-consumer', state: 'STABLE', totalLag: 1420, maxLag: 950 }],
+            consumerGroups: [
+              { groupId: 'billing-consumer', state: 'STABLE', totalLag: 1420, maxLag: 950 },
+              { groupId: 'lag-unavailable', state: 'STABLE', totalLag: null, maxLag: null },
+            ],
             schemas: [],
             partialErrors: {
               topics: null,
@@ -241,6 +245,8 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Consumer Groups & Lag/i }));
     expect(screen.getByText('billing-consumer')).toBeTruthy();
     expect(screen.getByText('1,420')).toBeTruthy();
+    const unavailable = screen.getByRole('row', { name: /lag-unavailable/ });
+    expect(within(unavailable).getAllByText('Unavailable')).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('tab', { name: /Schema Registry/i }));
     expect(screen.getByRole('alert').textContent).toContain('HTTP 403 from Schema Registry');
@@ -249,6 +255,53 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     await waitFor(() => {
       expect(calls.some((c) => c.url === '/api/cases/case-cf/evidence' && c.method === 'POST')).toBe(true);
     });
+  });
+
+  it('keeps Confluent snapshots bound to the selected connector when requests finish out of order', async () => {
+    let finishFirst!: (response: Response) => void;
+    const first = new Promise<Response>((resolve) => { finishFirst = resolve; });
+    const connector = (id: string, label: string) => ({
+      id, label, kind: 'confluent', enabled: true, baseUrl: 'https://' + id + '.example.com',
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+      switch (String(input)) {
+        case '/api/connectors':
+          return Promise.resolve(jsonResponse({ connectors: [connector('first', 'First'), connector('second', 'Second')] }));
+        case '/api/cases':
+          return Promise.resolve(jsonResponse({ cases: [{ id: 'case', title: 'Existing case' }] }));
+        case '/api/connectors/first/confluent-metadata':
+          return first;
+        case '/api/connectors/second/confluent-metadata':
+          return Promise.resolve(jsonResponse({ connectorId: 'second', topics: ['second-topic'] }));
+        case '/api/cases/case/evidence':
+          return Promise.resolve(jsonResponse({ id: 'evidence' }));
+        default:
+          throw new Error('Unexpected request: ' + String(input));
+      }
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConfluentPage />);
+
+    const cluster = await screen.findByRole('combobox', { name: 'Select Confluent cluster' });
+    fireEvent.click(screen.getByRole('button', { name: 'Load Metadata' }));
+    const firstOptions = fetchMock.mock.calls.find(([url]) => url === '/api/connectors/first/confluent-metadata')?.[1];
+    expect(firstOptions?.signal?.aborted).toBe(false);
+
+    fireEvent.keyDown(cluster, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: /Second/ }));
+    expect(firstOptions?.signal?.aborted).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Load Metadata' }));
+    expect(await screen.findByText('second-topic')).toBeTruthy();
+    await act(async () => finishFirst(jsonResponse({ connectorId: 'first', topics: ['first-topic'] })));
+
+    expect(screen.queryByText('first-topic')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Metadata to Evidence Case' }));
+    const saved = fetchMock.mock.calls.find(([url]) => url === '/api/cases/case/evidence')?.[1];
+    expect(JSON.parse(String(saved?.body))).toMatchObject({
+      clusterLabel: 'Second',
+      metadata: { connectorId: 'second' },
+    });
+    expect(await screen.findByText(/Snapshot saved/)).toBeTruthy();
   });
 
   it('FE-TECH-03: IntegrationsSettings serializes Checkmarx edition/authFlow/projectId into configJson', async () => {

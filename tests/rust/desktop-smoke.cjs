@@ -5,7 +5,7 @@ const os = require('node:os');
 const net = require('node:net');
 const assert = require('node:assert/strict');
 const { cleanupSmokeCredential } = require('./browser-lib.cjs');
-const { loginFixture, verifyCodeReview, verifyLibrary } = require('./code-review-flow.cjs');
+const { loginFixture, verifyCodeReview, verifyLibrary, verifyWorkBoard } = require('./code-review-flow.cjs');
 const { verifyAIProviders } = require('./ai-provider-flow.cjs');
 const root = path.resolve(__dirname, '../..');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'multiplexity-tauri-smoke-'));
@@ -115,6 +115,8 @@ async function main() {
       assert.equal(await webview.evaluate("fetch('/api/scm/profile').then(r=>r.json()).then(v=>v.desktopOpen)"), true);
       await verifyLibrary(webview.evaluate);
       console.log('TAURI_WEBVIEW_LIBRARY_OK');
+      await verifyWorkBoard(webview.evaluate);
+      console.log('TAURI_WEBVIEW_WORK_BOARD_OK');
       await verifyCodeReview(webview.evaluate, { capture: webview.capture });
       console.log('TAURI_WEBVIEW_CODE_REVIEW_OK');
       await verifyAIProviders(webview.evaluate);

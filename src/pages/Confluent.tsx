@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs } from '@/components/ui';
 import { openExternalUrl } from '@/lib/ops-preview';
@@ -21,8 +21,8 @@ interface TopicItem {
 interface ConsumerGroupItem {
   groupId: string;
   state: string;
-  totalLag: number;
-  maxLag: number;
+  totalLag: number | null;
+  maxLag: number | null;
 }
 
 interface SchemaSubjectItem {
@@ -33,7 +33,7 @@ interface SchemaSubjectItem {
 }
 
 interface ConfluentMetadata {
-  connectorId?: string;
+  connectorId: string;
   mode?: string;
   readOnly?: boolean;
   topics: TopicItem[];
@@ -91,7 +91,12 @@ function normalizeTopics(raw: unknown): TopicItem[] {
   return [];
 }
 
-function lagTone(totalLag: number): 'neutral' | 'warning' | 'danger' {
+function formatLag(lag: number | null): string {
+  return lag?.toLocaleString('en-US') ?? 'Unavailable';
+}
+
+function lagTone(totalLag: number | null): 'neutral' | 'warning' | 'danger' {
+  if (totalLag === null) return 'neutral';
   if (totalLag >= 1000) return 'danger';
   if (totalLag > 0) return 'warning';
   return 'neutral';
@@ -101,9 +106,10 @@ export default function ConfluentPage() {
   const [connectors, setConnectors] = useState<ConfluentConnector[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [activeTab, setActiveTab] = useState<ConfluentTab>('topics');
-  const [metadata, setMetadata] = useState<ConfluentMetadata | null>(null);
+  const [loadedMetadata, setMetadata] = useState<ConfluentMetadata | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const request = useRef<AbortController | null>(null);
 
   const [cases, setCases] = useState<CaseOption[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState('');
@@ -133,12 +139,14 @@ export default function ConfluentPage() {
 
   useEffect(() => {
     void loadConnectors();
+    return () => request.current?.abort();
   }, [loadConnectors]);
 
   const activeConnector = useMemo(
     () => connectors.find((c) => c.id === selectedId) ?? null,
     [connectors, selectedId],
   );
+  const metadata = loadedMetadata?.connectorId === selectedId ? loadedMetadata : null;
   const connectorConfig = useMemo(
     () => parseConnectorConfig(activeConnector?.configJson),
     [activeConnector],
@@ -146,22 +154,40 @@ export default function ConfluentPage() {
   const consoleUrl = typeof connectorConfig.consoleUrl === 'string' ? connectorConfig.consoleUrl.trim() : '';
   const schemaRegistryConfigured = typeof connectorConfig.schemaRegistryUrl === 'string' && connectorConfig.schemaRegistryUrl.trim().length > 0;
 
+  function selectConnector(id: string) {
+    request.current?.abort();
+    request.current = null;
+    setBusy(false);
+    setSelectedId(id);
+    setMetadata(null);
+    setError('');
+    setCaseStatus('');
+  }
+
   async function loadMetadata() {
-    if (!selectedId) return;
+    if (!selectedId || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setBusy(true);
     setError('');
     setCaseStatus('');
     try {
-      const res = await fetch(`/api/connectors/${encodeURIComponent(selectedId)}/confluent-metadata`);
+      const res = await fetch(`/api/connectors/${encodeURIComponent(selectedId)}/confluent-metadata`, {
+        signal: controller.signal,
+      });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+      if (controller.signal.aborted) return;
       if (!res.ok) throw new Error(data.error || 'Failed to load metadata.');
+      if (data.connectorId !== undefined && data.connectorId !== selectedId) {
+        throw new Error('The response belongs to a different Confluent connector.');
+      }
 
       const partial = (data.partialErrors && typeof data.partialErrors === 'object'
         ? data.partialErrors
         : {}) as ConfluentMetadata['partialErrors'];
 
       setMetadata({
-        connectorId: typeof data.connectorId === 'string' ? data.connectorId : selectedId,
+        connectorId: selectedId,
         mode: typeof data.mode === 'string' ? data.mode : undefined,
         readOnly: data.readOnly !== false,
         topics: normalizeTopics(data.topics),
@@ -174,14 +200,19 @@ export default function ConfluentPage() {
         },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load metadata.');
+      if (!controller.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Failed to load metadata.');
+      }
     } finally {
-      setBusy(false);
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(false);
+      }
     }
   }
 
   async function saveSnapshotToCase() {
-    if (!activeConnector || !metadata) return;
+    if (!activeConnector || !metadata || busy || savingCase) return;
     setSavingCase(true);
     setCaseStatus('');
     try {
@@ -208,7 +239,7 @@ export default function ConfluentPage() {
       const snapshotSummary = [
         `Cluster: ${activeConnector.label} (${activeConnector.baseUrl})`,
         `Topics (${metadata.topics.length}): ${metadata.topics.map((t) => `${t.name}${t.partitionsCount !== undefined ? ` (${t.partitionsCount}p)` : ''}`).join(', ') || 'none'}`,
-        `Consumer Groups (${metadata.consumerGroups.length}): ${metadata.consumerGroups.map((g) => `${g.groupId} [${g.state}] totalLag=${g.totalLag} maxLag=${g.maxLag}`).join('; ') || 'none'}`,
+        `Consumer Groups (${metadata.consumerGroups.length}): ${metadata.consumerGroups.map((g) => `${g.groupId} [${g.state}] totalLag=${formatLag(g.totalLag)} maxLag=${formatLag(g.maxLag)}`).join('; ') || 'none'}`,
         `Schema Subjects (${metadata.schemas.length}): ${metadata.schemas.map((s) => `${s.subject}@v${s.latestVersion} (${s.schemaType || 'SCHEMA'})`).join(', ') || 'none'}`,
       ].join('\n');
 
@@ -264,7 +295,7 @@ export default function ConfluentPage() {
           <Button
             variant="primary"
             leadingIcon={<AppIcon name="reload" size={14} />}
-            disabled={busy || !selectedId}
+            disabled={busy || savingCase || !selectedId}
             onClick={() => void loadMetadata()}
           >
             {busy ? 'Loading…' : 'Load Metadata'}
@@ -285,7 +316,7 @@ export default function ConfluentPage() {
         <Card as="section" className="p-4 space-y-4 text-xs">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="min-w-[16rem] max-w-sm flex-1">
-              <Select value={selectedId} onChange={(e) => { setSelectedId(e.target.value); setMetadata(null); }} aria-label="Select Confluent cluster">
+              <Select value={selectedId} onChange={(e) => selectConnector(e.target.value)} disabled={savingCase} aria-label="Select Confluent cluster">
                 {connectors.map((c) => (
                   <option key={c.id} value={c.id}>{c.label} ({c.baseUrl})</option>
                 ))}
@@ -305,7 +336,7 @@ export default function ConfluentPage() {
                 <Button
                   size="sm"
                   leadingIcon={<AppIcon name="folder" size={13} />}
-                  disabled={savingCase}
+                  disabled={busy || savingCase}
                   onClick={() => void saveSnapshotToCase()}
                 >
                   {savingCase ? 'Saving…' : 'Save Metadata to Evidence Case'}
@@ -384,10 +415,10 @@ export default function ConfluentPage() {
                               </td>
                               <td className="px-3 py-2">
                                 <Badge tone={lagTone(group.totalLag)} dot>
-                                  {group.totalLag.toLocaleString('en-US')}
+                                  {formatLag(group.totalLag)}
                                 </Badge>
                               </td>
-                              <td className="px-3 py-2 font-mono">{group.maxLag.toLocaleString('en-US')}</td>
+                              <td className="px-3 py-2 font-mono">{formatLag(group.maxLag)}</td>
                             </tr>
                           ))}
                         </tbody>

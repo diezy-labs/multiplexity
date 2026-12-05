@@ -71,7 +71,10 @@ async function startMockServer(handler) {
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
     url,
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    }),
   };
 }
 
@@ -162,7 +165,10 @@ async function startHttpsMockServer(handler) {
   return {
     url,
     cert: ca,
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    }),
   };
 }
 
@@ -224,7 +230,7 @@ async function verifyMcpHitlAndPagination(clientA) {
             jsonrpc: '2.0',
             id: rpc.id,
             result: {
-              tools: [{ name: 'smoke_inspect', description: 'Inspect service' }],
+              tools: [{ name: 'smoke_inspect', description: 'Inspect service', annotations: { readOnlyHint: true } }],
               nextCursor: 'page-2',
             },
           })
@@ -238,7 +244,7 @@ async function verifyMcpHitlAndPagination(clientA) {
             jsonrpc: '2.0',
             id: rpc.id,
             result: {
-              tools: [{ name: 'smoke_err', description: 'Tool returning error' }],
+              tools: [{ name: 'smoke_err', description: 'Read-only tool returning an error', annotations: { readOnlyHint: true } }],
             },
           })
         );

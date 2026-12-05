@@ -498,11 +498,14 @@ function AppDetail({
                           {tool.description && (
                             <span className="library-muted block truncate">{tool.description}</span>
                           )}
+                          {tool.readOnly !== true && (
+                            <span className="library-muted block">Run unavailable. Tool must declare read-only access.</span>
+                          )}
                         </div>
                         <Button
                           size="sm"
                           leadingIcon={<AppIcon name="play" size={13} />}
-                          disabled={srv.enabled === false}
+                          disabled={srv.enabled === false || tool.readOnly !== true}
                           onClick={() => setRunningMcp({ server: srv, tool })}
                         >
                           Inspect / Run Tool
