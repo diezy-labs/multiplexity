@@ -139,7 +139,7 @@ describe('15-Point UIUX Remediation Verification', () => {
     expect(screen.getAllByRole('menuitem', { name: 'Fork' }).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('Points 2, 3 & 11: ChatComposer shows Work environment + GitHub/Bitbucket bar, AI Provider & models without Effort/Computing speed', () => {
+  it('Points 2, 3 & 11: ChatComposer shows SSH and GitHub/Bitbucket context, AI Provider & models without Effort/Computing speed', () => {
     function ControlledComposer() {
       const [menu, setMenu] = React.useState<'add' | 'artifacts' | 'source' | 'skills' | 'models' | 'settings' | 'commands' | 'permission' | 'work-in' | 'repos' | null>(null);
       const inputRef = React.useRef<HTMLTextAreaElement>(null);
@@ -196,14 +196,14 @@ describe('15-Point UIUX Remediation Verification', () => {
     expect(screen.queryByRole('button', { name: /effort$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Computing speed' })).toBeNull();
 
-    // Floating Work in (This computer / Terminal SSH)
-    fireEvent.click(screen.getByRole('button', { name: /^Work environment:/ }));
+    // Floating SSH log source picker
+    fireEvent.click(screen.getByRole('button', { name: /^SSH source:/ }));
     let dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByRole('option', { name: /This computer/i })).toBeTruthy();
+    expect(within(dialog).getByRole('option', { name: /No SSH source/i })).toBeTruthy();
     expect(within(dialog).getByRole('option', { name: /Prod API/i })).toBeTruthy();
 
     // Floating Folder / Repo (GitHub & Bitbucket)
-    fireEvent.click(screen.getByRole('button', { name: /^Connect repository:/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Repository connector:/ }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('option', { name: /diezy-labs\/multiplexity/i })).toBeTruthy();
 

@@ -54,7 +54,7 @@ pub fn fork(state: &AppState, user: &str, id: &str) -> Result<Value, AppError> {
     )?;
     for row in rows {
         state.db.execute(
-            "INSERT INTO ai_chat_messages(user_id,role,content,created_at,conversation_id,metadata) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO ai_chat_messages(user_id,role,content,created_at,conversation_id,metadata) VALUES(?,?,?,?,?,json_remove(?, '$.nativeSession'))",
             &[
                 json!(user),
                 row["role"].clone(),
@@ -76,7 +76,10 @@ pub fn messages(state: &AppState, user: &str, id: &str) -> Result<Vec<Value>, Ap
             row.as_object_mut().map(|map| map.remove("metadata"));
             if let Some(metadata) = metadata.as_object() {
                 for (key, value) in metadata {
-                    if !matches!(key.as_str(), "id" | "role" | "content" | "created_at") {
+                    if !matches!(
+                        key.as_str(),
+                        "id" | "role" | "content" | "created_at" | "nativeSession"
+                    ) {
                         row[key] = value.clone();
                     }
                 }
@@ -171,4 +174,35 @@ pub fn regeneration(
         json!({"message":prompt["content"],"variantOf":root["id"],"sources":metadata.get("contextSources").cloned().unwrap_or_else(||json!([])),"skill":metadata.get("skill").cloned().unwrap_or_else(||json!("")),"diagnostic":metadata.get("diagnostic").cloned().unwrap_or_else(||json!("logs")),"includeResources":metadata["includeResources"]==true}),
         history,
     ))
+}
+
+pub fn take_native_thread(
+    state: &AppState,
+    user: &str,
+    conversation: &str,
+    model: &str,
+    case_id: &str,
+) -> Result<Option<String>, AppError> {
+    let Some(row) = state.db.one(
+        "SELECT id, metadata FROM ai_chat_messages
+         WHERE user_id=? AND conversation_id=? AND role='assistant' ORDER BY id DESC LIMIT 1",
+        &[json!(user), json!(conversation)],
+    )?
+    else {
+        return Ok(None);
+    };
+    let metadata: Value = serde_json::from_str(text(&row, "metadata")).unwrap_or_default();
+    let session = &metadata["nativeSession"];
+    let id = text(session, "threadId");
+    if id.is_empty() || session["model"] != model || session["caseId"] != case_id {
+        return Ok(None);
+    }
+    // A cancelled or failed turn may have reached the provider's transcript.
+    // Only a successfully committed turn can publish the next resumable pointer.
+    state.db.execute(
+        "UPDATE ai_chat_messages SET metadata=json_remove(metadata,'$.nativeSession')
+         WHERE user_id=? AND conversation_id=? AND id=?",
+        &[json!(user), json!(conversation), row["id"].clone()],
+    )?;
+    Ok(Some(id.to_owned()))
 }

@@ -81,7 +81,7 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
       });
       const data = await readChatResponse(response, (event) => {
         if (event.type === 'delta') reveal.append(event.text);
-        else {
+        else if (event.type === 'status') {
           setStage(event.stage);
           setSteps((previous) =>
             [...previous, { stage: event.stage, at: new Date().toISOString() }].slice(-100),

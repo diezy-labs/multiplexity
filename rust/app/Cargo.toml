@@ -22,6 +22,7 @@ bcrypt = "0.17"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 csv = "1"
+flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 http = "1"
@@ -39,6 +40,8 @@ socketioxide = "0.18"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql", "postgres", "chrono", "json", "bigdecimal", "uuid"] }
 ssh2 = "0.9"
 subtle = "2"
+tar = "0.4"
+tempfile = "3"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
 tokio-util = "0.7"
@@ -52,9 +55,6 @@ uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6", features = ["windows-native"] }
-
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true

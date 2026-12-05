@@ -765,3 +765,129 @@ fn legacy_ai_connections_migration_backfills_single_user_only() {
         "sk-legacy-solo-key"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_native_chat_resumes_and_persists_only_projected_activity() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let mut state = state(directory.path());
+    state.external_open = Some(|_| Ok(()));
+    let cli = directory.path().join("codex");
+    std::fs::write(&cli, r##"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *'"method":"account/read"'*) echo '{"id":2,"result":{"account":{"type":"fixture"}}}' ;;
+    *'"method":"thread/start"'*) echo '{"id":3,"result":{"thread":{"id":"codex-private-thread"}}}' ;;
+    *'"method":"thread/resume"'*)
+      case "$line" in *'"threadId":"codex-private-thread"'*) ;; *) exit 1 ;; esac
+      resumed=yes
+      echo '{"id":3,"result":{"thread":{"id":"codex-private-thread"}}}' ;;
+    *'"method":"turn/start"'*)
+      case "$line" in *'"type":"restricted"'*'"includePlatformDefaults":false'*) ;; *) exit 2 ;; esac
+      echo '{"id":4,"result":{"turn":{"id":"turn-fixture"}}}'
+      echo '{"method":"turn/plan/updated","params":{"threadId":"codex-private-thread","turnId":"turn-fixture","plan":[{"step":"Read the selected evidence","status":"inProgress"}]}}'
+      echo '{"id":"approval-fixture","method":"item/commandExecution/requestApproval","params":{"threadId":"codex-private-thread","turnId":"turn-fixture"}}'
+      ;;
+    *'"id":"approval-fixture"'*'"decision":"decline"'*)
+      if [ "$resumed" = yes ]; then text="Resumed answer"; else text="New answer"; fi
+      printf '{"method":"item/agentMessage/delta","params":{"threadId":"codex-private-thread","turnId":"turn-fixture","delta":"%s"}}\n' "$text"
+      echo '{"method":"turn/completed","params":{"threadId":"codex-private-thread","turn":{"id":"turn-fixture","status":"completed"}}}'
+      ;;
+  esac
+done
+"##).expect("fixture runtime");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700))
+        .expect("runtime executable");
+    state.db.execute(
+        "INSERT INTO ai_connections_v2(user_id,provider,model,cli_path) VALUES(?,'codex','fixture',?)",
+        &[json!(user().id), json!(cli)],
+    ).expect("save provider");
+    let router = app(state.clone());
+    let send = |body: Value, stream: bool| {
+        let router = router.clone();
+        async move {
+            let response = router
+                .oneshot(
+                    Request::post("/api/ai/chat")
+                        .header("content-type", "application/json")
+                        .header(
+                            "accept",
+                            if stream {
+                                "text/event-stream"
+                            } else {
+                                "application/json"
+                            },
+                        )
+                        .body(Body::from(body.to_string()))
+                        .expect("chat request"),
+                )
+                .await
+                .expect("response");
+            let status = response.status();
+            let bytes = response
+                .into_body()
+                .collect()
+                .await
+                .expect("body")
+                .to_bytes();
+            (
+                status,
+                String::from_utf8(bytes.to_vec()).expect("body text"),
+            )
+        }
+    };
+    let mut request = body();
+    request["provider"] = json!("codex");
+    request["runtime"] = json!(runtime::CODEX);
+    request["permission"] = json!("allow-all");
+    assert_eq!(send(request.clone(), false).await.0, StatusCode::FORBIDDEN);
+    request["permission"] = json!("read-only");
+    let (status, stream) = send(request.clone(), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(stream.contains("Read the selected evidence"));
+    assert!(stream.contains("Action declined by read-only policy"));
+    assert!(!stream.contains("codex-private-thread"));
+    let done: Value = stream
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|event| event["type"] == "done")
+        .expect("completed event");
+    assert_eq!(done["message"], "New answer");
+    request["conversationId"] = done["conversationId"].clone();
+    let (status, response) = send(request, false).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let response: Value = serde_json::from_str(&response).expect("response JSON");
+    assert_eq!(response["message"], "Resumed answer");
+    let conversation = text(&response, "conversationId");
+    let transcript = history::messages(&state, &user().id, conversation).expect("history");
+    assert_eq!(transcript[3]["activity"][0]["kind"], "plan");
+    assert!(transcript[3].get("nativeSession").is_none());
+    let fork = history::fork(&state, &user().id, conversation).expect("fork");
+    assert!(
+        history::take_native_thread(&state, &user().id, text(&fork, "id"), "fixture", "")
+            .expect("read fork")
+            .is_none()
+    );
+}
+
+#[test]
+fn antigravity_acp_projects_to_the_same_activity_contract() {
+    let plan = runtime::project_event("session/update", &json!({
+        "update":{"sessionUpdate":"plan","entries":[{"content":"Review evidence","status":"pending"}]}
+    }), "antigravity").expect("ACP plan");
+    assert_eq!(plan["kind"], "plan");
+    assert_eq!(plan["detail"], "pending · Review evidence");
+    let tool = runtime::project_event(
+        "session/update",
+        &json!({
+            "update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed"}
+        }),
+        "antigravity",
+    )
+    .expect("ACP tool");
+    assert_eq!(tool["id"], "tool-1");
+    assert_eq!(tool["status"], "completed");
+}

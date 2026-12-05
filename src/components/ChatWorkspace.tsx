@@ -4,7 +4,8 @@ import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import { useChatReveal } from '@/hooks/useChatReveal';
 import AIRunPanel from './AIRunPanel';
 import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
-import type { ProgressStage } from '@/lib/ai/stream-events';
+import AgentActivity from './AgentActivity';
+import type { ActivityItem, ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
 import { AppIcon, Button, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
@@ -26,8 +27,8 @@ import type { LibrarySkill } from '@/lib/library';
 import { enabledProvider, providerSettingsEvent, type ProviderSettings } from '@/lib/ai/provider-settings';
 import { composerContext, parseComposerInput, type ComposerMode, type ComposerMenu } from '@/lib/ai/composer';
 
-interface Message extends ChatMessage { id?:number; sources?:Evidence[]; artifact?:string; provider?:string; model?:string; variantOf?:number;steps?:RunStep[];attachments?:{name:string}[];contextSources?:LogSource[] }
-interface RunRequest {provider:ProviderId;model:string;effort:Effort;permission:Permission;approved:boolean;message:string;sources:LogSource[];attachments:ChatAttachment[];skill:string;diagnostic:string;includeResources:boolean;conversationId?:string;regenerateFrom?:number;historyVersions?:number[]}
+interface Message extends ChatMessage { activity?:ActivityItem[];runtime?:string;id?:number; sources?:Evidence[]; artifact?:string; provider?:string; model?:string; variantOf?:number;steps?:RunStep[];attachments?:{name:string}[];contextSources?:LogSource[] }
+interface RunRequest {runtime?:'codex-app-server';provider:ProviderId;model:string;effort:Effort;permission:Permission;approved:boolean;message:string;sources:LogSource[];attachments:ChatAttachment[];skill:string;diagnostic:string;includeResources:boolean;conversationId?:string;regenerateFrom?:number;historyVersions?:number[]}
 interface VM { id: string; label: string; host?: string; username?: string }
 const smallControl = 'icon-action text-[var(--ui-text-muted)] disabled:opacity-40';
 const field = 'ui-field w-full';
@@ -58,6 +59,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [failedRequest,setFailedRequest]=useState<RunRequest>();
   const [versionIndex,setVersionIndex]=useState<Record<string,number>>({});
   const [steps,setSteps]=useState<RunStep[]>([]);
+  const [agentActivities, setAgentActivities] = useState<ActivityItem[]>([]);
+  const [agentRuntime, setAgentRuntime] = useState<ProviderSettings['agentRuntime']>();
+  const [nativeCodex, setNativeCodex] = useState(false);
   const [selection,setSelection]=useState<{key:string;text:string}>();
   const [failureKind,setFailureKind]=useState('');
   const [confirmation,setConfirmation]=useState<Confirmation>();
@@ -134,6 +138,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     modelController.current?.abort();
     setLoadingModels(false);
     setConnections(data.connections);
+    setAgentRuntime(data.agentRuntime);
     setProvider(selected?.provider ?? data.provider);
     setModel(selected?.model ?? '');
     setModels(selected?.profile?.models.filter(item => !selected.profile?.disabledModels.includes(item.id)) ?? []);
@@ -430,20 +435,33 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if (!selected?.configured || !enabledProvider(selected)) { setError('Enable a provider in Settings → AI Provider.'); return; }
     if (selected.profile?.disabledModels.includes(body.model)) { setError('Select an enabled model.'); return; }
     if(body.attachments.some(file=>file.mediaType)&&!providerCapabilities(body.provider,body.model).images){setError('This provider adapter does not support image inputs.');return;}
-    setBusy(true);setError('');setFailureKind('Connection / stream');setApproval(false);setMenu(null);setStage('sources');reveal.reset();followOutput.current=true;receivedResult.current=false;setFailedRequest(undefined);setSteps([]);
+    setBusy(true);setError('');setFailureKind('Connection / stream');setApproval(false);setMenu(null);setStage('sources');reveal.reset();followOutput.current=true;receivedResult.current=false;setFailedRequest(undefined);setSteps([]);setAgentActivities([]);
     const activeController=new AbortController();controller.current=activeController;
     if(!body.regenerateFrom)setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'user',content:body.message}]);
     try {
       const response=await fetch('/api/ai/chat',{method:'POST',signal:activeController.signal,headers:{'Content-Type':'application/json',Accept:'text/event-stream'},body:JSON.stringify(body)});
       if(response.status===428){const data=await response.clone().json();if(data.approvalRequired)setApproval(true);}
       if(!response.ok)setFailureKind(response.status===401||response.status===403?'Authentication':response.status===409?'Another response is running':response.status===428?'Approval required':response.status===400?'Input or model':'Provider / connection');
-      const data=await readChatResponse(response,event=>{if(event.type==='delta')reveal.append(event.text);else {setStage(event.stage);setSteps(previous=>[...previous,{stage:event.stage,at:new Date().toISOString()}].slice(-100));}});
+      const data=await readChatResponse(response,event=>{
+        if(event.type==='delta') reveal.append(event.text);
+        if(event.type==='status'){
+          setStage(event.stage);
+          setSteps(previous=>[...previous,{stage:event.stage,at:new Date().toISOString()}].slice(-100));
+        }
+        if(event.type==='activity'){
+          setAgentActivities(previous=>{
+            const index = previous.findIndex(item=>item.id===event.activity.id);
+            if(index===-1) return [...previous,event.activity].slice(-64);
+            return previous.map((item,position)=>position===index?event.activity:item);
+          });
+        }
+      });
       receivedResult.current=true;
       if(data.variantOf)setVersionIndex(previous=>{const next={...previous};delete next[data.variantOf!];return next;});
       if(data.conversationId)conversationId.current=data.conversationId;
       await reveal.finish(data.message);
       if(activeController.signal.aborted)throw new DOMException('Stopped.','AbortError');
-      setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'assistant',content:data.message,sources:data.sources,artifact:data.artifact,provider:body.provider,model:body.model,variantOf:data.variantOf,steps:data.steps}]);
+      setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'assistant',content:data.message,sources:data.sources,artifact:data.artifact,provider:body.provider,model:body.model,variantOf:data.variantOf,steps:data.steps,activity:data.activity,runtime:data.runtime}]);
       setDraft('');setAttachments([]);setComposerStatus('Response completed.');window.dispatchEvent(new Event('chat-updated'));
     }catch(error){
       const stopped=activeController.signal.aborted;
@@ -467,7 +485,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(!regenerateFrom&&currentMode&&!activeSources.length){setError('Select an SSH host source first.');setMenu('source');return;}
     if(attachments.some(file=>file.mediaType)&&!providerCapabilities(provider,model).images){setError('This provider adapter does not support image inputs.');return;}
     const text=parsed.draft.trim()||(parsed.mode||parsed.skill?input.trim():'')||(attachments.some(file=>file.mediaType)?'Analyze attached image.':'Analyze attached file.');
-    const body:RunRequest={provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
+    const body:RunRequest={runtime:provider==='codex'&&agentRuntime?.codexExecutable&&nativeCodex?'codex-app-server':undefined,provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
     if(permission==='ask'&&activeSources.length&&!approved){setFailedRequest(body);setApproval(true);return;}
     await runChat(body);
   }
@@ -527,6 +545,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     }
     return list;
   }, [messages]);
+  const activityCount = messages.reduce((count, message) => count + (message.activity?.length ?? 0), 0);
   const summarySources = useMemo(() => {
     const seen = new Set<string>();
     const list: { label: string; meta: string }[] = [];
@@ -825,6 +844,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 }
                 return (
                   <article key={root.id??index} onMouseUp={event=>{const range=window.getSelection();const text=range?.toString().slice(0,4000);if(text&&range?.anchorNode&&event.currentTarget.contains(range.anchorNode))setSelection({key:String(root.id??index),text});}} aria-label="AI response" className="chat-assistant-wrap max-w-full">
+                    <AgentActivity items={message.activity ?? []} />
                     <MarkdownOutput content={message.content} timestamp={message.created_at} />
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
                       {variants.length>1&&(
@@ -853,11 +873,11 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                     <RunTimeline steps={message.steps??[]}/>
                     {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
                     {message.artifact&&<SpaLink className="ui-button mt-2" to={'/artifacts?name='+encodeURIComponent(message.artifact)}>Open output <AppIcon name="arrow-up-right" size={13} /></SpaLink>}
-                    {message.role==='assistant'&&message.provider&&<p className="text-xs text-[var(--ui-text-muted)] mt-2">{message.provider} · {message.model||'Default model'}</p>}
+                    {message.role==='assistant'&&message.provider&&<p className="text-xs text-[var(--ui-text-muted)] mt-2">{message.runtime==='codex-app-server'?'Codex App Server':message.provider} · {message.model||'Default model'}</p>}
                   </article>
                 );
               })}
-              {busy && <article aria-label="AI response streaming" className="streaming-answer"><AIRunPanel text={reveal.text} busy stage={stage} steps={steps}/></article>}
+              {busy && <article aria-label="AI response streaming" className="streaming-answer"><AIRunPanel text={reveal.text} busy stage={stage} steps={steps} activity={agentActivities}/></article>}
             </div>
           </div>
           <div className={`shrink-0 pb-4 ${embedded ? 'px-2' : 'px-4 md:px-8'}`}><div className="max-w-3xl mx-auto relative">
@@ -865,7 +885,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true});else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
       <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
         provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission} activeProject={activeProject}
-        vms={vms} selectedWorkVmId={selectedWorkVmId} onSelectWorkVmId={id => { setSelectedWorkVmId(id); if (id) setVmId(id); }}
+        nativeCodex={provider==='codex'&&agentRuntime?.codexExecutable ? nativeCodex : undefined} onNativeCodex={setNativeCodex}
+        vms={vms} selectedWorkVmId={selectedWorkVmId} onSelectWorkVmId={id => { setSelectedWorkVmId(id); setVmId(id); setTarget(''); }}
         repoConnectors={repoConnectors} selectedRepoConnectorId={selectedRepoConnectorId} onSelectRepoConnectorId={setSelectedRepoConnectorId}
         busy={busy} loading={loading} attaching={attaching} stopping={stopping} loadingModels={loadingModels} modelMessage={modelMessage} status={composerStatus} inputRef={inputRef}
         onDraft={changeDraft} onMode={chooseMode} onMenu={setMenu} onProvider={selectProvider}
@@ -918,7 +939,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               <span className="block text-xs font-medium text-[var(--ui-text-muted)]">Run Steps &amp; Agent</span>
               <div className="flex items-center gap-2 text-xs text-[var(--ui-text)]">
                 <ProviderBrandIcon provider={provider} size={15} />
-                <span>{summarySteps.length ? `${summarySteps.length} steps completed` : `${provider} · ${model || 'Default model'}`}</span>
+                <span>{activityCount ? `${activityCount} agent activities` : summarySteps.length ? `${summarySteps.length} run stages` : `${provider} · ${model || 'Default model'}`}</span>
               </div>
             </div>
 

@@ -36,6 +36,8 @@ export interface ChatComposerProps<T extends string = Exclude<ComposerMode, null
   connections: Connection[];
   effort: Effort;
   permission: Permission;
+  nativeCodex?: boolean;
+  onNativeCodex?: (enabled: boolean) => void;
   activeProject?: { name: string; source_type: 'local' | 'ssh'; folder_path?: string } | null;
   vms?: readonly ComposerWorkHost[];
   selectedWorkVmId?: string;
@@ -80,7 +82,7 @@ const labels: Record<Exclude<ComposerMenu, null>, string> = {
   settings: 'AI Settings',
   permission: 'Permissions',
   models: 'AI Provider & Model',
-  'work-in': 'Work environment',
+  'work-in': 'SSH sources',
   repos: 'Repositories',
 };
 
@@ -90,9 +92,8 @@ const PERMISSION_OPTIONS: readonly {
   readonly description: string;
   readonly icon: 'hand' | 'command-line' | 'warning';
 }[] = [
-  { id: 'read-only', label: 'Read only', description: 'Inspect logs and workspace files without writing', icon: 'hand' },
-  { id: 'ask', label: 'Ask for approval', description: 'Only ask before sensitive commands or edits', icon: 'command-line' },
-  { id: 'allow-all', label: 'Allow All', description: 'Follow active AI provider tools and auto-approve', icon: 'warning' },
+  { id: 'read-only', label: 'Read only', description: 'Use selected context without enabling workspace writes', icon: 'hand' },
+  { id: 'ask', label: 'Confirm source sharing', description: 'Ask before reading and sending selected logs or evidence', icon: 'command-line' },
 ];
 
 export default function ChatComposer<T extends string = Exclude<ComposerMode, null>>(props: ChatComposerProps<T>) {
@@ -228,11 +229,14 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
       }}
     >
       {!embedded && (
-        <div className="composer-workbar-shell" aria-label="Workspace target bar">
-          <Tooltip content="Select local computer or connected Terminal SSH" side="top">
+        <div className="composer-workbar-shell" aria-label="Chat context bar">
+          {props.nativeCodex === true && <span className="composer-pill !min-h-[26px] text-[var(--ui-text-muted)]">
+            <AppIcon name="computer" size={13} /> Local agent workspace
+          </span>}
+          <Tooltip content="Choose a Terminal SSH host for log sources. Agent execution stays on the Multiplexity host." side="top">
             <button
               type="button"
-              aria-label={`Work environment: ${selectedWorkVm ? selectedWorkVm.label : 'This computer'}`}
+              aria-label={`SSH source: ${selectedWorkVm ? selectedWorkVm.label : 'None'}`}
               aria-haspopup="dialog"
               aria-expanded={menu === 'work-in'}
               disabled={locked}
@@ -241,15 +245,15 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
             >
               <AppIcon name={selectedWorkVm ? 'command-line' : 'computer'} size={13} className={selectedWorkVm ? 'text-[var(--ui-brand)]' : ''} />
               <span className="truncate max-w-[11rem] text-[var(--ui-text)]">
-                {selectedWorkVm ? selectedWorkVm.label : 'This computer'}
+                {selectedWorkVm ? `SSH source · ${selectedWorkVm.label}` : 'SSH source'}
               </span>
               <AppIcon name="caret-down-small" size={12} />
             </button>
           </Tooltip>
-          <Tooltip content="Connect GitHub or Bitbucket repository" side="top">
+          <Tooltip content="Browse GitHub and Bitbucket connectors. Selecting one does not attach files or change the working directory." side="top">
             <button
               type="button"
-              aria-label={`Connect repository: ${selectedRepo ? selectedRepo.label : props.activeProject ? props.activeProject.name : 'GitHub / Bitbucket'}`}
+              aria-label={`Repository connector: ${selectedRepo ? `Repo connector · ${selectedRepo.label}` : 'GitHub / Bitbucket'}`}
               aria-haspopup="dialog"
               aria-expanded={menu === 'repos'}
               disabled={locked}
@@ -262,7 +266,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                 <AppIcon name="folder" size={13} />
               )}
               <span className="truncate max-w-[12rem] text-[var(--ui-text)]">
-                {selectedRepo ? selectedRepo.label : props.activeProject ? props.activeProject.name : 'GitHub / Bitbucket'}
+                {selectedRepo ? `Repo connector · ${selectedRepo.label}` : 'GitHub / Bitbucket'}
               </span>
               <AppIcon name="caret-down-small" size={12} />
             </button>
@@ -423,14 +427,14 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           {menu === 'work-in' && (
             <div className="composer-settings space-y-2">
               <SearchField
-                aria-label="Filter work environment"
-                placeholder="Work in"
+                aria-label="Filter SSH sources"
+                placeholder="Filter SSH sources"
                 value={workSearch}
                 onChange={e => setWorkSearch(e.target.value)}
                 wrapperClassName="!min-h-[34px] !py-1 !px-2.5"
                 className="!text-xs"
               />
-              <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5" role="listbox" aria-label="Work environments">
+              <div className="max-h-56 overflow-y-auto space-y-0.5 pr-0.5" role="listbox" aria-label="SSH sources">
                 <button
                   type="button"
                   role="option"
@@ -444,7 +448,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <AppIcon name="computer" size={15} />
-                    <span className="truncate font-medium">This computer</span>
+                    <span className="truncate font-medium">No SSH source</span>
                   </span>
                   {!selectedWorkVm && <AppIcon name="check" size={14} className="text-[var(--ui-brand)] flex-none" />}
                 </button>
@@ -656,6 +660,10 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                   )}
                 </div>
               )}
+              {props.nativeCodex !== undefined && <label className="flex items-center gap-2 border-t border-[var(--ui-border)] pt-2 text-xs">
+                <input type="checkbox" checked={props.nativeCodex} onChange={event => props.onNativeCodex?.(event.target.checked)} />
+                Use Codex App Server (read-only)
+              </label>}
               {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
             </div>
           )}

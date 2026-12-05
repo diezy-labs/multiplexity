@@ -472,7 +472,7 @@ pub(crate) async fn complete_with_connection(
         .filter(|v| !text(v, "mediaType").is_empty())
         .collect();
     if settings::is_cli(provider) {
-        let executable = settings::find_cli(provider, &connection.cli_path)
+        let executable = settings::find_runtime_cli(state, provider, &connection.cli_path)
             .await
             .ok_or_else(|| {
                 AppError::bad_request(

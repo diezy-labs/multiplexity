@@ -164,8 +164,7 @@ pub async fn run(
             }
             output.extend(line);
         }
-        String::from_utf8(output)
-            .map_err(|_| AppError::bad_request("Invalid CLI output encoding."))
+        String::from_utf8(output).map_err(|_| AppError::bad_request("Invalid CLI output encoding."))
     };
     let errors = async {
         let mut bytes = Vec::new();
@@ -335,4 +334,113 @@ pub async fn codex_models(
     stop_process(&mut child).await;
     tree.armed = false;
     result
+}
+
+pub struct Rpc {
+    stdin: tokio::process::ChildStdin,
+    stdout: BufReader<tokio::process::ChildStdout>,
+    // Drop the process group before releasing the child handle.
+    tree: ProcessTree,
+    child: tokio::process::Child,
+}
+
+impl Rpc {
+    pub fn spawn(
+        executable: &Path,
+        args: &[&str],
+        cwd: &Path,
+        home: Option<(&str, &Path)>,
+    ) -> Result<Self, AppError> {
+        let mut command = tokio::process::Command::new(executable);
+        environment(&mut command);
+        if let Some((key, path)) = home {
+            command.env(key, path);
+        }
+        command
+            .args(args)
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.as_std_mut().process_group(0);
+        }
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
+        let mut child = command
+            .spawn()
+            .map_err(|_| AppError::bad_request("Cannot start the agent runtime."))?;
+        let tree = ProcessTree {
+            pid: child.id(),
+            armed: true,
+        };
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AppError::internal("Agent input unavailable."))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| AppError::internal("Agent output unavailable."))?;
+        Ok(Self {
+            stdin,
+            stdout: BufReader::new(stdout),
+            tree,
+            child,
+        })
+    }
+
+    pub async fn stop(mut self) {
+        stop_process(&mut self.child).await;
+        self.tree.armed = false;
+    }
+
+    pub async fn send(&mut self, request: &Value) -> Result<(), AppError> {
+        let mut frame = serde_json::to_vec(request)
+            .map_err(|_| AppError::internal("Cannot encode an agent request."))?;
+        frame.push(b'\n');
+        self.stdin
+            .write_all(&frame)
+            .await
+            .map_err(|_| AppError::bad_request("Agent input disconnected."))
+    }
+
+    pub async fn receive(&mut self) -> Result<Value, AppError> {
+        let mut frame = Vec::new();
+        let limit = 2 * 1024 * 1024;
+        (&mut self.stdout)
+            .take(limit + 1)
+            .read_until(b'\n', &mut frame)
+            .await
+            .map_err(|_| AppError::bad_request("Agent output disconnected."))?;
+        if frame.is_empty() || frame.len() as u64 > limit || frame.last() != Some(&b'\n') {
+            return Err(AppError::bad_request(
+                "Agent output was incomplete or too large.",
+            ));
+        }
+        serde_json::from_slice(&frame)
+            .map_err(|_| AppError::bad_request("Agent returned an invalid protocol message."))
+    }
+
+    pub async fn call(&mut self, id: u64, method: &str, params: Value) -> Result<Value, AppError> {
+        self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+            .await?;
+        loop {
+            let mut reply = self.receive().await?;
+            if reply["id"] == id && reply.get("method").is_none() {
+                return reply.get_mut("result").map(Value::take).ok_or_else(|| {
+                    AppError::bad_request(format!("Agent could not complete {method}."))
+                });
+            }
+            if reply.get("id").is_some() && reply.get("method").is_some() {
+                self.send(&json!({"jsonrpc":"2.0","id":reply["id"],"error":{
+                    "code":-32601,"message":"Request unavailable during setup"
+                }}))
+                .await?;
+            }
+        }
+    }
 }
