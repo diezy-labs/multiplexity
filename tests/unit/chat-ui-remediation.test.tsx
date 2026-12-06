@@ -76,7 +76,6 @@ it('clears the composer when Allow approves source sharing, and restores it on f
 });
 it('hides Summary, Clear history and More only in the embedded chat',async()=>{
  const {unmount}=render(<ChatWorkspace embedded/>);await ready();
- expect(screen.queryByText('Multiplexity')).toBeNull();
  expect(screen.queryByLabelText('Summary')).toBeNull();
  expect(screen.queryByLabelText('Clear history')).toBeNull();
  expect(screen.queryByLabelText('Conversation actions')).toBeNull();
@@ -165,4 +164,26 @@ it('routes markdown link activation through the guard and gives non-http schemes
  fireEvent.click(bad);
  await waitFor(()=>expect(opened.length).toBe(1));
  expect(opened[0]).toContain('https://example.com');
+});
+
+async function openProjectConversation(embedded:boolean){
+ const project={id:'p1',name:'Multiplexity',source_type:'local',folder_path:'/x',vm_id:''};
+ const conversation={id:'a',title:'In project',project_id:'p1'};
+ vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+  const data=url==='/api/ai/settings'?{connections:[{provider:'codex',model:'',configured:true,cliPath:'',apiKeyHint:''}],provider:'codex'}
+   :url.startsWith('/api/ai/chat?conversation=')?{conversation,messages:[]}:url==='/api/ai/chat'?{messages:[]}
+   :url==='/api/ai/conversations'?{conversations:[conversation]}:url==='/api/ai/projects'?{projects:[project]}:url==='/api/artifacts'?{files:[]}:[];
+  return {ok:true,json:async()=>data} as Response;
+ }));
+ render(<ChatWorkspace embedded={embedded}/>);await ready();
+ if(embedded){fireEvent.click(screen.getByText('Conversations'));fireEvent.click(await screen.findByText('In project'));}
+ else fireEvent.click(await screen.findByText('Multiplexity'));// sidebar project row sets the active project
+}
+it('shows the project badge on the full page and omits it in the embedded chat',async()=>{
+ await openProjectConversation(false);
+ await waitFor(()=>expect(screen.getByTestId('project-badge').textContent).toContain('Multiplexity'));
+ cleanup();
+ await openProjectConversation(true);
+ await waitFor(()=>expect((screen.getByLabelText('Chat message') as HTMLTextAreaElement).disabled).toBe(false));
+ expect(screen.queryByTestId('project-badge')).toBeNull();
 });

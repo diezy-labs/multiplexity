@@ -30,7 +30,7 @@
   - **Status (checked on `main` @ `423abd5`):**
     - Done: axe scan of `/login` plus 14 routes at 3 viewports in light and dark (90 scans, 0 critical, 0 serious, 0 overflow) with a JSON summary at `.test-artifacts/a11y-summary.json`.
     - Done: keyboard checks in `tests/rust/a11y-smoke.cjs`. Sidebar Tab order, composer focus, and for `Dialog` (Add provider), `ConfirmDialog` (Delete snippet) and the Conversations popup: 14 Tab and 14 Shift+Tab presses never reach page content outside the dialog, and closing with the keyboard returns focus to the opener.
-    - **Open:** `ConfirmDialog` Cancel by keyboard leaves focus on `body` instead of the Delete button. The check is recorded as `knownIssue` in the summary and does not fail the gate. Fix the focus restore in `src/components/ConfirmDialog.tsx` / `Dialog.tsx`, then remove the `knownIssue` flag and tick this box.
+    - Done: `ConfirmDialog` Cancel by keyboard returns focus to the Delete button (fixed in `Dialog.tsx`, opener refocused on unmount). The `knownIssue` flag is removed; the run reports `keyboardFail=0 keyboardKnown=0` (90 scans, 0 critical, 0 serious, 0 overflow).
     - **Open:** no CI workflow exists (the repo has no `.github/`). "Fails `npm run web:test`" holds only on a developer machine. Add a CI job that runs `npm run web:test`.
     - Running it needs a built Rust server (`MULTIPLEXITY_SMOKE_SERVER` or `rust/target/debug/multiplexity-server`) and Chrome, Edge or Playwright Chromium (`PLAYWRIGHT_CHANNEL=chrome`).
 

@@ -904,7 +904,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         <div className="flex flex-wrap items-center gap-1.5">
           {embedded && <ConversationPicker activeId={conversationId.current} projects={projects} disabled={busy||loading} onSelect={selectConversation} />}
           {activeProject && !embedded && (
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]">
+            <span data-testid="project-badge" className="hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]">
               <AppIcon name={activeProject.source_type === 'ssh' ? 'command-line' : 'folder'} size={12} />
               <span className="truncate max-w-[8rem]">{activeProject.name}</span>
             </span>

@@ -180,10 +180,7 @@ async function verifyDialogKeyboard(page, evaluate, origin, results) {
   await evaluate(`document.querySelector('button[aria-label="${deleteLabel}"]').focus(); document.querySelector('button[aria-label="${deleteLabel}"]').click();`);
   await waitFor(evaluate, "Boolean(document.querySelector('dialog[open]'))", 'ConfirmDialog open');
   await checkFocusTrap(page, evaluate, 'confirm-dialog', results);
-  await checkKeyboardCloseRestore(
-    page, evaluate, 'confirm-dialog', 'Cancel', deleteLabel, results,
-    'ConfirmDialog Cancel calls onClose without dialog.close(), so the opener does not get focus back (src/components/ConfirmDialog.tsx, Dialog.tsx). Remove this flag when fixed.'
-  );
+  await checkKeyboardCloseRestore(page, evaluate, 'confirm-dialog', 'Cancel', deleteLabel, results);
 
   // Conversations popup: opened from the docked Chat panel.
   await page.getByRole('button', { name: 'Open Docked Chat' }).click();
