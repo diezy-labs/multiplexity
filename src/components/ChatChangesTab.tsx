@@ -80,7 +80,7 @@ export default function ChatChangesTab({ conversation, eligible }: { conversatio
       {(['unstaged', 'staged'] as const).map(value =>
         <Button size="sm" variant={scope === value ? 'primary' : 'secondary'}
           aria-pressed={scope === value} onClick={() => refresh(value)} key={value}>{value === 'staged' ? 'Staged' : 'Unstaged'}</Button>)}
-      <Button size="sm" onClick={() => refresh()}>Refresh</Button>
+      <Button size="sm" variant="ghost" onClick={() => refresh()}>Refresh</Button>
     </div>
     {failure && <p role="alert">{failure}</p>}
     {!snapshot && !failure && <p role="status">Inspecting checkout…</p>}

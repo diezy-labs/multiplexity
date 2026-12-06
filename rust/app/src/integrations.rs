@@ -1208,7 +1208,8 @@ async fn open_exec(
     let connector = tls
         .build()
         .map_err(|_| AppError::internal("TLS unavailable."))?;
-    let (mut ws, _) = tokio::time::timeout(
+    // No preview token for the interactive shell by decision: the env guard plus one receipt per session is the control.
+    let connected = tokio::time::timeout(
         Duration::from_secs(15),
         tokio_tungstenite::connect_async_tls_with_config(
             request,
@@ -1217,9 +1218,18 @@ async fn open_exec(
             Some(Connector::NativeTls(connector)),
         ),
     )
-    .await
-    .map_err(|_| bad("Pod exec timed out."))?
-    .map_err(|_| bad("Cluster rejected pod exec."))?;
+    .await;
+    let (mut ws, _) = match connected {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(_)) => {
+            exec_receipt(state, user, cluster_id, cluster_label, namespace, pod, env, "unknown", "Exec session was not opened: the cluster rejected the connection.")?;
+            return Err(bad("Cluster rejected pod exec."));
+        }
+        Err(_) => {
+            exec_receipt(state, user, cluster_id, cluster_label, namespace, pod, env, "timeout", "Exec session was not opened: the connection timed out.")?;
+            return Err(bad("Pod exec timed out."));
+        }
+    };
     let cols = body["cols"].as_u64().unwrap_or(80).clamp(10, 500);
     let rows = body["rows"].as_u64().unwrap_or(24).clamp(4, 300);
     let mut resize = vec![4];
@@ -1234,11 +1244,8 @@ async fn open_exec(
         }
         active.sender = Some(sender);
     }
-    // One receipt per exec session, not per command typed in it.
-    crate::pilot::ops::record_receipt(
-        state, user, None, "ocp_exec", cluster_id, cluster_label, namespace, pod, "PodExec", env,
-        "success", "Interactive exec session opened.", "Commands typed in the session are not recorded.",
-    )?;
+    // Written only after the connection is open; one receipt per session, not per command typed in it.
+    let receipt_id = exec_receipt(state, user, cluster_id, cluster_label, namespace, pod, env, "success", "Interactive exec session opened.")?;
     let _ = socket.emit("ocp:exec:ready", &());
     loop {
         tokio::select! {
@@ -1247,6 +1254,11 @@ async fn open_exec(
         }
     }
     let _ = ws.close(None).await;
+    // Best effort: the session ended, so the receipt text should say so.
+    let _ = state.db.execute(
+        "UPDATE operation_receipts SET summary=? WHERE id=?",
+        &[json!("Interactive exec session opened and closed."), json!(receipt_id)],
+    );
     if let Ok(mut active) = current.lock() {
         if active.generation != generation {
             return Ok(());
@@ -1255,6 +1267,24 @@ async fn open_exec(
     }
     let _ = socket.emit("ocp:exec:close", &());
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn exec_receipt(
+    state: &AppState,
+    user: &User,
+    cluster_id: &str,
+    cluster_label: &str,
+    namespace: &str,
+    pod: &str,
+    env: &str,
+    status: &str,
+    summary: &str,
+) -> Result<String, AppError> {
+    crate::pilot::ops::record_receipt(
+        state, user, None, "ocp_exec", cluster_id, cluster_label, namespace, pod, "PodExec", env,
+        status, summary, "Commands typed in the session are not recorded.",
+    )
 }
 
 #[cfg(test)]

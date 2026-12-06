@@ -22,6 +22,13 @@ fn body_str(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned()
 }
 
+// Denied receipts echo client-sent values, so cap them.
+const DENIED_FIELD_MAX: usize = 128;
+
+fn body_str_capped(body: &Value, key: &str) -> String {
+    body_str(body, key).chars().take(DENIED_FIELD_MAX).collect()
+}
+
 // Cluster and label come from storage, never from the client; empty clusterId is rejected.
 fn validate_restart_target(state: &AppState, user_id: &str, body: &Value) -> Result<RestartTarget, AppError> {
     let cluster_id = body_str(body, "clusterId");
@@ -114,7 +121,7 @@ pub async fn restart_execute(
     let t = match validate_restart_target(&state, &user.id, &body) {
         Ok(target) => target,
         Err(err) if err.status == StatusCode::FORBIDDEN => {
-            let cluster_id = body_str(&body, "clusterId");
+            let cluster_id = body_str_capped(&body, "clusterId");
             let receipt_id = record_receipt(
                 &state,
                 &user,
@@ -122,9 +129,9 @@ pub async fn restart_execute(
                 RESTART_OP,
                 &cluster_id,
                 &super::policies::stored_label(&state, &user.id, "openshift_clusters", &cluster_id),
-                &body_str(&body, "namespace"),
-                &body_str(&body, "workload"),
-                &body_str(&body, "kind"),
+                &body_str_capped(&body, "namespace"),
+                &body_str_capped(&body, "workload"),
+                &body_str_capped(&body, "kind"),
                 &super::policies::stored_env(&state, &user.id, "openshift_clusters", &cluster_id),
                 "denied",
                 &err.message,

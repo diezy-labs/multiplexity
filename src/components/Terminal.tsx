@@ -493,7 +493,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
             <div className="flex items-center gap-1.5 mr-auto">
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 leadingIcon={<AppIcon name="lightbulb" size={13} />}
                 onClick={() => setShowPrettify(true)}
                 title="Format & prettify selected text"
@@ -511,6 +511,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
               </Button>
               <Button
                 size="sm"
+                variant="ghost"
                 leadingIcon={<AppIcon name="copy" size={13} />}
                 aria-label="Copy terminal selection"
                 title="Copy selected text"

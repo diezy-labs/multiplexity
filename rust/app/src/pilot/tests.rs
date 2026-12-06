@@ -356,6 +356,20 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
 
     let (_, bob_act) = call(&router, &bob, Method::GET, "/api/activity", None).await?;
     assert_eq!(bob_act["receipts"].as_array().map(|a| a.len()), Some(0));
+
+    // A denied restart stores client-sent fields capped, so Activity cannot be flooded with long values.
+    state.db.execute("UPDATE openshift_clusters SET environment='prod' WHERE id='ocp-1'", &[])?;
+    let mut long = restart_body("orders-api", "");
+    long["namespace"] = json!("n".repeat(5000));
+    long["workload"] = json!("w".repeat(5000));
+    let (st, _) = call(&router, &alice, Method::POST, &format!("/api/cases/{case_id}/restart/execute"), Some(long)).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (_, act) = call(&router, &alice, Method::GET, "/api/activity?environment=prod", None).await?;
+    let denied = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(!denied.is_empty());
+    for field in ["namespace_name", "workload_name"] {
+        assert_eq!(denied[0][field].as_str().map(|v| v.chars().count()), Some(128), "{field}");
+    }
     Ok(())
 }
 
@@ -1937,6 +1951,9 @@ async fn env_denial_reasons_are_distinct_and_prod_rule_uses_tokens() -> Result<(
     assert!(reason("  ").is_some_and(|r| r.contains("Set Environment")));
     assert!(reason("prod").is_some_and(|r| r.contains("Production")));
     assert!(reason("nonprod-prod").is_some_and(|r| r.contains("Production")));
+    for glued in ["prodeu", "prodcluster", "euprod"] {
+        assert!(reason(glued).is_some_and(|r| r.contains("Production")), "{glued}");
+    }
     assert!(reason("qa-lab").is_some_and(|r| r.contains("allowed list")));
     assert!(reason("staging").is_none());
     Ok(())
@@ -1975,6 +1992,13 @@ async fn database_connections_default_read_only_and_writes_need_non_prod_env() -
     let rw_id = res["id"].as_str().unwrap_or("").to_owned();
     let (st, _) = call(&router, &alice, Method::PUT, &format!("/api/databases/{rw_id}"), Some(json!({ "environment": "prod" }))).await?;
     assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Relabelling a DB connection is audited like VM, Kong and OpenShift labels.
+    let (st, _) = call(&router, &alice, Method::PUT, &format!("/api/databases/{rw_id}"), Some(json!({ "environment": "uat" }))).await?;
+    assert_eq!(st, StatusCode::OK);
+    let (_, act) = call(&router, &alice, Method::GET, "/api/activity", None).await?;
+    let relabels = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(relabels.iter().any(|r| r["action_type"] == "env_relabel" && r["cluster_id"] == rw_id.as_str() && r["summary"].as_str().is_some_and(|t| t.contains("\"staging\" to \"uat\""))));
 
     // If the label turns prod behind the API's back, the query path still blocks and leaves a receipt.
     state.db.execute("UPDATE database_connections SET environment='prod' WHERE id=?", &[json!(rw_id)])?;

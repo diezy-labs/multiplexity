@@ -662,8 +662,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       .catch(() => setError('Clipboard unavailable.'));
     setMoreOpen(false);
   }
+  const sentDraft=useRef<{text:string;attachments:ChatAttachment[]}|undefined>(undefined);
   async function runChat(body:RunRequest,sent?:{text:string;attachments:ChatAttachment[]}) {
     if (busy) return;
+    sentDraft.current=body.regenerateFrom?undefined:sent;// kept so Retry and Allow clear the composer like a plain send
     if (sideRunning === workspaceKey) {
       setError('A side chat response is running. Send when it finishes.');
       return;
@@ -740,8 +742,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(attachments.some(file=>file.mediaType)&&!providerCapabilities(provider,model).images){setError('This provider adapter does not support image inputs.');return;}
     const text=parsed.draft.trim()||(parsed.mode||parsed.skill?input.trim():'')||(attachments.some(file=>file.mediaType)?'Analyze attached image.':'Analyze attached file.');
     const body:RunRequest={runtime:codexPanel ? CODEX_CHAT_RUNTIME : undefined,provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
-    if(permission==='ask'&&activeSources.length&&!approved){setFailedRequest(body);setApproval(true);return;}
-    await runChat(body,textOverride===undefined&&!regenerateFrom?{text:draft,attachments:[...attachments]}:undefined);
+    const sent=textOverride===undefined&&!regenerateFrom?{text:draft,attachments:[...attachments]}:undefined;
+    if(permission==='ask'&&activeSources.length&&!approved){sentDraft.current=sent;setFailedRequest(body);setApproval(true);return;}
+    await runChat(body,sent);
   }
 
   async function clear() {
@@ -900,7 +903,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       <PageActions inline={embedded}>
         <div className="flex flex-wrap items-center gap-1.5">
           {embedded && <ConversationPicker activeId={conversationId.current} projects={projects} disabled={busy||loading} onSelect={selectConversation} />}
-          {activeProject && (
+          {activeProject && !embedded && (
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]">
               <AppIcon name={activeProject.source_type === 'ssh' ? 'command-line' : 'folder'} size={12} />
               <span className="truncate max-w-[8rem]">{activeProject.name}</span>
@@ -1263,8 +1266,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             </div>
           </div>
           <div className={`shrink-0 pb-4 ${embedded ? 'px-2' : 'px-4 md:px-8'}`}><div className="max-w-3xl mx-auto relative">
-      {error&&<div role="alert" className="mb-2 text-xs text-[var(--ui-danger-fg)]">{failureKind&&failedRequest&&<strong>{failureKind}: </strong>}{error}{failedRequest&&<button type="button" disabled={busy} className="ui-button ml-2" onClick={()=>{if(failedRequest.permission==='ask'&&failedRequest.sources.length)setApproval(true);else void runChat(failedRequest);}}>Retry</button>}</div>}
-      {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true});else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
+      {error&&<div role="alert" className="mb-2 text-xs text-[var(--ui-danger-fg)]">{failureKind&&failedRequest&&<strong>{failureKind}: </strong>}{error}{failedRequest&&<button type="button" disabled={busy} className="ui-button ml-2" onClick={()=>{if(failedRequest.permission==='ask'&&failedRequest.sources.length)setApproval(true);else void runChat(failedRequest,sentDraft.current);}}>Retry</button>}</div>}
+      {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true},sentDraft.current);else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
       {(!codexPanel || codexReadiness === 'ready' || busy) && <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
         provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission} activeProject={activeProject}
         codexPanel={codexPanel}

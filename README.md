@@ -21,6 +21,8 @@ brew install openssl@3
 OPENSSL_DIR="$(brew --prefix openssl@3)" npm run dev
 ```
 
+Perintah `cargo` langsung (`cargo test`, `cargo check` di `rust/` atau `src-tauri/`) memerlukan variabel yang sama. Tanpa `OPENSSL_DIR`, build `openssl-sys` gagal (exit 101). Contoh: `cd rust && OPENSSL_DIR="$(brew --prefix openssl@3)" cargo test`.
+
 Untuk instalasi OpenSSL di lokasi lain, isi `OPENSSL_DIR` dengan direktori yang memuat `include/openssl` dan `lib`. Agar pengaturan hanya berlaku pada checkout ini, tambahkan `[env]` dan `OPENSSL_DIR = "/path/ke/openssl"` di `.cargo/config.toml` lokal.
 
 ### Desktop dan desain

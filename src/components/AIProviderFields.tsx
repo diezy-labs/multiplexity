@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { openExternalUrl } from '@/lib/ops-preview';
 import { AppIcon, Switch } from '@/components/ui';
 import type { Connection, ProviderDefinition } from '@/lib/ai/catalog';
 import { editableEndpoint, type Identity, type ProbeResult, type RuntimeConfig } from '@/lib/ai/provider-settings';
@@ -53,7 +54,7 @@ export function RuntimeFields({ definition, connection, value, onChange, busy, t
         <AppIcon name="reload" size={15} className={testing ? 'animate-spin' : ''} /> {testing ? 'Testing…' : 'Test connection'}
       </button>
       {cli && <button type="button" className="ui-button" disabled={busy} onClick={onLogin}>Open CLI login</button>}
-      <a className="ai-text-button" href={definition.keyUrl} target="_blank" rel="noreferrer">Documentation <AppIcon name="arrow-up-right" size={12} /></a>
+      <button type="button" className="ai-text-button" onClick={() => void openExternalUrl(definition.keyUrl)}>Documentation <AppIcon name="arrow-up-right" size={12} /></button>
     </div>
     {result && <p className="ai-probe-ok" role="status">Connection verified{result.version && ` · ${result.version}`} · {result.models.length} models</p>}
   </div>;

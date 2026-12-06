@@ -7,7 +7,7 @@ afterEach(cleanup);
 
 // Same env names as PROD_RULE_TABLE in rust/app/src/pilot/policies.rs; the API classifies, the dialog renders it.
 describe('OpsPreviewDialog renders the API prod classification', () => {
-  it.each(['prd', 'live', 'prod-1', 'preprod'])('blocks %s when the API says isProd', (environment) => {
+  it.each(['prd', 'live', 'prod-1', 'preprod', 'prodeu', 'prodcluster', 'euprod'])('blocks %s when the API says isProd', (environment) => {
     render(
       <OpsPreviewDialog
         title="t"

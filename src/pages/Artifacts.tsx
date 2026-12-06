@@ -20,7 +20,7 @@ export default function ArtifactPage(){
   return (
     <div className="h-full min-h-0 flex flex-col gap-3">
       <PageActions>
-        <Button leadingIcon={<AppIcon name="reload" size={14} />} disabled={busy} onClick={() => void load().catch(() => setMessage('Refresh failed.'))}>
+        <Button variant="ghost" leadingIcon={<AppIcon name="reload" size={14} />} disabled={busy} onClick={() => void load().catch(() => setMessage('Refresh failed.'))}>
           Refresh
         </Button>
       </PageActions>

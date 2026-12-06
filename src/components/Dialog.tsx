@@ -35,6 +35,8 @@ export default function Dialog({
     const dialog = dialogRef.current;
     if (!dialog) return;
     setPortalTarget(dialog);
+    // Captured before showModal moves focus; React unmounts the dialog on close, so the browser's own restore does not run.
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     if (!dialog.open && typeof dialog.showModal === 'function') {
       dialog.showModal();
@@ -87,6 +89,7 @@ export default function Dialog({
       if (dialog.open && typeof dialog.close === 'function') {
         dialog.close();
       }
+      if (opener?.isConnected) opener.focus();
     };
   }, []);
 

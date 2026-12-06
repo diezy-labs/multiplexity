@@ -63,7 +63,7 @@ export default function ActivityPage() {
           <h2 className="text-base font-semibold">Operation Receipts</h2>
           <p className="text-xs text-[var(--ui-text-muted)]">Sanitized Operation Receipt log for non-production operational actions.</p>
         </div>
-        <Button leadingIcon={<AppIcon name="reload" size={14} />} onClick={() => void load()}>
+        <Button variant="ghost" leadingIcon={<AppIcon name="reload" size={14} />} onClick={() => void load()}>
           Refresh
         </Button>
       </div>
