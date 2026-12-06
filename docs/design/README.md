@@ -87,3 +87,7 @@ Protocol references: [Codex App Server](https://learn.chatgpt.com/docs/app-serve
 ## Agent Chat panel
 
 Open **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). Below the original Chat reference are four editable frames for the default Chat tab, Codex ready, Codex sign-in required, and an active Codex conversation at 1024 px. See the [design task](tasks-design.md#agent-chat-panel) and the [technical phases and acceptance criteria](../technical/agent-chat-panel.md).
+
+## Chat workspace tabs
+
+Find the **Show tabs** frames on **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). They cover hidden, New tab, multiple tabs, full view, compact navigation, and the tool views. The Chat and Codex App Server runtime tabs stay in the Chat column. See the [design task](tasks-design.md#chat-workspace-tabs) and [technical audit and delivery plan](../technical/chat-workspace-tabs.md).

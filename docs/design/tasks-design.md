@@ -79,3 +79,16 @@
 - **Technical Scope & Components** — Four editable frames beneath the original Chat reference. Use the existing palette and shell components. Show the workspace, read-only scope, and readiness before the first prompt.
 - **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file in FigCraft, **When** the designer selects page 05, **Then** the Layers panel lists Chat default, Codex ready, sign-in required, and active at 1024 px.
 - **DoD** — FigCraft CLI renders the updated page. The [technical phases and verification](../technical/agent-chat-panel.md) link to the canonical file.
+
+---
+
+## Chat workspace tabs
+
+### [x] `DES-TECH-06` `[P1]` — Design Show tabs for Chat
+
+- **Owner Role** — Design (UI/UX).
+- **Unblocks** — `FE-TECH-07` and `FE-TECH-08`.
+- **Target Page** — **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft).
+- **Technical Scope & Components** — Model Show/Hide, New tab, selecting and closing tabs, full view, compact overflow, and Sources, Changes, Side chat, Terminal SSH, and Artifact preview. Reuse Multiplexity color and component tokens.
+- **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file, **When** a reviewer opens page 05 and views the lower frames, **Then** they can trace hidden → launcher → multiple tabs → full view → compact and see each planned tool.
+- **DoD** — Ten editable frames rendered and checked. See [scope, evidence and delivery gates](../technical/chat-workspace-tabs.md).

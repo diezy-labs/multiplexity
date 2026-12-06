@@ -1,0 +1,82 @@
+# Chat Workspace Tabs — Audit, Contract & Delivery (`0.3.0`)
+
+> **Owner roles** — UI/UX, Frontend, Rust Backend, and QA.
+>
+> **Baseline** — Multiplexity `6b33ae9` on PR #11. The audit and design branch builds on that Chat split between generic Chat and Codex App Server.
+>
+> **Dependencies** — [Agent Chat Panel specification](agent-chat-panel.md), [API contract](api-contract.md), and [Design tasks](../design/tasks-design.md#chat-workspace-tabs).
+
+## 1. Goal and evidence
+
+Build **Show tabs** as an optional workspace within Chat. Users can add, select, close, and reopen tools while retaining the underlying conversation. The panel can be hidden, shown alongside Chat, or expanded. The generic Chat and Codex App Server tabs still select a conversation runtime. The workspace tabs select a tool for the active conversation. Each tool remains subject to Multiplexity's account, project, and sharing rules.
+
+The supplied Codex Desktop captures show the same right-hand split view with one New tab, a close icon, two window controls, a file/URL input, and launch entries for Side chat, Changes, Terminal, and Page. The open popover shows Changes, one repository with change counts, Sources, an add control, and View all. The captures establish labels and visible placement. OpenAI's public documentation establishes general tool behavior and layout commands. A direct Codex Desktop UI inspection was unavailable, so this document marks controls whose exact click outcomes were unobserved. The audited Multiplexity browser displayed an existing Summary drawer with Outputs, Run Steps & Agent, and Sources. That browser tab also displayed a history-load error, so the browser check establishes the layout and controls only. Backend findings come from the checked-out source.
+
+### Codex Desktop breakdown and Multiplexity mapping
+
+| Visible control | Evidence or limit | Multiplexity design and code gap |
+| --- | --- | --- |
+| Right-hand panel toggle and expand icon | Visible in the supplied captures. OpenAI documents full view, split view, and hidden tabs. The exact icon labels were unobserved. [Commands](https://learn.chatgpt.com/docs/reference/commands) | **Show tabs** and **Hide tabs** are one labeled control. **Expand** and **Back to split** manage the active pane. No existing resizable multi-tab container in `ChatWorkspace`. |
+| New tab, close icon, Open list, and its overflow | Visible in the supplied captures. Focus transitions, restoration behavior, overflow contents, and default selections were unobserved. | A New tab launcher, tab strip, close targets, and overflow picker. Opening the existing singleton tool focuses its tab. New tab uses a scoped list, built with existing app primitives. |
+| Search files or enter a URL, Suggested | Visible in the supplied captures. OpenAI confirms its built-in browser can open URLs in tabs. The local file index rules and Suggested ranking were unobserved. [Browser](https://learn.chatgpt.com/docs/browser) | Filter supported tools and artifacts already associated with the conversation. Defer filesystem and URL search until a scoped source contract exists. |
+| Changes selector and repository row | The capture shows repo, branch, and additions/deletions. Official review docs describe Unstaged, Staged, Commit, Branch, and Last turn views. [Review local changes](https://learn.chatgpt.com/docs/code-review#review-local-changes) | Reuse the local repo policy and inspection. Existing `POST /api/workspace/git/inspect` returns branch, HEAD and dirty files. Patch preview/worktree validation serves a different operation, and `CodeReview` renders SCM review data. Add a bounded read-only staged/unstaged diff contract. |
+| Sources, plus, View all | Labels/actions visible in the capture. Exact source picker types, View all behavior, and the title of the icon that opened the popover were unobserved. | Reuse Summary data and composer add-source flow. Distinguish draft attachments/log selections, sources already shared in the transcript, and generated outputs. **View all** opens the Sources tab. |
+| Side chat | Visible tile. Official guidance describes a separate transcript and an explicit selected excerpt as context. [Side chat workflow](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) | Existing Fork duplicates history and drops the native resume pointer. Implement an independent child conversation with explicit excerpt. Chat currently holds one active operation per user per app state, including cancellation. Offer draft while busy and explicit Send after release. |
+| Terminal | Visible tile. OpenAI documents an integrated terminal and terminal toggle. Its default command, environment, and per-tab close behavior were unobserved. [Commands](https://learn.chatgpt.com/docs/reference/commands) | **Terminal SSH** uses existing SSH authorization and terminal lifecycle. First release links to the existing route. In-pane SSH is gated on socket lifecycle tests. A Chat tab conveys no local shell capability. |
+| Page | Visible tile. OpenAI documents generated artifact previews and browser tab previews. The precise meaning of Page in this launcher was unobserved. [Work with files](https://learn.chatgpt.com/docs/artifacts-viewer) | **Artifact preview** can show supported output from the conversation. Reuse authenticated artifact loading, Markdown rendering, and download-only behavior. The full Workspace editor remains the editing surface. |
+| Share icon | Visible icon. OpenAI docs describe a read-only snapshot and an audience selection flow. Opening the visible control was unobserved. [Share a Codex snapshot](https://learn.chatgpt.com/docs/use-chatgpt#share-a-read-only-snapshot-of-a-codex-thread) | Keep existing Copy transcript. Public snapshots are a separate delivery decision. Sharing is outside the Show tabs release. |
+| Top bar ellipsis | Visible icon. Menu entries were unobserved. | Reuse existing conversation actions including rename, pin, fork, Copy transcript, move project, archive, and delete. Keep workspace tab overflow separate from conversation actions. |
+
+OpenAI's [public CLI repository](https://github.com/openai/codex) documents the terminal agent and is a useful reference for the App Server boundary. The Desktop menu mapping above uses the supplied images and public Desktop guidance. REA was reviewed as an optional research reference. UI observations and primary documentation were sufficient to specify this scope. [REA repository](https://github.com/morluto/rea)
+
+### Internal evidence
+
+| Layer | Verified source | Implication |
+| --- | --- | --- |
+| Chat shell | [ChatWorkspace](../../src/components/ChatWorkspace.tsx#L735), [PanelTabs](../../src/components/ui/PanelTabs.tsx), [PageHeader](../../src/components/PageHeader.tsx) | Summary/clear/actions exist in the top bar and Summary has one right drawer. The runtime selector is already its own tablist. Keep separate accessible labels and focus. |
+| Sources and outputs | [ChatWorkspace Summary](../../src/components/ChatWorkspace.tsx#L1060), [ChatComposer](../../src/components/ChatComposer.tsx), [AI handlers](../../rust/app/src/ai.rs#L1032) | Summary aggregates local draft selections and prior transcript metadata. Chat backend has explicit approval for eligible source reads. Inspecting the tabs does not invoke the chat POST. |
+| Changes | [Workspace](../../src/pages/Workspace.tsx), [Git inspect](../../rust/app/src/pilot/git_apply.rs#L159), [CodeReviewDiff](../../src/components/CodeReviewDiff.tsx) | Share diff display where compatible. Keep SCM PR review, local branch status, and patch staging/apply as independently scoped flows. |
+| Side chat | [Conversation history](../../rust/app/src/ai/history.rs), [Operation lock](../../rust/app/src/ai.rs#L89), [Chat send](../../rust/app/src/ai.rs#L1036) | Independent conversations are available. Parent reference, source selection, and busy routing need a contract. Until then use the existing lock. |
+| Terminal | [TerminalPanel](../../src/components/TerminalPanel.tsx), [Terminal client](../../src/components/Terminal.tsx#L190), [Socket events](../../rust/app/src/machines/sockets.rs#L100) | The terminal event binds a selected VM and a socket lifecycle. Plan explicit connect and close, then test whether multiple pane mounts can maintain independently scoped sockets before enabling any embedded session. |
+| Artifact | [Artifact editor](../../src/pages/Artifacts.tsx#L103), [Artifact backend](../../rust/app/src/core.rs#L667), [routes](../../src/client/main.tsx#L38) | The existing endpoint is account-scoped. The side tab also needs a conversation-level association before it can list or load outputs. |
+
+## 2. UX contract and state transitions
+
+The design lives in **05 · Chat & Composer**, lower on the canvas below the four original Agent Chat Panel frames. Ten editable frames cover the launcher, hidden, open/switch, full view, compact, context, and four tools. [Multiplexity Complete Pages](../design/multiplexity-pages-complete.figcraft)
+
+| Event | Expected behavior |
+| --- | --- |
+| Show tabs from hidden | Restore the last visible active tab and tab order. With no open tabs, open one New tab launcher. If the available width cannot fit a useful split, display a single-pane workspace with Back to Chat. |
+| Select New tab and choose a tool | New tab is temporary. Choosing a tool converts it in place. Opening an already open single-instance tool focuses its existing tab, using conversation plus tool and resource identifiers for identity. |
+| Select, reorder, or close a tab | Switch via click or keyboard. Reorder by explicit menu actions in the first release. Close chooses the next surviving tab, then previous, then the launcher. Closing an active live tool requires its own lifecycle handling. |
+| Hide tabs | Hide the workspace pane while retaining open tool descriptors, order, active tab, and the conversation draft in this mounted Chat session. Hiding or switching views never triggers Send, attach, Git mutations, or terminal Connect. |
+| Expand or return to split | Render the active workspace tab full width within Chat. Restore the preceding split width on return. Use constrained divider width with keyboard resizing after the basic lifecycle passes. Chat and the tablist keep their identity through layout changes. |
+| Change conversation or Chat runtime | Save the UI state for the old conversation, isolate the new conversation's tabs and active tool, and abort or ignore stale loads. Generic Chat and Codex App Server keep their distinct conversation scope. |
+| Reload or sign out | Initial release keeps workspace state in the mounted session. Reload deterministically starts with tabs hidden. Sign-out clears all state. Any later persistence stores only validated layout and tool identifiers with account/conversation scoping. |
+| Empty, unavailable, or error | An unavailable tool shows its reason and an eligible existing route or Retry. The launcher stays accessible if any tool fails. At compact widths, Back to Chat and a tab overflow list remain reachable. |
+
+Keep the existing top navbar, sidebar widths, Charcoal palette, and responsive shell primitives. The workspace tablist uses roving focus, Arrow/Home/End selection, a labeled close target per tab, visible keyboard focus, order controls in overflow, and focus return to Show tabs when hidden. The composer remains visible in split view. Test both Light and Dark themes.
+
+## 3. Delivery phases and gates
+
+| Phase | FE / BE work | Acceptance gate |
+| --- | --- | --- |
+| 0 — Design and audit | Approve the canonical frames, data flow and action boundaries before implementation. | Show tabs is the main affordance. The renderer preserves 16 pages and all earlier layers. |
+| 1 — Show tabs and safe content | FE scaffolds the tab lifecycle and adds Sources. Reuse existing scoped Chat data. Add read-only Artifact preview and existing route links where supported. No BE schema change required for layout. | Given a draft and two open tabs, switching, hiding, expanding, closing and changing conversation keep the correct draft and active tab. Two accounts cannot read each other's artifacts. Render at 1320 and 1024 px. |
+| 2 — Live Changes | BE adds read-only local Changes contract. FE mounts it behind project eligibility. | A denied checkout produces a disabled state. Allowed staged and unstaged views return separate results; no Git mutation occurs. Stale snapshots can be refreshed without rerunning a Chat turn. |
+| 3 — Side chat and Terminal SSH | Side chat requires isolated conversation binding and a busy state. Terminal initially links to its existing route. Enable in-pane SSH only after open, hide, reconnect and close behavior is verified. | An active parent turn survives side-pane changes, prevents concurrent Send, and can be cancelled only by the correct control. Terminal session opens only after the explicit authorized Connect action. |
+| 4 — Optional persistence and extensions | Consider layout restore across reload and broader registered tools after use of the preceding phases is verified. | Persist layout identifiers only. Recheck permissions on open, handle deleted targets, and clear account-scoped state at logout. |
+
+## 4. BE / FE contract checkpoints
+
+- **BE-TECH-08 (read-only Changes).** Proposed authenticated route `GET /api/ai/conversations/{id}/changes?scope=unstaged|staged`. Resolve caller, conversation, project, and approved local checkout server-side. Reuse allowed repo policy. Return a bounded summary carrying revision, path, change type, additions/deletions where known, and a truncation flag. A paginated per-file diff route uses the same scope and rejects a stale revision. Handle detached HEAD, binary, renamed, empty, permission denied, and partial results. Never apply, stage, launch a worktree, or invoke an AI provider from a read.
+- **BE-TECH-09 (Side chat admission).** Proposed create action on a scoped parent conversation. Derive owner, runtime, and project from the parent and accept only explicit identified excerpt metadata, subject to existing redaction on send. Return a child conversation ID and reuse Chat send/history on that ID. Reject a foreign, archived, or unavailable parent and every cross-runtime request. Validate operation ownership before a cancellation. Preserve the current one-active-response behavior until a separate concurrency design is tested.
+- **FE-TECH-07 (Show tabs).** Put keyed tab state at the non-embedded Chat workspace boundary. Adapt the existing PageActions and Summary, and keep the runtime tablist outside the right pane. Build launcher, tab aria behavior, overflow, split, full and compact states with shared primitives. Cancel loads on conversation change and avoid remounting the Chat stream/composer when layout changes.
+- **FE-TECH-08 (tool adapters).** Start with read-only Sources and artifact output preview. Dedupe tool tabs by stable authority-scoped identifiers. Terminal SSH initially opens its existing route. Bind Changes to BE-TECH-08 and Side chat to BE-TECH-09. Do not send content, share links externally, stage code, or connect to hosts as a result of showing a tab.
+- **QA-TECH-07 (delivery).** Cover hidden → show → New tab → two distinct tools → switch → expand → return → hide → reopen; close active and inactive tabs; retained draft and correct context after switching conversations; keyboard, focus, active indicators, compact overflow, and theme parity. For the tool phase, test stale requests, a second user's IDs, unauthorized checkout, bounded diffs, explicit source sharing, side-chat busy, and terminal session cleanup. Keep existing Chat stream and Codex resume smoke green.
+
+## 5. Audit verification
+
+The reference capture from OpenAI's public side-panel guide shows split Chat and a preview. The Multiplexity browser capture shows the existing one-off Summary drawer. The new design captures are renders of the canonical FigCraft layers. Direct captures of unopened Codex menus remain a gap. This task produces an audit, the editable design, and a build plan. Feature implementation and behavior tests are delivery gates.
+
+[OpenAI guide — Side panel, page 24](https://cdn.openai.com/pdf/8a9f00cf-d379-4e20-b06f-dd7ba5196a11/OAI_WhitePaper_Codex-maxxing26.pdf#page=24)

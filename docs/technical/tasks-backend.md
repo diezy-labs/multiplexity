@@ -92,3 +92,19 @@
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** `allowedRepoRoots: ["C:/Users/dev/repos"]`, **When** `POST /api/workspace/git/inspect` receives `C:/Windows/System32`, **Then** backend rejects with `403`.
   - **DoD:** Policy enforcement unit tests in `pilot/tests.rs` pass + `cargo clippy --all-targets -- -D warnings` clean.
+
+## Phase 2 — Chat Workspace Tabs
+
+- [ ] **`BE-TECH-08` `[P1]` Serve read-only local Changes for an eligible Chat project**
+  - **Dependencies** — Existing local checkout authorization and the [workspace tabs contract](chat-workspace-tabs.md#4-be--fe-contract-checkpoints).
+  - **Target Files** — [Chat router](../../rust/app/src/ai.rs) and [Git inspection](../../rust/app/src/pilot/git_apply.rs).
+  - **Technical Scope** — Resolve conversation ownership and a policy-approved project checkout. Add bounded staged/unstaged summaries and revision-bound per-file diffs. Represent binary, renamed, and truncated changes without expanding read scope.
+  - **Acceptance Criteria (Given / When / Then)** — **Given** an approved checkout with staged and unstaged edits, **When** the appropriate read endpoint is requested, **Then** it returns only the requested scope. Foreign conversations and unapproved roots are rejected, and a stale revision prompts refresh.
+  - **DoD** — Rust tests for owner isolation, policy denial, stable snapshots, bounded data, and unchanged Git state.
+
+- [ ] **`BE-TECH-09` `[P2]` Bind a Side chat to an authorized parent conversation**
+  - **Dependencies** — Existing runtime-bound Chat history and the [workspace tabs contract](chat-workspace-tabs.md#4-be--fe-contract-checkpoints).
+  - **Target Files** — [Chat handlers](../../rust/app/src/ai.rs) and [history](../../rust/app/src/ai/history.rs).
+  - **Technical Scope** — Create an independent child with an authorized parent and optional explicit excerpt metadata. Derive runtime and owner server-side. Preserve the existing per-user active operation limit and reject cancel attempts for another active conversation.
+  - **Acceptance Criteria (Given / When / Then)** — **Given** a running parent turn, **When** a user opens Side chat, **Then** they can prepare a separate draft and the backend continues to enforce admission for Send.
+  - **DoD** — Rust tests for foreign and archived parents, isolated history, concurrent Send, and targeted cancellation.
