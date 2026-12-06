@@ -9,8 +9,8 @@
 ## Phase 1 — Vertical Slices & Contract Closing
 
 - [x] **`FE-TECH-01` `[P1]` Implement **MCP Read-Only Tool Runner & HITL Confirmation Modal** (`#24`)**
-  - **Dependencies:** `DES-TECH-01` (Backend `POST /api/mcp/{id}/call` already exists in [`mcp.rs`](../../rust/app/src/pilot/mcp.rs#L303))
-  - **Target Files:** [`src/pages/Library.tsx`](../../src/pages/Library.tsx#L243), new `src/components/McpToolRunnerModal.tsx` (reusing [`Dialog.tsx`](../../src/components/Dialog.tsx) & [`MarkdownOutput.tsx`](../../src/components/MarkdownOutput.tsx))
+  - **Dependencies:** `DES-TECH-01` (Backend `POST /api/mcp/{id}/call` already exists in [`mcp.rs`](../../rust/app/src/pilot/mcp.rs))
+  - **Target Files:** [`src/pages/Library.tsx`](../../src/pages/Library.tsx), new `src/components/McpToolRunnerModal.tsx` (reusing [`Dialog.tsx`](../../src/components/Dialog.tsx) & [`MarkdownOutput.tsx`](../../src/components/MarkdownOutput.tsx))
   - **Technical Scope:**
     - In `Library.tsx` (`app.id === 'mcp'`), add an **"Inspect / Run Tool"** button next to each probed tool returned by `GET /api/mcp`.
     - Open `McpToolRunnerModal` displaying server label, origin URL, tool name, tool description, JSON schema argument inputs (or validated JSON editor), and read-only warning.
@@ -56,7 +56,7 @@
   - **Target Files:** [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx), `src/components/db/DBTreeView.tsx` (or schema sidebar component), [`src/components/PrettifyModal.tsx`](../../src/components/PrettifyModal.tsx)
   - **Technical Scope:**
     - Group or filter PostgreSQL tables/columns by `schema` (`public`, `billing`, etc.) returned by updated `GET /api/databases/{id}/schema/{database}` and qualify selected table SQL previews as `"schema"."table"` when non-`public`.
-    - Refactor [`PrettifyModal.tsx`](../../src/components/PrettifyModal.tsx#L74-L82) from manual `<div className="fixed inset-0 ...">` to [`Dialog.tsx`](../../src/components/Dialog.tsx) while preserving the pure-JSX `JsonHighlight` (zero `dangerouslySetInnerHTML`) and `S1-2` test guarantees.
+    - Refactor [`PrettifyModal.tsx`](../../src/components/PrettifyModal.tsx) from manual `<div className="fixed inset-0 ...">` to [`Dialog.tsx`](../../src/components/Dialog.tsx) while preserving the pure-JSX `JsonHighlight` (zero `dangerouslySetInnerHTML`) and `S1-2` test guarantees.
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** a PostgreSQL database returns tables across `public` and `billing` schemas, **When** rendered in `Databases.tsx`, **Then** both schemas appear selectable without horizontal scrollbar overflow.
     - **Given** `PrettifyModal` opens and closes via Escape, **When** tested with React Testing Library, **Then** `<dialog>` accessibility attributes (`aria-modal`, `role="dialog"`) and XSS escaping remain intact.
