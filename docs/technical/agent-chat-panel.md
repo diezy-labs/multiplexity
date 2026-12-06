@@ -1,0 +1,37 @@
+# Agent Chat Panel
+
+## Baseline and scope
+
+On `main` at `f4ea88c`, the Codex App Server pilot is an opt-in checkbox in the model popover. Chat uses the same empty state for both runtimes. The local runtime probe already checks the executable and the isolated Codex account. App Server exposes threads and events through JSON-RPC. Multiplexity owns the panel and renders those events in its existing Chat surface.
+
+References [Codex partner client architecture](https://openai.com/index/unlocking-the-codex-harness/) and [App Server lifecycle](https://learn.chatgpt.com/docs/app-server).
+
+## Phases and acceptance
+
+| Phase | Deliverable | Acceptance gate |
+| --- | --- | --- |
+| 1. Design | [Editable FigCraft file](../design/multiplexity-agent-chat-panel.figcraft) with Chat default, Codex ready, sign-in required, and an active conversation at 1024 px. | Open with FigCraft 0.19.0 and render the frames using the local CLI. Reuse existing canvas, surface, text, brand, success, and warning colors. |
+| 2. Contract | Separate Chat and Codex panels within the existing Chat page. Persist the runtime on each conversation and expose safe resume metadata. | Define admission checks, migration behavior, and the exact runtime selected before the first prompt. |
+| 3. Build and test | Implement tab navigation, readiness, resume entry point, and the provider-aware composer. Retain existing tool activity and source-sharing behavior. | Verify each readiness state, correct runtime selection in the outbound request, session isolation, and legacy conversation behavior. |
+| 4. Verify | Browser comparison against FigCraft at 1440 and 1024 px, frontend checks, Rust checks, and reviewable branch. | Show a visible Codex panel before any prompt. Inspect screenshots and report the difference between offline fixtures and live provider verification. |
+
+## Contract
+
+- **Tab selection.** Chat is the default. Codex App Server opens an agent-specific panel before a prompt is sent. Both tabs share the application shell, sidebar components, composer primitives, and transcript renderer. Tab changes do not send prompts. New conversations and sidebar history are scoped to the selected panel.
+- **Readiness.** The Codex panel uses `/api/ai/settings` and `POST /api/ai/runtime/probe`. The probe checks the App Server handshake and account status without refreshing credentials or running a model turn. Display runtime unavailable, install required, provider setup required, checking, sign-in required, ready, or probe error. Sending is available only when ready. Existing transcripts remain readable during setup or failure.
+- **Runtime binding.** Persist the runtime on new conversation records, with an empty runtime for generic Chat and `codex-app-server` for Codex. Migrate historical conversations whose assistant replies all identify Codex App Server. Mixed or unclassified transcripts remain in Chat. The backend rejects a request that tries to send on a conversation using the other runtime. Direct legacy callers omitting runtime continue to create generic Chat conversations. Forks retain the panel and discard native resume references.
+- **Resume.** Expose a nullable model hint from the latest eligible assistant reply for the local Chat scope. The browser may open the associated Multiplexity conversation and restore its model. The next turn uses the existing native resume mechanism. The backend owns the thread ID and checks runtime, model and case scope. A lost native pointer starts a new runtime session within the visible conversation. A change in model does not present a resume guarantee.
+- **Governance.** Codex keeps the pilot's local agent workspace, read-only policy, separate account, and approval rules. SSH and repository selection belong to generic Chat context. The Codex composer supports explicit attachment and log source controls. File writes, remote execution, and live Antigravity turns remain outside this phase.
+
+## Design handoff
+
+The tabs sit above Chat content. Codex shows the runtime identity, effective workspace and permission, and a readiness badge immediately. The empty ready state offers a new prompt and one eligible recent session. The setup state links to AI Provider settings and provides a retry. Tool activity stays inline in the transcript. The compact frame is the same layout with wrapping labels and scrollable transcript content.
+
+The build uses the shipped sidebar widths, buttons, icons, and message actions. At 1024 px, a growing transcript scrolls inside the Chat panel while the tabs and composer stay in view.
+
+## Verification
+
+- FigCraft CLI 0.19.0 opened and rendered all four editable frames. The FigCraft archive passed its integrity check.
+- `npm run typecheck`, `npm run lint`, and `npm run build:web` passed. Vitest passed 434 tests across 38 files. Rust passed 66 tests, and `npm run rust:check` passed with warnings treated as errors.
+- The standard Rust browser smoke test passed. A separate Chrome run used the built frontend, Rust server, a disposable database, and a local Codex App Server protocol fixture. It exercised Chat as the default, the Codex tab before any prompt, sign-in gating, the first native turn alongside existing Chat history, streamed plan and approval events, and native resume after reload. The run checked for horizontal overflow and kept the composer visible at 1024 px. Axe reported zero serious or critical violations on the ready panel at 1440 px and the active conversation at 1024 px.
+- Browser verification used fixture credentials and provider responses. A live, signed-in Codex model turn remains to be verified.

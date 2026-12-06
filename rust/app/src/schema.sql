@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS ai_conversations (
   title TEXT NOT NULL DEFAULT 'Chat baru',
   archived INTEGER NOT NULL DEFAULT 0,
   project_id TEXT NOT NULL DEFAULT '',
+  runtime TEXT NOT NULL DEFAULT '' CHECK(runtime IN ('', 'codex-app-server')),
   pinned INTEGER NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -122,6 +123,7 @@ CREATE TABLE IF NOT EXISTS ai_chat_messages (
   metadata TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS ai_chat_user_idx ON ai_chat_messages(user_id, id);
+CREATE INDEX IF NOT EXISTS ai_chat_conversation_idx ON ai_chat_messages(user_id, conversation_id, id);
 
 CREATE TABLE IF NOT EXISTS ai_connections (
   provider TEXT PRIMARY KEY,

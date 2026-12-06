@@ -36,8 +36,7 @@ export interface ChatComposerProps<T extends string = Exclude<ComposerMode, null
   connections: Connection[];
   effort: Effort;
   permission: Permission;
-  nativeCodex?: boolean;
-  onNativeCodex?: (enabled: boolean) => void;
+  codexPanel?: boolean;
   activeProject?: { name: string; source_type: 'local' | 'ssh'; folder_path?: string } | null;
   vms?: readonly ComposerWorkHost[];
   selectedWorkVmId?: string;
@@ -228,11 +227,8 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
         }
       }}
     >
-      {!embedded && (
+      {!embedded && !props.codexPanel && (
         <div className="composer-workbar-shell" aria-label="Chat context bar">
-          {props.nativeCodex === true && <span className="composer-pill !min-h-[26px] text-[var(--ui-text-muted)]">
-            <AppIcon name="computer" size={13} /> Local agent workspace
-          </span>}
           <Tooltip content="Choose a Terminal SSH host for log sources. Agent execution stays on the Multiplexity host." side="top">
             <button
               type="button"
@@ -365,7 +361,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                       <span className="ml-auto truncate text-[11px] opacity-60 max-w-[11rem]">{app.description}</span>
                     </button>
                   ))}
-                  {availableProviders.map(conn => {
+                  {!props.codexPanel && availableProviders.map(conn => {
                     const meta = PROVIDERS.find(entry => entry.id === conn.provider);
                     return (
                       <button
@@ -575,12 +571,12 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           {menu === 'models' && (
             <div className="composer-settings space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--ui-text-muted)]">Connected AI Providers</span>
+                <span className="text-xs font-semibold text-[var(--ui-text-muted)]">{props.codexPanel ? 'Codex App Server' : 'Connected AI Providers'}</span>
                 <SpaLink to="/settings?section=ai" className="text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)]">
                   Manage
                 </SpaLink>
               </div>
-              {availableProviders.length ? (
+              {!props.codexPanel && (availableProviders.length ? (
                 <div className="space-y-0.5" role="listbox" aria-label="Connected AI Providers">
                   {availableProviders.map(item => {
                     const meta = PROVIDERS.find(entry => entry.id === item.provider);
@@ -611,7 +607,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                 </div>
               ) : (
                 <SpaLink className="ui-button" to="/settings?section=ai">Configure AI Provider</SpaLink>
-              )}
+              ))}
               {providerReady && (
                 <div className="border-t border-[var(--ui-border)] pt-2 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -660,10 +656,6 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                   )}
                 </div>
               )}
-              {props.nativeCodex !== undefined && <label className="flex items-center gap-2 border-t border-[var(--ui-border)] pt-2 text-xs">
-                <input type="checkbox" checked={props.nativeCodex} onChange={event => props.onNativeCodex?.(event.target.checked)} />
-                Use Codex App Server (read-only)
-              </label>}
               {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
             </div>
           )}
@@ -723,7 +715,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
         maxLength={16000}
         value={draft}
         disabled={locked}
-        placeholder={mode === 'resources' ? 'What would you like to inspect on this host…' : mode ? 'What would you like to analyze…' : 'Send a message…'}
+        placeholder={mode === 'resources' ? 'What would you like to inspect on this host…' : mode ? 'What would you like to analyze…' : props.codexPanel ? 'Message Codex…' : 'Send a message…'}
         onChange={event => props.onDraft(event.target.value)}
         onPaste={event => {
           const files = Array.from(event.clipboardData.items)
@@ -791,7 +783,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           {availableProviders.length ? (
             <button
               type="button"
-              aria-label="AI Provider"
+              aria-label={props.codexPanel ? `Codex model: ${model || 'Default model'}` : 'AI Provider'}
               aria-haspopup="dialog"
               aria-expanded={menu === 'models'}
               aria-controls={menu === 'models' ? id + '-popup' : undefined}
@@ -800,8 +792,8 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
               onClick={event => toggle('models', event)}
             >
               <ProviderBrandIcon provider={provider} size={14} />
-              <span className="truncate text-[var(--ui-text)]">{activeProviderConn ? activeProviderLabel : 'AI Provider'}</span>
-              {model ? <span className="truncate text-[11px] text-[var(--ui-text-muted)] max-w-[6rem]">· {model}</span> : null}
+              <span className="truncate text-[var(--ui-text)]">{props.codexPanel ? model || 'Default model' : activeProviderConn ? activeProviderLabel : 'AI Provider'}</span>
+              {model && !props.codexPanel ? <span className="truncate text-[11px] text-[var(--ui-text-muted)] max-w-[6rem]">· {model}</span> : null}
               <AppIcon name="caret-down-small" size={12} />
             </button>
           ) : (

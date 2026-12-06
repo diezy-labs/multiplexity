@@ -1,7 +1,11 @@
+export const CODEX_CHAT_RUNTIME = 'codex-app-server' as const;
+
 export interface Conversation {
   id: string;
   title: string;
   archived: number;
+  runtime?: '' | typeof CODEX_CHAT_RUNTIME;
+  resume_model?: string | null;
   project_id?: string;
   pinned?: number;
   updated_at: string;

@@ -665,7 +665,7 @@ async fn conversations(
     Extension(user): Extension<User>,
 ) -> ApiResult {
     Ok(Json(
-        json!({"conversations":state.db.query("SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? ORDER BY pinned DESC,updated_at DESC,rowid DESC",&[json!(user.id)])?}),
+        json!({"conversations":history::list(&state, &user.id)?}),
     ))
 }
 async fn create_conversation(
@@ -674,6 +674,11 @@ async fn create_conversation(
     body: Option<Json<Value>>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let payload = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    let runtime = match payload.get("runtime") {
+        None => "",
+        Some(value) if value == runtime::CODEX && runtime::enabled(&state) => runtime::CODEX,
+        _ => return Err(AppError::bad_request("The selected agent runtime is unavailable.")),
+    };
     let title = payload["title"]
         .as_str()
         .map(str::trim)
@@ -693,7 +698,7 @@ async fn create_conversation(
     }
     Ok((
         StatusCode::CREATED,
-        Json(json!({"conversation":history::create_in_project(&state,&user.id,title,project_id)?})),
+        Json(json!({"conversation":history::create_in_project(&state,&user.id,title,project_id,runtime)?})),
     ))
 }
 async fn update_conversation(
@@ -820,7 +825,16 @@ async fn chat_history(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let id = query.get("conversation").map(String::as_str);
-    let item = history::conversation(&state, &user.id, id)?;
+    let item = if id.is_some() {
+        history::conversation(&state, &user.id, id)?
+    } else {
+        let runtime = match query.get("runtime").map(String::as_str) {
+            None | Some("chat") => Some(""),
+            Some(runtime::CODEX) => Some(runtime::CODEX),
+            _ => return Err(AppError::bad_request("Invalid Chat panel.")),
+        };
+        history::latest(&state, &user.id, runtime)?
+    };
     if id.is_some() && item.is_none() {
         return Err(AppError::not_found("Conversation not found."));
     }
@@ -842,11 +856,11 @@ async fn clear_history(
             "Stop the active response first.",
         ));
     }
-    if let Some(item) = history::conversation(
-        &state,
-        &user.id,
-        query.get("conversation").map(String::as_str),
-    )? {
+    let item = match query.get("conversation").map(String::as_str) {
+        Some(id) => history::conversation(&state, &user.id, Some(id))?,
+        None => history::latest(&state, &user.id, Some(""))?,
+    };
+    if let Some(item) = item {
         state.db.execute(
             "DELETE FROM ai_chat_messages WHERE user_id=? AND conversation_id=?",
             &[json!(user.id), item["id"].clone()],
@@ -963,15 +977,23 @@ async fn chat(
         model
     })?;
     crate::library::skills::selected_prompt(&state, &user.id, text(&body, "skill"))?;
-    let selected = history::conversation(&state, &user.id, body["conversationId"].as_str())?;
-    if body.get("conversationId").is_some() && selected.as_ref().is_none_or(|v| v["archived"] != 0)
-    {
+    let requested_runtime = text(&body, "runtime");
+    let conversation_id = body["conversationId"].as_str();
+    let selected = match conversation_id {
+        Some(id) => history::conversation(&state, &user.id, Some(id))?,
+        None if requested_runtime.is_empty() => history::latest(&state, &user.id, Some(""))?,
+        None => None,
+    };
+    if conversation_id.is_some() && selected.as_ref().is_none_or(|v| v["archived"] != 0) {
         return Err(AppError::not_found("Conversation is unavailable."));
     }
     let current = if let Some(selected) = selected {
+        if text(&selected, "runtime") != requested_runtime {
+            return Err(AppError::bad_request("This conversation belongs to a different Chat panel."));
+        }
         selected
     } else {
-        history::create(
+        history::create_in_project(
             &state,
             &user.id,
             &crate::pilot::policies::redact_for_user(
@@ -982,6 +1004,8 @@ async fn chat(
             .chars()
             .take(80)
             .collect::<String>(),
+            "",
+            requested_runtime,
         )?
     };
     let mut regenerated_history = None;
