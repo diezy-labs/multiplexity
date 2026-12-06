@@ -1677,15 +1677,23 @@ async fn stored_env_decides_vm_mutations_and_body_env_is_ignored() -> Result<(),
     let alice = User { id: "alice".into(), username: "alice".into() };
     for (id, env) in [("vm-empty", ""), ("vm-prod", "prod"), ("vm-prod1", "PROD-1"), ("vm-live", "production")] {
         insert_vm(&state, id, "alice", env)?;
-        let action = json!({ "action": "restart", "serviceName": "app", "environment": "staging" });
-        let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/{id}/services/action"), Some(action)).await?;
-        assert_eq!(st, StatusCode::FORBIDDEN, "service action on stored env {env:?}");
-        let save = json!({ "path": "/etc/app.conf", "content": "x", "environment": "staging" });
-        let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/{id}/files/save"), Some(save)).await?;
-        assert_eq!(st, StatusCode::FORBIDDEN, "file save on stored env {env:?}");
         let preview = json!({ "opType": "vm_service", "vmId": id, "target": "app", "environment": "staging" });
         let (st, _) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(preview)).await?;
         assert_eq!(st, StatusCode::FORBIDDEN, "preview on stored env {env:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_vm_mutation_routes_are_gone() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    insert_vm(&state, "vm-stg", "alice", "staging")?;
+    // Mutations must go through /api/ops/preview + /api/ops/execute (single-use preview token).
+    for path in ["services/action", "files/save"] {
+        let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/vm-stg/{path}"), Some(json!({}))).await?;
+        assert_eq!(st, StatusCode::NOT_FOUND, "{path} must not be routed");
     }
     Ok(())
 }
@@ -1748,5 +1756,49 @@ async fn ops_execute_requires_a_valid_single_use_preview_token() -> Result<(), A
     let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(with_token("api", &token))).await?;
     assert_eq!(st, StatusCode::FORBIDDEN);
     server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn ops_preview_sends_resolved_target_fields_and_prod_classification() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    state.db.execute(
+        "INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag,environment) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        &[json!("vm-1"), json!("alice"), json!("Stored Label"), json!("127.0.0.1"), json!(1), json!("u"), json!(""), json!(""), json!(""), json!("staging")],
+    )?;
+    // Contract: these keys are what src/lib/ops-preview.ts OpsPreviewResponse['preview'] declares.
+    let body = json!({ "opType": "vm_service", "vmId": "vm-1", "target": "app", "clusterLabel": "client-lie", "namespace": "ns", "kind": "Deployment" });
+    let (st, res) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(body)).await?;
+    assert_eq!(st, StatusCode::OK);
+    let preview = &res["preview"];
+    for key in ["opType", "clusterId", "clusterLabel", "namespace", "kind", "target", "environment", "impact"] {
+        assert!(preview[key].is_string(), "preview.{key} must be a string");
+    }
+    assert!(preview["isProd"].is_boolean() && preview["policyAllowed"].is_boolean());
+    assert_eq!(preview["clusterLabel"], "Stored Label", "label comes from the stored row");
+    assert_eq!(preview["environment"], "staging");
+    assert_eq!(preview["isProd"], false);
+    assert_eq!(preview["policyAllowed"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ops_execute_policy_denial_is_403_with_reason_and_receipt() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    insert_vm(&state, "vm-prod", "alice", "prod")?;
+    let body = json!({ "opType": "vm_service", "vmId": "vm-prod", "target": "app" });
+    let (st, res) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(body)).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(res["status"], "denied");
+    assert!(res["error"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(res["error"], res["reason"]);
+    let rid = res["receiptId"].as_str().unwrap_or("");
+    let (_, act) = call(&router, &alice, Method::GET, "/api/activity", None).await?;
+    let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(receipts.iter().any(|r| r["id"] == rid && r["status"] == "denied"));
     Ok(())
 }

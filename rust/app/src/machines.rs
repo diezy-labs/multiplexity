@@ -25,13 +25,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/vms/{id}/resources", get(resources))
         .route("/api/vms/{id}/services", get(services))
         .route("/api/vms/{id}/services/logs", get(service_logs))
-        .route("/api/vms/{id}/services/action", post(service_action))
         .route("/api/vms/{id}/services/test-port", post(test_port))
         .route("/api/vms/{id}/services/git", get(git_info))
         .route("/api/vms/{id}/services/git-pull", post(git_pull))
         .route("/api/vms/{id}/files/list", get(files))
         .route("/api/vms/{id}/files/read", get(read_file))
-        .route("/api/vms/{id}/files/save", post(save_file))
         .route("/api/vms/{id}/projects", get(projects))
         .route("/api/vms/{id}/logs/{project}", get(log_files))
         .route("/api/vms/{id}/logs/{project}/search", get(search_logs))
@@ -582,49 +580,6 @@ async fn service_logs(
         json!({"unit":unit,"lines":lines,"logs":logs,"timestamp":now()}),
     ))
 }
-async fn service_action(
-    State(state): State<AppState>,
-    Extension(user): Extension<User>,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    let action = text(&body, "action").to_owned();
-    let unit = text(&body, "serviceName").trim().to_owned();
-    let env = crate::pilot::policies::stored_env(&state, &user.id, "vms", &id);
-    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
-    let mutating = matches!(action.as_str(), "start" | "stop" | "restart");
-    if mutating && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
-        let _ = crate::pilot::ops::record_receipt(
-            &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
-            "denied", "Target rejected by non-production policy.", "No changes made.",
-        );
-        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
-    }
-    match service_action_inner(&state, &user, &id, body).await {
-        Ok(val) => {
-            if mutating {
-                let _ = crate::pilot::ops::record_receipt(
-                    &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
-                    "success", &format!("Systemd {action} on {unit} succeeded."), "Verify service status on the SSH host.",
-                );
-            }
-            Ok(Json(val))
-        }
-        Err(err) => {
-            if mutating {
-                let (status, summary, post) = crate::pilot::ops::classify_op_error(
-                    AppError::new(err.status, err.message.clone()),
-                    "SSH host service action failed.",
-                );
-                let _ = crate::pilot::ops::record_receipt(
-                    &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
-                    status, &summary, &post,
-                );
-            }
-            Err(err)
-        }
-    }
-}
 pub(crate) async fn service_action_inner(
     state: &AppState,
     user: &User,
@@ -770,43 +725,6 @@ async fn read_file(
     Ok(Json(
         json!({"path":path,"filename":path.rsplit('/').next(),"size":content.len(),"content":content}),
     ))
-}
-async fn save_file(
-    State(state): State<AppState>,
-    Extension(user): Extension<User>,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    let path = text(&body, "path").trim().to_owned();
-    let env = crate::pilot::policies::stored_env(&state, &user.id, "vms", &id);
-    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
-    if !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
-        let _ = crate::pilot::ops::record_receipt(
-            &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
-            "denied", "Target rejected by non-production policy.", "No changes made.",
-        );
-        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
-    }
-    match save_file_inner(&state, &user, &id, body).await {
-        Ok(val) => {
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
-                "success", &format!("Config changes for {path} saved (backup created)."), "Validate configuration before reloading the service.",
-            );
-            Ok(Json(val))
-        }
-        Err(err) => {
-            let (status, summary, post) = crate::pilot::ops::classify_op_error(
-                AppError::new(err.status, err.message.clone()),
-                "Failed to save SSH host config file.",
-            );
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
-                status, &summary, &post,
-            );
-            Err(err)
-        }
-    }
 }
 pub(crate) async fn save_file_inner(
     state: &AppState,

@@ -3,6 +3,7 @@ use axum::{
     Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -33,6 +34,16 @@ fn validate_restart_target(
     Ok((cluster_label, namespace, workload, kind, env))
 }
 
+// Policy denial: 403 with the reason and the receipt id, so the UI can show both.
+fn denied_response(receipt_id: &str, reason: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        [("cache-control", "no-store")],
+        Json(json!({ "error": reason, "reason": reason, "status": "denied", "receiptId": receipt_id })),
+    )
+        .into_response()
+}
+
 pub async fn restart_preview(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -56,6 +67,8 @@ pub async fn restart_preview(
             "workload": workload,
             "kind": kind,
             "environment": env,
+            "isProd": super::policies::is_prod_env(&env),
+            "policyAllowed": true,
             "impact": format!("Will trigger rollout-restart on {kind} {workload} in namespace {namespace} ({env}). Pods will be recreated incrementally."),
         }
     })))
@@ -66,7 +79,7 @@ pub async fn restart_execute(
     Extension(user): Extension<User>,
     Path(case_id): Path<String>,
     Json(body): Json<Value>,
-) -> ApiResult {
+) -> Result<Response, AppError> {
     let _ = state
         .db
         .one(
@@ -99,7 +112,7 @@ pub async fn restart_execute(
                     &err.message,
                     "Rejected before remote execution.",
                 )?;
-                return Ok(Json(json!({ "receiptId": receipt_id, "status": "denied", "error": err.message })));
+                return Ok(denied_response(&receipt_id, &err.message));
             }
         };
 
@@ -143,7 +156,7 @@ pub async fn restart_execute(
             &[json!(receipt_id), json!(user.id)],
         )?
         .ok_or_else(|| AppError::internal("Failed to save operation receipt."))?;
-    Ok(Json(json!({ "receipt": receipt })))
+    Ok(Json(json!({ "receipt": receipt })).into_response())
 }
 
 pub(crate) fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static str, String, String) {
@@ -214,13 +227,32 @@ pub async fn ops_preview(
         return Err(AppError::bad_request("Invalid operation type or target."));
     }
     let token = issue_preview_token(&user.id, op_type, target, env);
+    let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let (cluster_id, cluster_label) = match op_type {
+        "vm_service" | "vm_config" => {
+            let id = field("vmId");
+            let label = super::policies::stored_label(&state, &user.id, "vms", &id);
+            (id, label)
+        }
+        "ocp_rollout" | "ocp_configmap" => {
+            let id = field("clusterId");
+            let label = super::policies::stored_label(&state, &user.id, "openshift_clusters", &id);
+            (id, label)
+        }
+        _ => (String::new(), "Kong".to_owned()),
+    };
     Ok(Json(json!({
         "previewToken": token,
         "preview": {
             "opType": op_type,
+            "clusterId": cluster_id,
+            "clusterLabel": cluster_label,
+            "namespace": field("namespace"),
+            "kind": field("kind"),
             "target": target,
             "environment": env,
             "action": body.get("action").and_then(Value::as_str).unwrap_or("update"),
+            "isProd": super::policies::is_prod_env(env),
             "policyAllowed": true,
             "impact": format!("Controlled operation {op_type} on {target} ({env}) will be recorded in Activity."),
         }
@@ -231,7 +263,7 @@ pub async fn ops_execute(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Json(body): Json<Value>,
-) -> ApiResult {
+) -> Result<Response, AppError> {
     let op_type = body.get("opType").and_then(Value::as_str).unwrap_or("");
     let env = super::policies::op_env(&state, &user.id, op_type, &body);
     let env = env.as_str();
@@ -257,7 +289,7 @@ pub async fn ops_execute(
             "Target rejected by non-production policy.",
             "No changes made.",
         )?;
-        return Ok(Json(json!({ "receiptId": rid, "status": "denied" })));
+        return Ok(denied_response(&rid, "Target rejected by non-production policy."));
     }
     let supplied = body.get("previewToken").and_then(Value::as_str).unwrap_or("");
     if !consume_preview_token(supplied, &user.id, op_type, target, env) {
@@ -393,7 +425,7 @@ pub async fn ops_execute(
             &[json!(receipt_id), json!(user.id)],
         )?
         .ok_or_else(|| AppError::internal("Failed to save operation receipt."))?;
-    Ok(Json(json!({ "receipt": receipt, "result": payload_result, "success": status == "success" })))
+    Ok(Json(json!({ "receipt": receipt, "result": payload_result, "success": status == "success" })).into_response())
 }
 
 #[allow(clippy::too_many_arguments)]

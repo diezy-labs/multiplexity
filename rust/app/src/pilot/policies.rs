@@ -215,11 +215,15 @@ pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
     redactor(state, user_id).redact(input)
 }
 
-fn is_blocked_prod_env(env: &str) -> bool {
+// Canonical production rule; the UI renders the classification returned by the API.
+pub fn is_prod_env(env: &str) -> bool {
     let lower = env.trim().to_ascii_lowercase();
-    lower.is_empty()
-        || matches!(lower.as_str(), "prod" | "production" | "prd" | "live")
+    matches!(lower.as_str(), "prod" | "production" | "prd" | "live")
         || (lower.contains("prod") && !lower.contains("nonprod"))
+}
+
+fn is_blocked_prod_env(env: &str) -> bool {
+    env.trim().is_empty() || is_prod_env(env)
 }
 
 pub fn is_env_allowed(state: &AppState, user_id: &str, env: &str) -> bool {
@@ -265,6 +269,29 @@ pub fn stored_env(state: &AppState, user_id: &str, table: &str, id: &str) -> Str
         .ok()
         .flatten()
         .and_then(|row| row["environment"].as_str().map(|s| s.trim().to_owned()))
+        .unwrap_or_default()
+}
+
+// Display label stored on the target row; empty when the row is missing or unscoped.
+pub fn stored_label(state: &AppState, user_id: &str, table: &str, id: &str) -> String {
+    let (sql, params) = match table {
+        "vms" => ("SELECT label FROM vms WHERE id=? AND user_id=?", vec![json!(id), json!(user_id)]),
+        "openshift_clusters" if id.is_empty() => (
+            "SELECT label FROM openshift_clusters WHERE user_id=? ORDER BY updated_at DESC LIMIT 1",
+            vec![json!(user_id)],
+        ),
+        "openshift_clusters" => (
+            "SELECT label FROM openshift_clusters WHERE id=? AND user_id=?",
+            vec![json!(id), json!(user_id)],
+        ),
+        _ => return String::new(),
+    };
+    state
+        .db
+        .one(sql, &params)
+        .ok()
+        .flatten()
+        .and_then(|row| row["label"].as_str().map(|s| s.trim().to_owned()))
         .unwrap_or_default()
 }
 
@@ -409,4 +436,31 @@ pub async fn save_policies(
     )?;
     let saved = load_policy(&state, &user.id)?;
     Ok(Json(json!({ "policy": saved })))
+}
+
+#[cfg(test)]
+mod prod_rule_tests {
+    use super::*;
+
+    // Shared with tests/unit/ops-prod-rule.test.ts: the API, not the UI, owns this table.
+    pub(crate) const PROD_RULE_TABLE: &[(&str, bool)] = &[
+        ("prod", true),
+        ("PRODUCTION", true),
+        ("prd", true),
+        ("Live", true),
+        ("prod-1", true),
+        ("preprod", true),
+        ("nonprod", false),
+        ("staging", false),
+        ("uat", false),
+        ("", false),
+    ];
+
+    #[test]
+    fn prod_rule_matches_shared_table() {
+        for (env, expected) in PROD_RULE_TABLE {
+            assert_eq!(is_prod_env(env), *expected, "env {env:?}");
+        }
+        assert!(is_blocked_prod_env(""), "empty env stays blocked");
+    }
 }

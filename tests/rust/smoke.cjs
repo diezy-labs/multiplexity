@@ -834,8 +834,9 @@ async function main() {
 
     const smokeCase = await clientA.call('/api/cases', 'POST', { title: 'Smoke Case', environment: 'staging', namespaceName: 'orders-stg', workloadName: 'orders-api' });
     await clientA.call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 400);
-    const nonExistExec = await clientA.call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { clusterId: 'nonexistent-cluster', namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 200);
-    assert.equal(nonExistExec.receipt.status, 'unknown');
+    const nonExistExec = await clientA.call(`/api/cases/${smokeCase.case.id}/restart/execute`, 'POST', { clusterId: 'nonexistent-cluster', namespace: 'orders-stg', workload: 'orders-api', environment: 'staging', simulatedOutcome: 'success' }, 403);
+    assert.equal(nonExistExec.status, 'denied');
+    assert.ok(nonExistExec.receiptId && nonExistExec.reason);
     const actCheck = await clientA.call('/api/activity');
     assert.equal(actCheck.receipts.filter(r => r.status === 'success').length, 0);
 

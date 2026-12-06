@@ -34,6 +34,8 @@ describe('Track C — Design (DES-01..DES-03)', () => {
           namespace: 'payments',
           target: 'payment-api',
           environment: 'staging',
+          isProd: false,
+          policyAllowed: true,
           impact: 'Rollout restart across 2 staging pods',
           diffPreview: 'PATCH /apis/apps/v1/namespaces/payments/deployments/payment-api',
         }}
@@ -60,6 +62,8 @@ describe('Track C — Design (DES-01..DES-03)', () => {
           namespace: 'payments',
           target: 'payment-api',
           environment: 'production',
+          isProd: true,
+          policyAllowed: true,
           impact: 'Production target blocked by policy guardrail',
         }}
         onConfirm={onConfirmBlocked}
@@ -125,6 +129,8 @@ describe('Track C — Design (DES-01..DES-03)', () => {
               namespace: 'payments-stg',
               workload: 'payment-api',
               environment: 'staging',
+              isProd: false,
+              policyAllowed: true,
               impact: 'Restart 2 pods in payments-stg',
             },
           });
@@ -202,6 +208,8 @@ describe('Track C — Design (DES-01..DES-03)', () => {
               namespace: 'auth-uat',
               workload: 'auth-api',
               environment: 'uat',
+              isProd: false,
+              policyAllowed: true,
               impact: 'Rollout restart queued',
             },
           });

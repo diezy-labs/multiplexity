@@ -3,10 +3,6 @@ import Dialog from './Dialog';
 import { AppIcon, Badge, Button } from './ui';
 import type { OpsPreviewResponse } from '@/lib/ops-preview';
 
-export function isProdEnvironment(env?: string): boolean {
-  return /^(prod|production)$/i.test((env ?? '').trim());
-}
-
 export interface OpsPreviewDialogProps {
   readonly title: string;
   readonly preview: OpsPreviewResponse['preview'];
@@ -30,7 +26,7 @@ export default function OpsPreviewDialog({
   onClose,
 }: OpsPreviewDialogProps) {
   const env = preview.environment || 'staging';
-  const prodBlocked = isProdEnvironment(env);
+  const prodBlocked = preview.isProd || !preview.policyAllowed;
   const displayTarget =
     targetLabel ||
     [preview.clusterLabel, preview.namespace ? `${preview.namespace} / ${preview.target}` : preview.target]
@@ -49,7 +45,7 @@ export default function OpsPreviewDialog({
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone={prodBlocked ? 'danger' : 'accent'}>{env}</Badge>
               <Badge tone={prodBlocked ? 'danger' : 'success'}>
-                {prodBlocked ? 'Policy: Blocked (prod)' : 'Policy: Allowed'}
+                {preview.isProd ? 'Policy: Blocked (prod)' : prodBlocked ? 'Policy: Blocked' : 'Policy: Allowed'}
               </Badge>
             </div>
           </div>
