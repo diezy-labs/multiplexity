@@ -25,7 +25,8 @@ import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
 import ChatComposer, { type ComposerRepoConnector } from './ChatComposer';
 import ChatWorkspaceTabs from './ChatWorkspaceTabs';
-import { emptyWorkspaceTabs, newWorkspaceTab, openWorkspaceTab, type WorkspaceTabsState } from '@/lib/ai/workspace-tabs';
+import type { SideExcerpt } from './ChatSideTab';
+import { emptyWorkspaceTabs, newWorkspaceTab, openWorkspaceTab, sideWorkspaceTab, type WorkspaceTabsState } from '@/lib/ai/workspace-tabs';
 import type { LibrarySkill } from '@/lib/library';
 import { enabledProvider, providerSettingsEvent, type ProviderSettings } from '@/lib/ai/provider-settings';
 import { composerContext, parseComposerInput, type ComposerMode, type ComposerMenu } from '@/lib/ai/composer';
@@ -70,6 +71,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [workspaceByConversation, setWorkspaceByConversation] = useState<Record<string, WorkspaceTabsState>>({});
   const workspaceDrafts = useRef(new Map<string, string>());
+  const [sideSelections, setSideSelections] = useState<Record<string, SideExcerpt>>({});
+  const [sideRunning, setSideRunning] = useState<string>();
   const workspaceToggle = useRef<HTMLButtonElement>(null);
   const workspaceId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -311,6 +314,12 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   function hideWorkspace() {
     updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
     workspaceToggle.current?.focus();
+  }
+
+  function openSideFromSelection(excerpt: SideExcerpt) {
+    setSideSelections(previous => ({ ...previous, [workspaceKey]: excerpt }));
+    setSummaryOpen(false);
+    updateWorkspace(previous => openWorkspaceTab(previous, sideWorkspaceTab));
   }
 
   function toggleWorkspace() {
@@ -583,6 +592,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   }
   async function runChat(body:RunRequest) {
     if (busy) return;
+    if (sideRunning === workspaceKey) {
+      setError('A side chat response is running. Send when it finishes.');
+      return;
+    }
     if (body.runtime && codexReadiness !== 'ready') {
       setError('Check Codex readiness before sending.');
       return;
@@ -679,7 +692,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(stopping)return;
     if(receivedResult.current){reveal.reset();return;}
     setStopping(true);
-    try { const response=await fetch('/api/ai/chat/cancel', { method: 'POST',signal:AbortSignal.timeout(5000) });if(!response.ok)throw new Error('Cancel failed'); }
+    const id = conversationId.current;
+    const url = '/api/ai/chat/cancel' + (id ? '?conversation=' + encodeURIComponent(id) : '');
+    try { const response=await fetch(url, { method: 'POST',signal:AbortSignal.timeout(5000) });if(!response.ok)throw new Error('Cancel failed'); }
     catch { setError('Stop request could not be confirmed.'); }
     finally { controller.current?.abort();reveal.reset(); }
   }
@@ -1076,6 +1091,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                       {selectedText&&(
                         <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}>Explain selection</button>
                       )}
+                      {!embedded && selectedText && message.id && <Button size="sm"
+                        onClick={() => openSideFromSelection({ messageId: message.id!, text: selectedText })}>
+                        Ask in side chat
+                      </Button>}
                     </div>
                     <RunTimeline steps={message.steps??[]}/>
                     {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
@@ -1180,9 +1199,14 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         )}
       </div>
       <div id={workspaceId} className="chat-tools-slot" hidden={!workspaceVisible}>
-        {workspaceVisible && <ChatWorkspaceTabs key={workspaceKey} state={workspace}
+        {!embedded && workspace.tabs.length > 0 && <ChatWorkspaceTabs key={workspaceKey} state={workspace} visible={workspaceVisible}
           onChange={updateWorkspace} onHide={hideWorkspace} sources={summarySources} artifacts={summaryOutputs}
           conversation={conversationId.current} checkout={checkout}
+          parentBusy={busy} provider={provider} model={model}
+          providerReady={!!connections.find(item => item.provider === provider && item.configured && enabledProvider(item))
+            && (!codexPanel || codexReadiness === 'ready')}
+          sideSelection={sideSelections[workspaceKey]} hosts={vms}
+          onSideBusy={running => setSideRunning(previous => running ? workspaceKey : previous === workspaceKey ? undefined : previous)}
           canAddSource={!busy && !loading && !attaching && (!codexPanel || codexReadiness === 'ready')}
           onAddSource={() => { hideWorkspace(); setMenu('source'); }} />}
       </div>

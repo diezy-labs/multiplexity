@@ -1,26 +1,39 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import ChatChangesTab from './ChatChangesTab';
-import { AppIcon, Button, PanelTabs, SearchField, SpaLink } from '@/components/ui';
+import ChatSideTab, { type SideExcerpt } from './ChatSideTab';
+import ChatTerminalTab from './ChatTerminalTab';
+import type { ProviderId } from '@/lib/ai/catalog';
+import { AppIcon, Button, PanelTabs, SearchField } from '@/components/ui';
 import {
-  changesWorkspaceTab, closeWorkspaceTab, newWorkspaceTab, openWorkspaceTab, sourcesWorkspaceTab, workspaceTabLabel,
+  changesWorkspaceTab, closeWorkspaceTab, newWorkspaceTab, openWorkspaceTab, sideWorkspaceTab,
+  sourcesWorkspaceTab, terminalWorkspaceTab, workspaceTabLabel,
   type WorkspaceTabsState,
 } from '@/lib/ai/workspace-tabs';
 
 interface WorkspaceTabsProps {
   state: WorkspaceTabsState;
+  visible: boolean;
   onChange: (action: (state: WorkspaceTabsState) => WorkspaceTabsState) => void;
   onHide: () => void;
   sources: { label: string; meta: string }[];
   artifacts: string[];
   conversation?: string;
   checkout?: string;
+  parentBusy: boolean;
+  provider: ProviderId;
+  model: string;
+  providerReady: boolean;
+  sideSelection?: SideExcerpt;
+  hosts: { id: string; label: string }[];
+  onSideBusy: (busy: boolean) => void;
   canAddSource: boolean;
   onAddSource: () => void;
 }
 
-export default function ChatWorkspaceTabs({ state, onChange, onHide, sources, artifacts, conversation,
-  checkout, canAddSource, onAddSource }: WorkspaceTabsProps) {
+export default function ChatWorkspaceTabs({ state, visible, onChange, onHide, sources, artifacts, conversation,
+  checkout, parentBusy, provider, model, providerReady, sideSelection, hosts, onSideBusy,
+  canAddSource, onAddSource }: WorkspaceTabsProps) {
   const id = useId();
   const tablist = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState('');
@@ -28,6 +41,8 @@ export default function ChatWorkspaceTabs({ state, onChange, onHide, sources, ar
   const active = state.tabs.find(tab => tab.id === state.active);
   const search = filter.trim().toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(search);
+  const tools = [sourcesWorkspaceTab, changesWorkspaceTab, sideWorkspaceTab, terminalWorkspaceTab]
+    .filter(tab => matches(workspaceTabLabel(tab)));
   const openArtifact = (name: string) => onChange(previous => openWorkspaceTab(previous, {
     id: `artifact:${name}`, kind: 'artifact', name,
   }));
@@ -106,11 +121,10 @@ export default function ChatWorkspaceTabs({ state, onChange, onHide, sources, ar
           {tab.id === active?.id && tab.kind === 'new' && <>
             <h3 className="font-semibold">Open a workspace tool</h3>
             <SearchField aria-label="Find a tool or output" value={filter} onChange={event => setFilter(event.target.value)} placeholder="Find a tool or output…" />
-            {matches('Sources') && <Button onClick={() => onChange(previous => openWorkspaceTab(previous, sourcesWorkspaceTab))}>Sources</Button>}
-            {matches('Changes') && <Button onClick={() => onChange(previous => openWorkspaceTab(previous, changesWorkspaceTab))}>Changes</Button>}
-            {matches('Terminal SSH') && <SpaLink className="ui-button" to="/">Open Terminal SSH</SpaLink>}
+            {tools.map(tool => <Button key={tool.id}
+              onClick={() => onChange(previous => openWorkspaceTab(previous, tool))}>{workspaceTabLabel(tool)}</Button>)}
             {artifacts.filter(matches).map(name => <Button key={name} onClick={() => openArtifact(name)}>{name.split('/').pop()}</Button>)}
-            {search && !matches('Sources') && !matches('Changes') && !matches('Terminal SSH') && !artifacts.some(matches) && <p className="text-sm text-[var(--ui-text-muted)]">No matching tools or outputs.</p>}
+            {search && !tools.length && !artifacts.some(matches) && <p className="text-sm text-[var(--ui-text-muted)]">No matching tools or outputs.</p>}
           </>}
           {tab.id === active?.id && tab.kind === 'sources' && <>
             <div className="chat-tools-header p-0">
@@ -128,11 +142,14 @@ export default function ChatWorkspaceTabs({ state, onChange, onHide, sources, ar
               {artifacts.map(name => <Button className="block max-w-full break-all" key={name} onClick={() => openArtifact(name)}>{name.split('/').pop()}</Button>)}
             </div>}
           </>}
-          {tab.id === active?.id && tab.kind === 'artifact' && (conversation && artifacts.includes(tab.name)
+          {visible && tab.id === active?.id && tab.kind === 'artifact' && (conversation && artifacts.includes(tab.name)
             ? <ChatArtifactPreview key={tab.name} conversation={conversation} name={tab.name} />
             : <p role="status">This output is unavailable in the current conversation.</p>)}
-          {tab.id === active?.id && tab.kind === 'changes' && <ChatChangesTab key={checkout}
+          {visible && tab.id === active?.id && tab.kind === 'changes' && <ChatChangesTab key={checkout}
             conversation={conversation} eligible={!!checkout} />}
+          {tab.kind === 'side' && <ChatSideTab parent={conversation} parentBusy={parentBusy}
+            provider={provider} model={model} ready={providerReady} selection={sideSelection} onBusy={onSideBusy} />}
+          {visible && tab.id === active?.id && tab.kind === 'terminal' && <ChatTerminalTab hosts={hosts} />}
         </section>
       ))}
     </aside>

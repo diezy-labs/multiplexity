@@ -99,4 +99,10 @@ Changes uses the saved local project on the active conversation. Desktop or the 
 
 The fixture exercised rename metadata, separate Git scopes, stale revision rejection, foreign conversation and policy denial, and unchanged Git status. Frontend tests cover unavailable projects, denied access, refresh, and the scope toggle. [Git diff reference](https://git-scm.com/docs/git-diff)
 
+## 8. Phase 3 implementation
+
+Side chat starts with an independent transcript and draft. A read-only lookup may restore the existing child. The first explicit Send creates it idempotently for its parent. The server inherits runtime and project, verifies that the optional selection belongs to a saved parent message, and validates the parent again on later turns. Child chats stay out of the primary conversation list and inherit no native thread pointer. The existing account lock covers both chats. Stop requests for a side chat must name that active child. Deleting a parent removes its child and both transcripts.
+
+Terminal SSH reuses the authenticated VM channel and host-key checks. The pane waits for an explicit Connect and backend PTY readiness. It opens an independent Socket.IO connection with automatic reconnection disabled. Switching away from the terminal, hiding the workspace, closing its tab, or leaving Chat ends that session. Reconnect is explicit. The embedded mode disables the existing Terminal SSH convenience actions that automatically send commands, inspect Git, or list directories. [Socket.IO client options](https://socket.io/docs/v4/client-options/)
+
 [OpenAI guide — Side panel, page 24](https://cdn.openai.com/pdf/8a9f00cf-d379-4e20-b06f-dd7ba5196a11/OAI_WhitePaper_Codex-maxxing26.pdf#page=24)

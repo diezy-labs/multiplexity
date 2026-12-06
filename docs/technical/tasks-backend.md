@@ -102,7 +102,7 @@
   - **Acceptance Criteria (Given / When / Then)** — **Given** an approved checkout with staged and unstaged edits, **When** the appropriate read endpoint is requested, **Then** it returns only the requested scope. Foreign conversations and unapproved roots are rejected, and a stale revision prompts refresh.
   - **DoD** — Rust tests for owner isolation, policy denial, stable snapshots, bounded data, and unchanged Git state.
 
-- [ ] **`BE-TECH-09` `[P2]` Bind a Side chat to an authorized parent conversation**
+- [x] **`BE-TECH-09` `[P2]` Bind a Side chat to an authorized parent conversation**
   - **Dependencies** — Existing runtime-bound Chat history and the [workspace tabs contract](chat-workspace-tabs.md#4-be--fe-contract-checkpoints).
   - **Target Files** — [Chat handlers](../../rust/app/src/ai.rs) and [history](../../rust/app/src/ai/history.rs).
   - **Technical Scope** — Create an independent child with an authorized parent and optional explicit excerpt metadata. Derive runtime and owner server-side. Preserve the existing per-user active operation limit and reject cancel attempts for another active conversation.
