@@ -304,3 +304,157 @@ async fn purge_stub_is_a_noop() -> Result<(), AppError> {
     assert_eq!(count(&state, "u1"), 1);
     Ok(())
 }
+
+fn put(state: &AppState, user_id: &str, title: &str, category: Category, severity: Severity) {
+    let mut n = input(title, "");
+    n.category = category;
+    n.severity = severity;
+    publish(state, user_id, n);
+}
+
+fn titles(list: &Value) -> Vec<String> {
+    list["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn publish_failure_does_not_fail_the_receipt() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    sign_in(&app).await;
+    let uid = user_a_id(&state);
+    // Renaming the table makes every notifications INSERT fail.
+    state.db.execute("ALTER TABLE notifications RENAME TO notifications_broken", &[])?;
+    let user = User { id: uid.clone(), username: "testuser".into() };
+    let id = crate::pilot::ops::record_receipt(&state, &user, None, "exec", "c", "C", "ns", "w", "Deployment", "staging", "denied", "s", "p")?;
+    let saved = state.db.one("SELECT status FROM operation_receipts WHERE id=?", &[json!(id)])?;
+    assert_eq!(saved.unwrap()["status"], "denied");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stream_resyncs_when_far_behind_or_lagged() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let uid = user_a_id(&state);
+    for i in 0..101 {
+        put(&state, &uid, &format!("n{i}"), Category::System, Severity::Info);
+    }
+    // More than 100 rows behind: resync, no replay.
+    let mut behind = open_stream(&app, &cookie, Some("0")).await.into_body().into_data_stream();
+    let seen = read_until(&mut behind, "event: resync", Duration::from_secs(3)).await.unwrap();
+    assert!(!seen.contains("event: notification"));
+    // Lagged: overflow the 256-event buffer while the stream task is not polled.
+    let mut live = open_stream(&app, &cookie, None).await.into_body().into_data_stream();
+    read_until(&mut live, "event: ready", Duration::from_secs(3)).await.unwrap();
+    for i in 0..300 {
+        put(&state, &uid, &format!("l{i}"), Category::System, Severity::Info);
+    }
+    read_until(&mut live, "event: resync", Duration::from_secs(3)).await.unwrap();
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_paginates_and_filters() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let uid = user_a_id(&state);
+    put(&state, &uid, "t1", Category::Ops, Severity::Warning);
+    put(&state, &uid, "t2", Category::Guard, Severity::Critical);
+    put(&state, &uid, "t3", Category::Ops, Severity::Info);
+    put(&state, &uid, "t4", Category::Guard, Severity::Critical);
+    put(&state, &uid, "t5", Category::System, Severity::Info);
+    let get = |path: String| {
+        let (app, cookie) = (app.clone(), cookie.clone());
+        async move { value(request(&app, Method::GET, &path, &cookie, Value::Null).await).await }
+    };
+
+    let page1 = get("/api/notifications?limit=2".into()).await;
+    assert_eq!(titles(&page1), ["t5", "t4"]);
+    let cursor1 = page1["nextCursor"].as_i64().unwrap();
+    assert_eq!(page1["unreadCount"], 5);
+    let page2 = get(format!("/api/notifications?limit=2&cursor={cursor1}")).await;
+    assert_eq!(titles(&page2), ["t3", "t2"]);
+    let page3 = get(format!("/api/notifications?limit=2&cursor={}", page2["nextCursor"])).await;
+    assert_eq!(titles(&page3), ["t1"]);
+    assert!(page3["nextCursor"].is_null());
+
+    assert_eq!(titles(&get("/api/notifications?category=guard".into()).await), ["t4", "t2"]);
+    assert_eq!(titles(&get("/api/notifications?severity=warning".into()).await), ["t1"]);
+    assert_eq!(titles(&get("/api/notifications?category=ops&severity=info".into()).await), ["t3"]);
+    for bad in ["category=nope", "severity=nope", "cursor=x", "limit=101"] {
+        let res = request(&app, Method::GET, &format!("/api/notifications?{bad}"), &cookie, Value::Null).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    let all = get("/api/notifications".into()).await;
+    let id_t5 = all["notifications"][0]["id"].as_str().unwrap().to_owned();
+    request(&app, Method::PATCH, &format!("/api/notifications/{id_t5}"), &cookie, json!({"read": true})).await;
+    assert_eq!(titles(&get("/api/notifications?unread=1".into()).await), ["t4", "t3", "t2", "t1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_all_by_category_and_done_and_saved_flags() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let uid = user_a_id(&state);
+    put(&state, &uid, "g1", Category::Guard, Severity::Critical);
+    put(&state, &uid, "o1", Category::Ops, Severity::Warning);
+    put(&state, &uid, "o2", Category::Ops, Severity::Warning);
+    let list = value(request(&app, Method::GET, "/api/notifications", &cookie, Value::Null).await).await;
+    let id_of = |title: &str| {
+        list["notifications"].as_array().unwrap().iter().find(|n| n["title"] == title).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // A done row is not unread, so read-all skips it and `updated` matches unreadCount.
+    let done = value(request(&app, Method::PATCH, &format!("/api/notifications/{}", id_of("o2")), &cookie, json!({"done": true})).await).await;
+    assert!(done["notification"]["doneAt"].is_string());
+    let count = value(request(&app, Method::GET, "/api/notifications/unread-count", &cookie, Value::Null).await).await;
+    assert_eq!(count["unreadCount"], 2);
+    let bad = request(&app, Method::POST, "/api/notifications/read-all", &cookie, json!({"category": "nope"})).await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let res = value(request(&app, Method::POST, "/api/notifications/read-all", &cookie, json!({"category": "ops"})).await).await;
+    assert_eq!(res["updated"], 1);
+    let count = value(request(&app, Method::GET, "/api/notifications/unread-count", &cookie, Value::Null).await).await;
+    assert_eq!(count["unreadCount"], 1);
+
+    let undone = value(request(&app, Method::PATCH, &format!("/api/notifications/{}", id_of("o2")), &cookie, json!({"done": false})).await).await;
+    assert!(undone["notification"]["doneAt"].is_null());
+    let g = format!("/api/notifications/{}", id_of("g1"));
+    let on = value(request(&app, Method::PATCH, &g, &cookie, json!({"saved": true})).await).await;
+    assert_eq!(on["notification"]["saved"], true);
+    let off = value(request(&app, Method::PATCH, &g, &cookie, json!({"saved": false})).await).await;
+    assert_eq!(off["notification"]["saved"], false);
+    let wrong = request(&app, Method::PATCH, &g, &cookie, json!({"saved": "yes"})).await;
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn free_text_columns_are_length_capped() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    state.db.execute("INSERT INTO users(id,username,password_hash) VALUES('u1','u1','h')", &[])?;
+    let mut n = input("t", "");
+    n.environment = "e".repeat(500);
+    n.source_id = "s".repeat(500);
+    n.group_key = "g".repeat(500);
+    n.event_type = "v".repeat(500);
+    n.case_id = Some("c".repeat(500));
+    publish(&state, "u1", n);
+    let row = state.db.one("SELECT environment,source_id,group_key,event_type,case_id FROM notifications", &[])?.unwrap();
+    for (column, max) in [("environment", 64), ("source_id", 128), ("group_key", 128), ("event_type", 64), ("case_id", 128)] {
+        assert_eq!(row[column].as_str().unwrap().len(), max, "{column}");
+    }
+    Ok(())
+}

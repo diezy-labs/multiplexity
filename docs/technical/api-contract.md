@@ -307,7 +307,7 @@ All routes sit behind `require_user`. Every row is scoped to the session user; t
 | `PUT /api/notifications/prefs` | any | Same as GET. Phase 1a returns fixed defaults (`os` off) and stores nothing; Phase 2 persists. |
 | `GET /api/notifications/stream` | Optional `Last-Event-ID` (integer `seq`) | `text/event-stream` |
 
-`N` (camelCase): `id, seq, category, eventType, severity, title, body, sourceType, sourceId, targetUrl, caseId, environment, groupKey, occurrences, createdAt, readAt, doneAt, saved`. `unreadCount` and `unread=1` exclude rows with `doneAt` set.
+`N` (camelCase): `id, seq, category, eventType, severity, title, body, sourceType, sourceId, targetUrl, caseId, environment, groupKey, occurrences, createdAt, readAt, doneAt, saved`. `unreadCount`, `unread=1` and `read-all` skip rows with `doneAt` set.
 
 `category` is one of `ops, guard, agent, board, job, connection, system`; `severity` is one of `info, success, warning, critical`.
 

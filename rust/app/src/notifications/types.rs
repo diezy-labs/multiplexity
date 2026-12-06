@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+// Variants without a source yet (agent/board in 1b, more in Phase 4) are part of the frozen schema enum.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
     Info,
@@ -19,6 +21,7 @@ impl Severity {
     }
 }
 
+#[allow(dead_code)] // see Severity
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
     Ops,

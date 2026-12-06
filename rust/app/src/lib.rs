@@ -6,7 +6,7 @@ pub mod databases;
 pub mod integrations;
 mod library;
 pub mod machines;
-pub mod notifications;
+pub(crate) mod notifications;
 pub mod pilot;
 pub mod scm;
 pub mod store;

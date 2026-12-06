@@ -172,7 +172,7 @@ async fn read_all(
     } else {
         serde_json::from_slice(&body).map_err(|_| AppError::bad_request("Invalid JSON body."))?
     };
-    let mut sql = "UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL".to_owned();
+    let mut sql = "UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=? AND read_at IS NULL AND done_at IS NULL".to_owned();
     let mut params = vec![json!(user.id)];
     match body.get("category") {
         None | Some(Value::Null) => {}

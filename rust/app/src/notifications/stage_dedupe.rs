@@ -1,6 +1,7 @@
 use super::types::NotificationInput;
 use crate::AppState;
 
+#[allow(dead_code)] // Merge is built by Phase 4a/4c
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DedupeOutcome {
     Insert,
