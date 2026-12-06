@@ -91,4 +91,4 @@
 - **Target Page** — **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft).
 - **Technical Scope & Components** — Model Show/Hide, New tab, selecting and closing tabs, full view, compact overflow, and Sources, Changes, Side chat, Terminal SSH, and Artifact preview. Reuse Multiplexity color and component tokens.
 - **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file, **When** a reviewer opens page 05 and views the lower frames, **Then** they can trace hidden → launcher → multiple tabs → full view → compact and see each planned tool.
-- **DoD** — Ten editable frames rendered and checked. See [scope, evidence and delivery gates](../technical/chat-workspace-tabs.md).
+- **DoD** — Ten editable design frames rendered and checked. Two clickable FigCraft flows were opened and exercised in Desktop 0.19.0. See [Live Preview instructions](README.md#membuka-live-preview-show-tabs) and [scope, evidence and delivery gates](../technical/chat-workspace-tabs.md).

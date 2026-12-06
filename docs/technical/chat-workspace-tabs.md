@@ -44,6 +44,8 @@ OpenAI's [public CLI repository](https://github.com/openai/codex) documents the 
 
 The design lives in **05 · Chat & Composer**, lower on the canvas below the four original Agent Chat Panel frames. Ten editable frames cover the launcher, hidden, open/switch, full view, compact, context, and four tools. [Multiplexity Complete Pages](../design/multiplexity-pages-complete.figcraft)
 
+The same document contains **Show tabs — Desktop** and **Show tabs — Compact** as native FigCraft prototype flows. The primary desktop path uses two representative tools, Changes and Sources, to demonstrate their tab lifecycle with mock content. The compact flow demonstrates the workspace and its overflow back path at 1024 px. [Open and reload the prototype](../design/README.md#membuka-live-preview-show-tabs)
+
 | Event | Expected behavior |
 | --- | --- |
 | Show tabs from hidden | Restore the last visible active tab and tab order. With no open tabs, open one New tab launcher. If the available width cannot fit a useful split, display a single-pane workspace with Back to Chat. |
@@ -78,5 +80,7 @@ Keep the existing top navbar, sidebar widths, Charcoal palette, and responsive s
 ## 5. Audit verification
 
 The reference capture from OpenAI's public side-panel guide shows split Chat and a preview. The Multiplexity browser capture shows the existing one-off Summary drawer. The new design captures are renders of the canonical FigCraft layers. Direct captures of unopened Codex menus remain a gap. This task produces an audit, the editable design, and a build plan. Feature implementation and behavior tests are delivery gates.
+
+FigCraft Desktop 0.19.0 displayed an older in-memory version until the canonical file was closed and reopened. After reopening, the Prototype panel showed both flows. The desktop presenter was exercised through Changes, New tab, Sources, switching tabs, expanding, returning to split, hiding and restoring the two-tab view, and closing Sources. The compact presenter was exercised through Show tabs, its overflow view, and Back to Chat. These checks cover the prototype with mock content.
 
 [OpenAI guide — Side panel, page 24](https://cdn.openai.com/pdf/8a9f00cf-d379-4e20-b06f-dd7ba5196a11/OAI_WhitePaper_Codex-maxxing26.pdf#page=24)
