@@ -100,9 +100,9 @@ export default function Dialog({
     >
       <DialogPortalContext.Provider value={portalTarget}>
         <div className="flex items-center justify-between gap-3 mb-4">
-          <h1 id={titleId} className="text-base font-semibold tracking-tight">
+          <h2 id={titleId} className="text-base font-semibold tracking-tight">
             {title}
-          </h1>
+          </h2>
           <IconButton
             icon="x"
             size="sm"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AppIcon, Button } from '@/components/ui';
+import ConfirmDialog, { type Confirmation } from './ConfirmDialog';
 import Select from './Select';
 import { PROVIDERS, validModel, type Connection, type ProviderDefinition, type ProviderModel } from '@/lib/ai/catalog';
 import { enabledProvider, mergeModels, providerFetch, providerSettingsEvent, providerWrite, runtimeConfig, type Identity, type ProbeResult, type ProviderSettings } from '@/lib/ai/provider-settings';
@@ -189,6 +190,7 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
   const [busy, setBusy] = useState<'test' | 'save' | 'login' | 'remove'>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirmation, setConfirmation] = useState<Confirmation>();
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -200,7 +202,6 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
 
   async function perform(operation: NonNullable<typeof busy>, makeDefault = false) {
     if (controller.current) return;
-    if (operation === 'remove' && !window.confirm(`Remove configuration for ${displayName}?`)) return;
     const abort = new AbortController();
     controller.current = abort;
     setBusy(operation);
@@ -259,6 +260,7 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
   const saveBlocked = !!busy || !identity.label.trim() || (runtimeChanged && !result && !removeRequiredKey);
 
   return <form className="ai-provider-detail" onSubmit={event => { event.preventDefault(); if (!saveBlocked) void perform('save'); }}>
+    {confirmation && <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(undefined)} />}
     <header className="ai-detail-heading">
       <ProviderBrandIcon provider={item.provider} size={28} />
       <div><h3>{displayName}</h3><p>{definition.name} · {definition.mode === 'cli' ? 'Local CLI' : 'API'}</p></div>
@@ -299,7 +301,7 @@ function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {
       <div className="ai-actions">
         <Button type="submit" variant="primary" disabled={saveBlocked}>Save</Button>
         {!isDefault && <button type="button" className="ui-button" disabled={saveBlocked || !online || !item.configured} onClick={() => void perform('save', true)}><AppIcon name="star" size={14} /> Set as default</button>}
-        <button type="button" className="ai-text-button ai-danger" disabled={!!busy} onClick={() => void perform('remove')}><AppIcon name="trash" size={14} /> Remove provider</button>
+        <button type="button" className="ai-text-button ai-danger" disabled={!!busy} onClick={() => setConfirmation({ title: 'Remove provider', target: displayName, description: 'The saved configuration for this provider will be removed.', confirmLabel: 'Remove', tone: 'danger', action: () => perform('remove') })}><AppIcon name="trash" size={14} /> Remove provider</button>
       </div>
     </footer>
   </form>;

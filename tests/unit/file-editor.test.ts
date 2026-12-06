@@ -57,7 +57,8 @@ describe('FileEditorModal Component & ServicesModal Integration', () => {
     it('should handle keyboard shortcuts for Ctrl+S / Cmd+S save and Escape close with dirty prompt', () => {
       expect(editorModalContent).toContain("(e.ctrlKey || e.metaKey) && e.key === 's'");
       expect(editorModalContent).toContain("(e.ctrlKey || e.metaKey) && e.key === 'f'");
-      expect(editorModalContent).toContain('window.confirm');
+      expect(editorModalContent).toContain('ConfirmDialog');
+      expect(editorModalContent).not.toContain('window.confirm');
     });
 
     it('should support Tab indentation with 2 spaces', () => {

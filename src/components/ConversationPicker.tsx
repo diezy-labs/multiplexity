@@ -2,16 +2,18 @@
 import { useState } from 'react';
 import Dialog from './Dialog';
 import { AppIcon, Badge, PanelTabs, SearchField } from './ui';
-import type { Conversation } from '@/lib/ai/conversations';
+import type { AiProject, Conversation } from '@/lib/ai/conversations';
 
-type FilterTab = 'all' | 'active' | 'archived';
+type FilterTab = 'all' | 'active' | 'archived' | 'project';
 
 export default function ConversationPicker({
   disabled,
   onSelect,
   activeId,
+  projects = [],
 }: {
   activeId?: string;
+  projects?: AiProject[];
   disabled: boolean;
   onSelect: (id: string) => Promise<void>;
 }) {
@@ -23,6 +25,7 @@ export default function ConversationPicker({
   const [editingTitle, setEditingTitle] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [projectId, setProjectId] = useState('');
 
   async function load() {
     const response = await fetch('/api/ai/conversations');
@@ -68,9 +71,13 @@ export default function ConversationPicker({
     }
   }
 
+  const openProject = projects.find(project => project.id === projectId);
+  const matchedProjects = projects.filter(project => project.name.toLowerCase().includes(search.toLowerCase()));
+  const projectListMode = filter === 'project' && !openProject;
   const filteredItems = items.filter(item => {
     const matchesSearch = item.title.toLowerCase().includes(search.toLowerCase());
     if (!matchesSearch) return false;
+    if (filter === 'project') return !!openProject && item.project_id === openProject.id;
     if (filter === 'active') return !item.archived;
     if (filter === 'archived') return !!item.archived;
     return true;
@@ -83,7 +90,7 @@ export default function ConversationPicker({
     <>
       <button
         type="button"
-        className="ui-button"
+        className="ui-button ui-button-ghost"
         disabled={disabled || pending}
         onClick={() =>
           void run(async () => {
@@ -99,7 +106,7 @@ export default function ConversationPicker({
       </button>
       <button
         type="button"
-        className="ui-button"
+        className="ui-button ui-button-ghost"
         disabled={disabled || pending}
         onClick={() => {
           setOpen(true);
@@ -132,11 +139,12 @@ export default function ConversationPicker({
                 ariaLabel="Filter conversations"
                 size="sm"
                 value={filter}
-                onChange={setFilter}
+                onChange={next => { setFilter(next); setProjectId(''); }}
                 tabs={[
                   { id: 'active', label: `Active (${activeCount})` },
                   { id: 'archived', label: `Archived (${archivedCount})` },
                   { id: 'all', label: `All (${items.length})` },
+                  { id: 'project', label: `Project (${projects.length})` },
                 ]}
               />
             </div>
@@ -147,8 +155,38 @@ export default function ConversationPicker({
               </p>
             )}
 
+            {openProject && (
+              <div className="flex items-center gap-2">
+                <button type="button" className="ui-button ui-button-ghost ui-button-sm" onClick={() => setProjectId('')}>
+                  <AppIcon name="arrow-left" size={13} />
+                  All projects
+                </button>
+                <span className="truncate text-sm font-medium">{openProject.name}</span>
+              </div>
+            )}
+
             <div className="space-y-1.5 max-h-[55dvh] overflow-y-auto pr-1">
-              {filteredItems.map(item => {
+              {projectListMode && matchedProjects.map(project => {
+                const count = items.filter(item => item.project_id === project.id).length;
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => setProjectId(project.id)}
+                    className="flex w-full items-center gap-2 rounded-xl border border-[var(--ui-border)] px-3 py-2.5 text-left hover:bg-[var(--ui-hover)]"
+                  >
+                    <AppIcon name="folder" size={14} />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{project.name}</span>
+                    <Badge tone="neutral">{count}</Badge>
+                  </button>
+                );
+              })}
+              {projectListMode && !matchedProjects.length && (
+                <div className="rounded-xl border border-dashed border-[var(--ui-border)] py-8 text-center">
+                  <p className="text-sm text-[var(--ui-text-muted)]">{search ? 'No matching projects.' : 'No projects yet.'}</p>
+                </div>
+              )}
+              {!projectListMode && filteredItems.map(item => {
                 const isActive = item.id === activeId;
                 const isEditing = editingId === item.id;
 
@@ -257,7 +295,7 @@ export default function ConversationPicker({
                 );
               })}
 
-              {!filteredItems.length && (
+              {!projectListMode && !filteredItems.length && (
                 <div className="rounded-xl border border-dashed border-[var(--ui-border)] py-8 text-center">
                   <p className="text-sm text-[var(--ui-text-muted)]">
                     {search ? 'No matching conversations.' : 'No conversations in this category yet.'}

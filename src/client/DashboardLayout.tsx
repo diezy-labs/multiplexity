@@ -12,6 +12,7 @@ import AppearanceProvider from '@/components/AppearanceProvider';
 import { announceRightDrawerOpen, RIGHT_DRAWER_OPEN_EVENT, type RightDrawerSource } from '@/lib/right-drawer';
 import PageHeader, { PageActionsContext, PageTitleExtraContext } from '@/components/PageHeader';
 import BrandMark from '@/components/BrandMark';
+import ConnectionBanner from '@/components/ConnectionBanner';
 
 const ChatWorkspace = lazy(() => import('@/components/ChatWorkspace'));
 const SnippetPanel = lazy(() => import('@/components/SnippetPanel'));
@@ -270,6 +271,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </div>
               )}
             />
+            <ConnectionBanner />
             <div
               className="dock-reveal-stage flex-1 min-h-0 flex relative overflow-hidden"
               data-dock-open={activeDock ?? 'none'}

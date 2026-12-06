@@ -76,14 +76,14 @@ export default function ChatWorkspaceTabs({ state, visible, onChange, onHide, so
     <aside className="chat-workspace-tabs" aria-label="Chat workspace tabs">
       <div className="chat-tools-header">
         <h2 className="text-sm font-semibold">Workspace tabs</h2>
-        <Button size="sm" onClick={() => { setFilter(''); onChange(previous => openWorkspaceTab(previous, newWorkspaceTab)); }}>
+        <Button variant="ghost" size="sm" onClick={() => { setFilter(''); onChange(previous => openWorkspaceTab(previous, newWorkspaceTab)); }}>
           <AppIcon name="add" size={13} /> New tab
         </Button>
-        <Button size="sm" className="chat-tools-expand"
+        <Button variant="ghost" size="sm" className="chat-tools-expand"
           onClick={() => onChange(previous => ({ ...previous, view: previous.view === 'full' ? 'split' : 'full' }))}>
           {state.view === 'full' ? 'Back to split' : 'Expand'}
         </Button>
-        <Button size="sm" className="chat-tools-back" onClick={onHide}>Back to Chat</Button>
+        <Button variant="ghost" size="sm" className="chat-tools-back" onClick={onHide}>Back to Chat</Button>
       </div>
       <div className="chat-tools-strip"
         onKeyDown={event => {
@@ -95,9 +95,9 @@ export default function ChatWorkspaceTabs({ state, visible, onChange, onHide, so
         <PanelTabs containerRef={tablist} ariaLabel="Workspace tools" className="chat-tools-tablist" size="sm"
           idPrefix={id} value={state.active}
           tabs={state.tabs.map(tab => ({ id: tab.id, label: workspaceTabLabel(tab) }))} onChange={selectTab} />
-        {active && <Button className="chat-tools-strip-button" size="sm" aria-label={`Close ${workspaceTabLabel(active)} tab`}
+        {active && <Button variant="ghost" className="chat-tools-strip-button" size="sm" aria-label={`Close ${workspaceTabLabel(active)} tab`}
           onClick={() => closeTab(active.id)}><AppIcon name="x-small" size={14} /></Button>}
-        <Button className="chat-tools-strip-button" size="sm" aria-expanded={manage} aria-controls={`${id}-manage`}
+        <Button variant="ghost" className="chat-tools-strip-button" size="sm" aria-expanded={manage} aria-controls={`${id}-manage`}
           aria-label="All workspace tabs" onClick={() => setManage(value => !value)}>
           <AppIcon name="dots-horizontal" size={16} />
         </Button>
@@ -105,12 +105,12 @@ export default function ChatWorkspaceTabs({ state, visible, onChange, onHide, so
       <div id={`${id}-manage`} hidden={!manage} className="chat-tools-manage">
         {state.tabs.map((tab, index) => (
           <div className="chat-tools-manage-row" key={tab.id}>
-            <Button size="sm" onClick={() => { selectTab(tab.id); setManage(false); requestAnimationFrame(() => tablist.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus()); }}>
+            <Button variant="ghost" size="sm" onClick={() => { selectTab(tab.id); setManage(false); requestAnimationFrame(() => tablist.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus()); }}>
               {workspaceTabLabel(tab)}
             </Button>
-            <Button size="sm" disabled={index === 0} aria-label={`Move ${workspaceTabLabel(tab)} left`} onClick={() => moveTab(tab.id, -1)}>←</Button>
-            <Button size="sm" disabled={index === state.tabs.length - 1} aria-label={`Move ${workspaceTabLabel(tab)} right`} onClick={() => moveTab(tab.id, 1)}>→</Button>
-            <Button size="sm" aria-label={`Remove ${workspaceTabLabel(tab)} tab`} onClick={() => closeTab(tab.id)}>×</Button>
+            <Button variant="ghost" size="sm" disabled={index === 0} aria-label={`Move ${workspaceTabLabel(tab)} left`} onClick={() => moveTab(tab.id, -1)}>←</Button>
+            <Button variant="ghost" size="sm" disabled={index === state.tabs.length - 1} aria-label={`Move ${workspaceTabLabel(tab)} right`} onClick={() => moveTab(tab.id, 1)}>→</Button>
+            <Button variant="ghost" size="sm" aria-label={`Remove ${workspaceTabLabel(tab)} tab`} onClick={() => closeTab(tab.id)}>×</Button>
           </div>
         ))}
       </div>

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AppIcon, Badge, Button } from '@/components/ui';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import OpsPreviewDialog from '@/components/OpsPreviewDialog';
 import { executeOpsAction, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
@@ -35,6 +36,7 @@ export default function FileEditorModal({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
 
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const isDirty = content !== initialContent;
   const filename = filePath.split('/').pop() || filePath;
 
@@ -169,10 +171,8 @@ export default function FileEditorModal({
   // Safe close with unsaved changes prompt
   const handleSafeClose = () => {
     if (isDirty) {
-      const confirmLeave = window.confirm(
-        'You have unsaved changes. Discard changes and close?'
-      );
-      if (!confirmLeave) return;
+      setLeaveOpen(true);
+      return;
     }
     onClose();
   };
@@ -383,6 +383,19 @@ export default function FileEditorModal({
         </div>
       </div>
 
+      {leaveOpen && (
+        <ConfirmDialog
+          confirmation={{
+            title: 'Discard unsaved changes?',
+            target: filePath,
+            description: 'You have unsaved changes. Discard them and close the editor?',
+            confirmLabel: 'Discard',
+            tone: 'danger',
+            action: async () => { onClose(); },
+          }}
+          onClose={() => setLeaveOpen(false)}
+        />
+      )}
       {opsPreview && (
         <OpsPreviewDialog
           title="Preview & Confirm Remote Config Save"
