@@ -1,4 +1,4 @@
-use super::{process, settings};
+use super::{history, process, settings};
 use crate::{AppError, AppState};
 use serde_json::{Value, json};
 use std::{
@@ -126,6 +126,246 @@ pub async fn probe(
         .map_err(|_| {
             AppError::bad_request("The agent runtime did not respond to its readiness check.")
         })?
+}
+
+fn find_linked_codex_conversation(
+    state: &AppState,
+    user: &str,
+    thread_id: &str,
+) -> Result<Option<String>, AppError> {
+    let row = state.db.one(
+        "SELECT c.id FROM ai_conversations c
+         JOIN ai_chat_messages m ON m.user_id = c.user_id AND m.conversation_id = c.id
+         WHERE c.user_id = ? AND c.runtime = ? AND c.archived = 0 AND m.role = 'assistant'
+           AND json_valid(m.metadata)
+           AND json_extract(m.metadata, '$.nativeSession.threadId') = ?
+         ORDER BY c.updated_at DESC, m.id DESC LIMIT 1",
+        &[json!(user), json!(CODEX), json!(thread_id)],
+    )?;
+    Ok(row.and_then(|value| value["id"].as_str().map(str::to_owned)))
+}
+
+fn strip_supplied_context(text: &str) -> String {
+    match text.split_once("\n\n<supplied_context>\n") {
+        Some((prompt, _)) => prompt.to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+fn extract_thread_messages(thread: &Value, state: &AppState, user: &str) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for turn in thread["turns"].as_array().into_iter().flatten() {
+        for item in turn["items"].as_array().into_iter().flatten() {
+            match settings::text(item, "type") {
+                "userMessage" => {
+                    let mut text = String::new();
+                    for part in item["content"].as_array().into_iter().flatten() {
+                        if settings::text(part, "type") == "text" {
+                            if !text.is_empty() {
+                                text.push('\n');
+                            }
+                            text.push_str(settings::text(part, "text"));
+                        }
+                    }
+                    let cleaned = crate::pilot::policies::redact_for_user(
+                        state,
+                        user,
+                        strip_supplied_context(text.trim()).trim(),
+                    );
+                    if !cleaned.is_empty() {
+                        pairs.push(("user".to_owned(), cleaned));
+                    }
+                }
+                "agentMessage" => {
+                    let content = crate::pilot::policies::redact_for_user(
+                        state,
+                        user,
+                        settings::text(item, "text").trim(),
+                    );
+                    if !content.is_empty() {
+                        pairs.push(("assistant".to_owned(), content));
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    pairs
+}
+
+pub async fn list_codex_threads(
+    state: &AppState,
+    user: &str,
+    executable: &Path,
+) -> Result<Value, AppError> {
+    let work = async {
+        let cwd = crate::core::workspace_root(state, user)?;
+        let home = prepare_home(state, user).await?;
+        let mut rpc = codex_process(executable, &cwd, &home)?;
+        initialize_codex(&mut rpc).await?;
+        let account = rpc
+            .call(2, "account/read", json!({"refreshToken":false}))
+            .await?;
+        if !account["account"].is_object() {
+            return Ok(json!({"signedIn":false,"threads":[]}));
+        }
+        let listed = rpc
+            .call(3, "thread/list", json!({"limit":30,"archived":false}))
+            .await?;
+        let mut threads = Vec::new();
+        for item in listed["data"].as_array().into_iter().flatten() {
+            let thread_id = settings::text(item, "id");
+            if thread_id.is_empty() {
+                continue;
+            }
+            let raw_title = item["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| settings::text(item, "preview").trim());
+            let title_source = if raw_title.is_empty() { "Codex session" } else { raw_title };
+            let title: String = crate::pilot::policies::redact_for_user(state, user, title_source)
+                .chars()
+                .take(120)
+                .collect();
+            let preview: String = crate::pilot::policies::redact_for_user(
+                state,
+                user,
+                settings::text(item, "preview").trim(),
+            )
+            .chars()
+            .take(180)
+            .collect();
+            let linked = find_linked_codex_conversation(state, user, thread_id)?;
+            threads.push(json!({
+                "id": thread_id,
+                "title": title,
+                "preview": preview,
+                "cwd": settings::text(item, "cwd"),
+                "updatedAt": item.get("updatedAt").cloned().unwrap_or(Value::Null),
+                "conversationId": linked,
+            }));
+        }
+        Ok(json!({"signedIn":true,"threads":threads}))
+    };
+    tokio::time::timeout(Duration::from_secs(12), work)
+        .await
+        .map_err(|_| AppError::bad_request("Timed out loading Codex App Server sessions."))?
+}
+
+pub async fn import_codex_thread(
+    state: &AppState,
+    user: &str,
+    executable: &Path,
+    thread_id: &str,
+    model: &str,
+) -> Result<Value, AppError> {
+    let trimmed = thread_id.trim();
+    if trimmed.is_empty() || trimmed.len() > 160 || trimmed.chars().any(char::is_control) {
+        return Err(AppError::bad_request("Invalid Codex thread ID."));
+    }
+    if let Some(existing_id) = find_linked_codex_conversation(state, user, trimmed)?
+        && let Some(conversation) = history::conversation(state, user, Some(&existing_id))?
+    {
+        return Ok(json!({"conversation":conversation,"imported":false}));
+    }
+    let work = async {
+        let cwd = crate::core::workspace_root(state, user)?;
+        let home = prepare_home(state, user).await?;
+        let mut rpc = codex_process(executable, &cwd, &home)?;
+        initialize_codex(&mut rpc).await?;
+        let account = rpc
+            .call(2, "account/read", json!({"refreshToken":false}))
+            .await?;
+        if !account["account"].is_object() {
+            return Err(AppError::bad_request(
+                "Sign in to the Multiplexity Codex runtime from AI Provider settings.",
+            ));
+        }
+        let response = rpc
+            .call(
+                3,
+                "thread/read",
+                json!({"threadId":trimmed,"includeTurns":true}),
+            )
+            .await?;
+        let thread = &response["thread"];
+        if !thread.is_object() {
+            return Err(AppError::not_found("Codex thread not found."));
+        }
+        let messages = extract_thread_messages(thread, state, user);
+        let fallback_title = messages
+            .iter()
+            .find(|(role, _)| role == "user")
+            .map(|(_, content)| content.as_str())
+            .unwrap_or("Codex session");
+        let raw_title = thread["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                thread["preview"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or(fallback_title);
+        let title: String = crate::pilot::policies::redact_for_user(state, user, raw_title)
+            .chars()
+            .take(120)
+            .collect();
+        let created = history::create_in_project(state, user, &title, "", CODEX)?;
+        let conv_id = settings::text(&created, "id").to_owned();
+        let last_assistant_idx = messages.iter().rposition(|(role, _)| role == "assistant");
+        let mut assistant_meta = json!({
+            "runtime": CODEX,
+            "provider": "codex",
+            "model": model,
+            "nativeSession": {
+                "threadId": trimmed,
+                "model": model,
+                "caseId": ""
+            }
+        });
+        let plain_meta = json!({"runtime":CODEX,"provider":"codex","model":model});
+        state.db.with_connection(|connection| {
+            let tx = connection
+                .transaction()
+                .map_err(|_| AppError::internal("Failed to start session import transaction."))?;
+            for (index, (role, content)) in messages.iter().enumerate() {
+                let meta = if role == "assistant" {
+                    if Some(index) == last_assistant_idx {
+                        assistant_meta.to_string()
+                    } else {
+                        plain_meta.to_string()
+                    }
+                } else {
+                    "{}".to_owned()
+                };
+                tx.execute(
+                    "INSERT INTO ai_chat_messages(user_id,conversation_id,role,content,metadata) VALUES(?,?,?,?,?)",
+                    rusqlite::params![user, &conv_id, role, content.chars().take(100_000).collect::<String>(), meta],
+                )
+                .map_err(|_| AppError::internal("Failed to save imported Codex messages."))?;
+            }
+            if last_assistant_idx.is_none() {
+                assistant_meta["synthetic"] = json!(true);
+                tx.execute(
+                    "INSERT INTO ai_chat_messages(user_id,conversation_id,role,content,metadata) VALUES(?,?,'assistant','Session loaded from Codex App Server.',?)",
+                    rusqlite::params![user, &conv_id, assistant_meta.to_string()],
+                )
+                .map_err(|_| AppError::internal("Failed to record imported Codex session."))?;
+            }
+            tx.commit()
+                .map_err(|_| AppError::internal("Failed to commit imported Codex session."))?;
+            Ok(())
+        })?;
+        let conversation = history::conversation(state, user, Some(&conv_id))?.unwrap_or(created);
+        Ok(json!({"conversation":conversation,"imported":true}))
+    };
+    tokio::time::timeout(Duration::from_secs(15), work)
+        .await
+        .map_err(|_| AppError::bad_request("Timed out loading the Codex App Server session."))?
 }
 
 pub struct CodexTurn {

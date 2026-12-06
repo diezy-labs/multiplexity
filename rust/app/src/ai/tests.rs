@@ -949,3 +949,102 @@ async fn ai_detect_and_connect_validate_cli_providers_and_paths() -> Result<(), 
     assert_eq!(connect_invalid.status(), StatusCode::BAD_REQUEST);
     Ok(())
 }
+
+async fn read_json(response: Response) -> Value {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("response bytes")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("valid json body")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_runtime_threads_list_and_import_are_scoped_and_idempotent() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let mut state = state(directory.path());
+    state.external_open = Some(|_| Ok(()));
+    let cli = directory.path().join("codex");
+    std::fs::write(
+        &cli,
+        r##"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *'"method":"account/read"'*) echo '{"id":2,"result":{"account":{"type":"fixture"}}}' ;;
+    *'"method":"thread/list"'*)
+      echo '{"id":3,"result":{"data":[{"id":"thr-1","name":"Inspect brimo pods","preview":"Inspect brimo pods","cwd":"/tmp/repo","updatedAt":"2026-12-06T10:00:00Z"}]}}'
+      ;;
+    *'"method":"thread/read"'*)
+      printf '%s\n' '{"id":3,"result":{"thread":{"id":"thr-1","name":"Inspect brimo pods","preview":"Inspect brimo pods","turns":[{"id":"t1","items":[{"id":"u1","type":"userMessage","content":[{"type":"text","text":"Inspect brimo pods\n\n<supplied_context>\nhidden ctx\n</supplied_context>"}]},{"id":"a1","type":"agentMessage","text":"All pods in brimo namespace are Ready."}]}]}}}'
+      ;;
+  esac
+done
+"##,
+    )
+    .expect("fixture runtime");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    state.db.execute(
+        "INSERT INTO ai_connections_v2(user_id,provider,model,cli_path) VALUES(?,'codex','gpt-5-codex',?)",
+        &[json!(user().id), json!(cli)],
+    )
+    .expect("save provider");
+    let router = app(state.clone());
+
+    let list_res = router
+        .clone()
+        .oneshot(
+            Request::get("/api/ai/runtime/threads?provider=codex")
+                .body(Body::empty())
+                .expect("threads request"),
+        )
+        .await
+        .expect("threads response");
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let listed = read_json(list_res).await;
+    assert_eq!(listed["signedIn"], true);
+    assert_eq!(listed["threads"][0]["id"], "thr-1");
+    assert_eq!(listed["threads"][0]["title"], "Inspect brimo pods");
+    assert!(listed["threads"][0]["conversationId"].is_null());
+
+    let import_req = || {
+        Request::post("/api/ai/runtime/threads/import")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"provider":"codex","threadId":"thr-1"}).to_string(),
+            ))
+            .expect("import request")
+    };
+    let imported_res = router.clone().oneshot(import_req()).await.expect("import response");
+    assert_eq!(imported_res.status(), StatusCode::OK);
+    let imported = read_json(imported_res).await;
+    assert_eq!(imported["imported"], true);
+    let conv_id = imported["conversation"]["id"].as_str().expect("conversation id");
+    assert_eq!(imported["conversation"]["runtime"], runtime::CODEX);
+    assert_eq!(imported["conversation"]["resume_model"], "gpt-5-codex");
+
+    let second_res = router.clone().oneshot(import_req()).await.expect("repeat import");
+    assert_eq!(second_res.status(), StatusCode::OK);
+    let second = read_json(second_res).await;
+    assert_eq!(second["imported"], false);
+    assert_eq!(second["conversation"]["id"], conv_id);
+
+    let history_res = router
+        .oneshot(
+            Request::get(format!("/api/ai/chat?conversation={conv_id}"))
+                .body(Body::empty())
+                .expect("history request"),
+        )
+        .await
+        .expect("history response");
+    assert_eq!(history_res.status(), StatusCode::OK);
+    let history = read_json(history_res).await;
+    let msgs = history["messages"].as_array().expect("messages array");
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["content"], "Inspect brimo pods");
+    assert_eq!(msgs[1]["content"], "All pods in brimo namespace are Ready.");
+    assert!(msgs[1].get("nativeSession").is_none());
+}

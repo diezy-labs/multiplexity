@@ -5,7 +5,7 @@ import { useChatReveal } from '@/hooks/useChatReveal';
 import AIRunPanel from './AIRunPanel';
 import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
 import AgentActivity from './AgentActivity';
-import CodexChatPanel, { useCodexReadiness, type CodexReadiness } from './CodexChatPanel';
+import CodexChatPanel, { useCodexReadiness, type CodexReadiness, type CodexRuntimeThread } from './CodexChatPanel';
 import type { ActivityItem, ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
@@ -23,6 +23,7 @@ import ChatProjectModal from './ChatProjectModal';
 import RunTimeline,{type RunStep} from './RunTimeline';
 import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
+import { announceRightDrawerOpen, RIGHT_DRAWER_OPEN_EVENT, type RightDrawerSource } from '@/lib/right-drawer';
 import ChatComposer, { type ComposerRepoConnector } from './ChatComposer';
 import ChatWorkspaceTabs from './ChatWorkspaceTabs';
 import ChatWorkspaceDivider from './ChatWorkspaceDivider';
@@ -121,6 +122,11 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       saveWorkspaceLayout(workspaceAccount, workspaceConversation, surface, localLayout);
     }
   }, [workspaceAccount, workspaceConversation, surface, localLayout]);
+  const updateWorkspace = useCallback((change: (state: WorkspaceTabsState) => WorkspaceTabsState) => {
+    setWorkspaceByConversation(previous => ({
+      ...previous, [workspaceKey]: change(previous[workspaceKey] ?? savedLayout),
+    }));
+  }, [workspaceKey, savedLayout]);
   const [probeRevision, setProbeRevision] = useState(0);
   const [selection,setSelection]=useState<{key:string;text:string}>();
   const [failureKind,setFailureKind]=useState('');
@@ -143,6 +149,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     window.addEventListener('library-skills-changed', refresh);
     return () => window.removeEventListener('library-skills-changed', refresh);
   }, []);
+
   useEffect(() => {
     const abort = new AbortController();
     setSkillCatalogError(false);
@@ -189,6 +196,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const controller = useRef<AbortController | null>(null);
   const modelController = useRef<AbortController | null>(null);
   const [loadingModels,setLoadingModels] = useState(false);
+  const [codexThreads, setCodexThreads] = useState<CodexRuntimeThread[]>([]);
+  const [codexThreadsLoading, setCodexThreadsLoading] = useState(false);
+  const [importingThreadId, setImportingThreadId] = useState('');
 
   const codexConnection = connections.find(item => item.provider === 'codex');
   let codexPrerequisite: CodexReadiness = 'checking';
@@ -199,6 +209,29 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     else if (!codexConnection?.configured || !enabledProvider(codexConnection)) codexPrerequisite = 'configure';
   }
   const codexReadiness = useCodexReadiness(codexPanel, codexPrerequisite, probeRevision);
+
+  useEffect(() => {
+    if (!codexPanel || codexReadiness !== 'ready') {
+      setCodexThreads([]);
+      setCodexThreadsLoading(false);
+      return;
+    }
+    const abort = new AbortController();
+    setCodexThreadsLoading(true);
+    void fetch('/api/ai/runtime/threads?provider=codex', { signal: abort.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const data = await response.json() as { threads?: CodexRuntimeThread[] };
+        if (!abort.signal.aborted && Array.isArray(data.threads)) {
+          setCodexThreads(data.threads);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!abort.signal.aborted) setCodexThreadsLoading(false);
+      });
+    return () => abort.abort();
+  }, [codexPanel, codexReadiness, probeRevision, conversations]);
 
   const reloadSettings = useCallback(async () => {
     setSettingsPending(true);
@@ -285,6 +318,19 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     container.scrollTo({ top: container.scrollHeight, behavior });
   }, [messages, busy, reveal.text]);
   useEffect(() => {
+    if (embedded) return;
+    const onDrawerOpen = (event: Event) => {
+      const source = (event as CustomEvent<{ source?: RightDrawerSource }>).detail?.source;
+      if (source === 'snippets' || source === 'chat') {
+        setSummaryOpen(false);
+        updateWorkspace(previous => (previous.view === 'hidden' ? previous : { ...previous, view: 'hidden' }));
+      }
+    };
+    window.addEventListener(RIGHT_DRAWER_OPEN_EVENT, onDrawerOpen);
+    return () => window.removeEventListener(RIGHT_DRAWER_OPEN_EVENT, onDrawerOpen);
+  }, [embedded, updateWorkspace]);
+
+  useEffect(() => {
     const abort = new AbortController();
     const refresh = () => {
       void reloadSidebar();
@@ -329,12 +375,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     return () => abort.abort();
   }, [vmId, sourceKind, menu]);
 
-  function invalidateApproval(){setApproval(false);}
-  function updateWorkspace(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
-    setWorkspaceByConversation(previous => ({
-      ...previous, [workspaceKey]: change(previous[workspaceKey] ?? savedLayout),
-    }));
-  }
+  const invalidateApproval = () => setApproval(false);
 
   function hideWorkspace() {
     updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
@@ -344,6 +385,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   function openSideFromSelection(excerpt: SideExcerpt) {
     setSideSelections(previous => ({ ...previous, [workspaceKey]: excerpt }));
     setSummaryOpen(false);
+    if (!embedded) announceRightDrawerOpen('workspace');
     updateWorkspace(previous => openWorkspaceTab(previous, sideWorkspaceTab));
   }
 
@@ -353,6 +395,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       return;
     }
     setSummaryOpen(false);
+    if (!embedded) announceRightDrawerOpen('workspace');
     updateWorkspace(previous => previous.tabs.length
       ? { ...previous, view: 'split' }
       : openWorkspaceTab(previous, newWorkspaceTab));
@@ -743,7 +786,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     }),
     [conversations, showArchived, searchLower, surface],
   );
-  const recentConversations = filteredConversations.filter(c => !selectedProjectId || c.project_id === selectedProjectId);
+  const recentConversations = filteredConversations.filter(c => !c.project_id);
 
   const summaryOutputs = useMemo(() => {
     const out: string[] = [];
@@ -781,6 +824,32 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     for (const a of attachments) add(a.name, 'Draft · attachment');
     return list;
   }, [messages, sources, attachments]);
+
+  async function importCodexThread(threadId: string) {
+    if (busy || loading || importingThreadId) return;
+    setImportingThreadId(threadId);
+    setError('');
+    try {
+      const response = await fetch('/api/ai/runtime/threads/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'codex', threadId }),
+      });
+      const data = await response.json() as { conversation?: Conversation; error?: string };
+      if (!response.ok || !data.conversation) throw new Error(data.error || 'Unable to load Codex session.');
+      await reloadSidebar();
+      await selectConversation(data.conversation.id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to load Codex session.');
+    } finally {
+      setImportingThreadId('');
+    }
+  }
+
+  const codexSessions = useMemo(
+    () => conversations.filter(item => item.runtime === CODEX_CHAT_RUNTIME && (showArchived || !item.archived)),
+    [conversations, showArchived],
+  );
 
   const resumable = codexPanel && !messages.length
     ? conversations.find(item => item.runtime === CODEX_CHAT_RUNTIME && !item.archived && item.id !== conversationId.current
@@ -861,8 +930,12 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               aria-label="Summary"
               aria-pressed={summaryOpen}
               onClick={() => {
-                if (workspaceVisible) updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
-                setSummaryOpen(value => !value);
+                const next = !summaryOpen;
+                setSummaryOpen(next);
+                if (next) {
+                  if (workspaceVisible) updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
+                  if (!embedded) announceRightDrawerOpen('summary');
+                }
               }}
               className={`${smallControl} ${summaryOpen ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] rounded-lg' : ''}`}
             >
@@ -1011,10 +1084,22 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               </div>
             )}
           </div>
-          {!embedded && <Button size="sm" ref={workspaceToggle} disabled={loading}
-            aria-expanded={workspaceVisible} aria-controls={workspaceId} onClick={toggleWorkspace}>
-            {workspaceVisible ? 'Hide tabs' : 'Show tabs'}
-          </Button>}
+          {!embedded && (
+            <Tooltip content={workspaceVisible ? 'Hide tabs' : 'Show tabs'} side="bottom">
+              <button
+                type="button"
+                ref={workspaceToggle}
+                disabled={loading}
+                aria-label={workspaceVisible ? 'Hide tabs' : 'Show tabs'}
+                aria-expanded={workspaceVisible}
+                aria-controls={workspaceId}
+                onClick={toggleWorkspace}
+                className={`${smallControl} ${workspaceVisible ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] rounded-lg' : ''}`}
+              >
+                <AppIcon name="workspace" size={16} />
+              </button>
+            </Tooltip>
+          )}
         </div>
       </PageActions>
 
@@ -1042,8 +1127,13 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             <div className="max-w-3xl mx-auto py-6 space-y-6">
               {codexPanel && <CodexChatPanel readiness={codexReadiness}
                 empty={!loading && !messages.length} resumable={resumable}
+                sessions={codexSessions}
+                runtimeThreads={codexThreads}
+                threadsLoading={codexThreadsLoading}
+                importingThreadId={importingThreadId}
                 onRetry={() => void reloadSettings().catch(() => {})}
-                onContinue={item => openConversation(item.id)} />}
+                onContinue={item => openConversation(item.id)}
+                onImportThread={threadId => void importCodexThread(threadId)} />}
               {conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
               {loading && <Skeleton variant="card" label="Loading…" className="rounded-2xl" />}
               {!codexPanel && !loading && !messages.length && (
@@ -1510,12 +1600,14 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 const isSelected = selectedProjectId === project.id;
                 const isProjMenuOpen = openProjectMenuId === project.id;
                 const projectChats = filteredConversations.filter(c => c.project_id === project.id);
+                const hasActiveChildChat = projectChats.some(c => c.id === conversationId.current);
+                const isProjectHighlighted = isSelected && !hasActiveChildChat;
                 return (
                   <div key={project.id} className="space-y-0.5">
                     <div
                       data-sidebar-menu
                       className={`group relative flex items-center rounded-xl border border-transparent transition-colors ${
-                        isSelected
+                        isProjectHighlighted
                           ? 'bg-[var(--ui-hover)]'
                           : 'bg-transparent hover:bg-[var(--ui-hover)]'
                       }`}
@@ -1525,7 +1617,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                         data-selected={isSelected ? 'true' : undefined}
                         onClick={() => setSelectedProjectId(prev => prev === project.id ? '' : project.id)}
                         className={`flex flex-1 min-w-0 items-center gap-2 px-2.5 py-1.5 text-left text-sm text-[var(--ui-text)] ${
-                          isSelected ? 'font-semibold' : ''
+                          isProjectHighlighted ? 'font-semibold' : ''
                         }`}
                       >
                         <AppIcon name={project.source_type === 'ssh' ? 'command-line' : 'folder'} size={14} className="flex-none" />
