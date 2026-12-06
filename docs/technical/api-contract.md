@@ -25,6 +25,19 @@
 | **Pilot Ops, Git, Cases, Policies** | `pilot/mod.rs` | `/api/cases*`, `/api/ops/preview\|execute`, `/api/activity`, `/api/workspace/git/*`, `/api/connectors*`, `/api/policies`, `/api/mcp*` | `WorktreeGuard`, symlink `120000` rejection, `60s` timeout, non-prod policy check, SSRF `valid_url` |
 | **Library & Skills** | `library/mod.rs` | `GET /api/library/apps`, `PATCH /api/library/apps/{id}`, `GET/PATCH /api/library/skill*` | Account-scoped app & skill visibility |
 
+### Chat workspace tools
+
+| Operation | Implemented request and response | Scope and errors |
+| :--- | :--- | :--- |
+| Changes summary | `GET /api/ai/conversations/{id}/changes` with optional `scope=staged` or `scope=unstaged` (default). Returns `revision`, `project`, `branch`, `head`, `files`, and `truncated`. | The server resolves the owned conversation's saved local project, requires local runtime eligibility, and checks the checkout against configured Git workspace roots. Up to 200 tracked files and a 4 MiB capture. An ineligible or disallowed checkout returns an error. |
+| Changes patch page | The same `GET` takes `scope`, a zero-based `file` index from `files`, the summary's `revision`, and optional byte `offset`. Returns `revision`, `path`, a redacted `patch`, and nullable `nextOffset`. | Pages read up to 48 KiB from the captured patch. `409` signals a stale revision or clipped capture. `404` signals a missing or unavailable file patch. |
+| Side chat | `GET /api/ai/conversations/{id}/side-chat` returns `parentTitle`, `conversation` (nullable), and `messages`, with `excerpt` when a child exists. `POST` idempotently creates the child and returns the same detail. It accepts `{}` or `{"excerpt":{"messageId":123,"text":"Selected text"}}`. | The parent must be an owned, unarchived primary conversation. The child inherits project and runtime. Any excerpt must match a parent message, is limited to 4,000 characters, and is redacted before storage. Send uses the child `conversationId` on `POST /api/ai/chat`. |
+| Chat cancellation | `POST /api/ai/chat/cancel?conversation={id}` returns `success` and `cancelled`. | The caller's active turn must match the requested conversation. Cancelling a Side chat requires its ID. Untargeted legacy cancellation applies to primary turns. |
+| Artifact preview | `GET /api/artifacts?name={name}&conversation={id}` reads the output. Add `download=1` to download it. | The output must be referenced in assistant metadata on the owned conversation. Existing workspace artifact requests may omit `conversation`. |
+| Terminal SSH | The authenticated `/api/socketio` client sends `terminal:open` on Connect. The server emits `terminal:ready` after PTY setup. Input, output, and close use the existing terminal events. | The connection uses the caller's saved VM and the existing SSH host-key checks. The embedded client closes its session when the pane is hidden, switched away, or unmounted. |
+
+Implementation and verification are recorded in the [Chat workspace tabs delivery document](chat-workspace-tabs.md#10-cross-phase-verification).
+
 ---
 
 ## 2. Contract-First Specifications for Open Backlog & Audit Deltas

@@ -73,22 +73,24 @@
 
 ## Phase 2 — Chat Workspace Tabs
 
-- [x] **`FE-TECH-07` `[P1]` Build Show tabs and the workspace tab lifecycle**
+- [X] **`FE-TECH-07` `[P1]` Build Show tabs and the workspace tab lifecycle**
   - **Dependencies** — `DES-TECH-06` and the [workspace tabs contract](chat-workspace-tabs.md#2-ux-contract-and-state-transitions).
-  - **Target Files** — [ChatWorkspace](../../src/components/ChatWorkspace.tsx), [PageHeader](../../src/components/PageHeader.tsx), and [PanelTabs](../../src/components/ui/PanelTabs.tsx).
+  - **Target Files** — [ChatWorkspace](../../src/components/ChatWorkspace.tsx) and [ChatWorkspaceTabs](../../src/components/ChatWorkspaceTabs.tsx).
   - **Technical Scope** — Add hidden/split/full modes, a New tab launcher, conversation-scoped tab order and selection, close, compact overflow, and independent accessible runtime and workspace tablists. Keep the existing Chat composer and streaming subscription mounted while layout changes.
   - **Acceptance Criteria (Given / When / Then)** — **Given** an unsent draft and two open tabs, **When** the user selects another tab, expands, hides, and shows the pane, **Then** the draft, tool selection and tab order are retained for that conversation. Another conversation gets its own tab state.
   - **DoD** — Keyboard and pointer lifecycle tests and browser checks at 1320 and 1024 px with no horizontal overflow. Existing Chat and Codex smoke flows pass.
+  - **Evidence** — `54818c9`, the passing [workspace tab tests](../../tests/unit/chat-workspace-tabs.test.tsx), and [Phase 1 browser verification](chat-workspace-tabs.md#6-phase-1-implementation).
 
-- [x] **`FE-TECH-08` `[P1]` Mount scoped Chat tools inside workspace tabs**
+- [X] **`FE-TECH-08` `[P1]` Mount scoped Chat tools inside workspace tabs**
   - **Dependencies** — `FE-TECH-07`, then `BE-TECH-08` for Changes and `BE-TECH-09` for Side chat.
-  - **Target Files** — [ChatWorkspace](../../src/components/ChatWorkspace.tsx), [Workspace](../../src/pages/Workspace.tsx), [Artifact preview](../../src/pages/Artifacts.tsx), and [Terminal client](../../src/components/Terminal.tsx).
+  - **Target Files** — [ChatWorkspace](../../src/components/ChatWorkspace.tsx), [workspace tabs and Artifact preview](../../src/components/ChatWorkspaceTabs.tsx), [Changes tab](../../src/components/ChatChangesTab.tsx), [Side chat](../../src/components/ChatSideTab.tsx), and [Terminal SSH tab](../../src/components/ChatTerminalTab.tsx).
   - **Technical Scope** — Ship Sources and eligible Artifact preview first. Add Changes with stale/denied/empty states, then Side chat with a separate draft and visible busy state. Start Terminal SSH as a route link. Mount an in-pane terminal only after the socket lifecycle passes the QA gate.
   - **Acceptance Criteria (Given / When / Then)** — **Given** a context with limited capabilities, **When** the user opens a tool, **Then** eligible content loads from the active conversation and any unavailable tool gives a clear reason. Tab layout actions trigger zero sends, approvals, Git writes, and SSH sessions.
   - **DoD** — Tool-level loading, failure, stale-response, account-scope, and close tests pass.
-  - **Delivery** — Sources, scoped Artifact preview, Changes and Side chat are available. The in-pane terminal uses an explicit connection and closes when hidden or switched away. [Browser verification](chat-workspace-tabs.md#10-cross-phase-verification)
+  - **Evidence** — `54818c9`, `6089888`, and `19c74f4`. Sources, scoped Artifact preview, Changes, Side chat, and explicit in-pane SSH passed the [local browser verification](chat-workspace-tabs.md#10-cross-phase-verification).
 
-- [x] **`FE-TECH-09` `[P2]` Restore a per-conversation workspace layout**
+- [X] **`FE-TECH-09` `[P2]` Restore a per-conversation workspace layout**
   - **Dependencies** — `FE-TECH-07`, `FE-TECH-08`.
   - **Acceptance Criteria** — Given a known account and conversation, reload restores the validated tab order, active tool, and split width. The terminal remains at the host picker and sign-out clears layout records.
   - **DoD** — Storage-validation and account-isolation tests plus browser reload and sign-out.
+  - **Evidence** — `df390fe`, [workspace layout tests](../../tests/unit/chat-workspace-layout.test.ts), and the reload and sign-out cases in [browser verification](chat-workspace-tabs.md#10-cross-phase-verification).

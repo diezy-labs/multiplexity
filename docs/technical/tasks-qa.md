@@ -87,9 +87,9 @@ Status: **Pending staging execution**. Record the candidate commit, Windows rele
 
 ## Phase 2 — Chat Workspace Tabs
 
-- [x] **`QA-TECH-07` `[P1]` Verify workspace tab lifecycle and tool boundaries**
+- [X] **`QA-TECH-07` `[P1]` Verify workspace tab lifecycle and tool boundaries**
   - **Dependencies** — `FE-TECH-07` for the layout gate, then the tool-specific FE and BE tasks for phased release.
   - **Technical Scope** — Exercise hide/show, New tab, switch, close, full/split/compact, keyboard and focus return, separate conversation scopes, draft retention and stale-result handling. For enabled tools, verify explicit send/share/connect behavior and access control.
   - **Acceptance Criteria (Given / When / Then)** — **Given** a streaming Chat and an unsent draft, **When** the workspace layout changes, **Then** the stream and draft remain usable and the correct tool stays selected. Given a failed tool request, the launcher and Chat remain usable.
   - **DoD** — Record light/dark and compact browser evidence, pass existing Chat/Codex checks and add scoped integration tests for every newly enabled backend tool.
-  - **Evidence** — [Cross-phase verification](chat-workspace-tabs.md#10-cross-phase-verification) records which cases ran against local fixtures.
+  - **Evidence** — The focused crosscheck passed 15 frontend tests and 69 Rust tests. [Cross-phase verification](chat-workspace-tabs.md#10-cross-phase-verification) records the full suite, browser fixtures, accessibility results, and outstanding live checks.
