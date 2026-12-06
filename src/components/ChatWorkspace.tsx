@@ -434,7 +434,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     setAttachments(saved?.attachments ?? []);
     setSkill(saved?.skill ?? '');
     setMode(saved?.mode ?? null);
-    setPermission(saved?.permission ?? 'read-only');
+    setPermission(!saved?.permission||saved.permission==='allow-all'?'read-only':saved.permission);// never restore allow-all silently
     setModel(saved?.model ?? connection?.model ?? '');
     setEffort(saved?.effort ?? 'default');
     setSelectedWorkVmId(saved?.selectedWorkVmId ?? '');
@@ -662,7 +662,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       .catch(() => setError('Clipboard unavailable.'));
     setMoreOpen(false);
   }
-  async function runChat(body:RunRequest) {
+  async function runChat(body:RunRequest,sent?:{text:string;attachments:ChatAttachment[]}) {
     if (busy) return;
     if (sideRunning === workspaceKey) {
       setError('A side chat response is running. Send when it finishes.');
@@ -678,6 +678,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(body.attachments.some(file=>file.mediaType)&&!providerCapabilities(body.provider,body.model).images){setError('This provider adapter does not support image inputs.');return;}
     setBusy(true);setError('');setFailureKind('Connection / stream');setApproval(false);setMenu(null);setStage('sources');reveal.reset();followOutput.current=true;receivedResult.current=false;setFailedRequest(undefined);setSteps([]);setAgentActivities([]);
     const activeController=new AbortController();controller.current=activeController;
+    if(sent){setDraft('');setAttachments([]);}// clear composer as soon as the send starts
     if(!body.regenerateFrom)setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'user',content:body.message}]);
     try {
       const response=await fetch('/api/ai/chat',{method:'POST',signal:activeController.signal,headers:{'Content-Type':'application/json',Accept:'text/event-stream'},body:JSON.stringify(body)});
@@ -714,10 +715,11 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       await reveal.finish(data.message);
       if(activeController.signal.aborted)throw new DOMException('Stopped.','AbortError');
       setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'assistant',content:data.message,sources:data.sources,artifact:data.artifact,provider:body.provider,model:body.model,variantOf:data.variantOf,steps:data.steps,activity:data.activity,runtime:data.runtime}]);
-      setDraft('');setAttachments([]);setComposerStatus('Response completed.');window.dispatchEvent(new Event('chat-updated'));
+      setComposerStatus('Response completed.');window.dispatchEvent(new Event('chat-updated'));
     }catch(error){
       const stopped=activeController.signal.aborted;
       if(!body.regenerateFrom)setMessages(previous=>previous.slice(0,-1));
+      if(sent){setDraft(current=>current===''?sent.text:current);setAttachments(current=>current.length?current:sent.attachments);}// restore only if the user has not typed since
       setError(stopped?'Stopped.':error instanceof Error?error.message:'Chat failed.');
       if(!stopped)setFailedRequest({...body,approved:body.permission==='ask'?false:body.approved});
     }finally{setBusy(false);setStopping(false);reveal.reset();receivedResult.current=false;controller.current=null;inputRef.current?.focus();}
@@ -739,7 +741,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     const text=parsed.draft.trim()||(parsed.mode||parsed.skill?input.trim():'')||(attachments.some(file=>file.mediaType)?'Analyze attached image.':'Analyze attached file.');
     const body:RunRequest={runtime:codexPanel ? CODEX_CHAT_RUNTIME : undefined,provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
     if(permission==='ask'&&activeSources.length&&!approved){setFailedRequest(body);setApproval(true);return;}
-    await runChat(body);
+    await runChat(body,textOverride===undefined&&!regenerateFrom?{text:draft,attachments:[...attachments]}:undefined);
   }
 
   async function clear() {
@@ -897,9 +899,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       )}
       <PageActions inline={embedded}>
         <div className="flex flex-wrap items-center gap-1.5">
-          {embedded && <ConversationPicker activeId={conversationId.current} disabled={busy||loading} onSelect={selectConversation} />}
+          {embedded && <ConversationPicker activeId={conversationId.current} projects={projects} disabled={busy||loading} onSelect={selectConversation} />}
           {activeProject && (
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[var(--ui-surface-subtle)] px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)]">
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]">
               <AppIcon name={activeProject.source_type === 'ssh' ? 'command-line' : 'folder'} size={12} />
               <span className="truncate max-w-[8rem]">{activeProject.name}</span>
             </span>
@@ -924,6 +926,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
             </form>
           ) : null}
 
+          {!embedded && <>
           <Tooltip content="Summary" side="bottom">
             <button
               type="button"
@@ -1084,6 +1087,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               </div>
             )}
           </div>
+          </>}
           {!embedded && (
             <Tooltip content={workspaceVisible ? 'Hide tabs' : 'Show tabs'} side="bottom">
               <button
@@ -1123,7 +1127,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         id={embedded ? undefined : `${panelId}-${surface}-panel`}
         aria-labelledby={embedded ? undefined : `${panelId}-${surface}`}>
         <div className="chat-summary-pusher flex-1 min-w-0 min-h-0 flex flex-col">
-          <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
+          <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
             <div className="max-w-3xl mx-auto py-6 space-y-6">
               {codexPanel && <CodexChatPanel readiness={codexReadiness}
                 empty={!loading && !messages.length} resumable={resumable}

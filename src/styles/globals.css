@@ -301,6 +301,8 @@ dialog::backdrop {
 .ui-button-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-text) 7%, transparent); border-color: transparent; }
 .ui-button-danger { background: var(--ui-danger-soft); border-color: transparent; color: var(--ui-danger-fg); }
 .ui-button-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--ui-danger) 24%, transparent); border-color: color-mix(in srgb, var(--ui-danger) 35%, transparent); }
+.ui-button-ghost[aria-pressed="true"], .ui-button-ghost[aria-expanded="true"] { background: color-mix(in srgb, var(--ui-text) 10%, transparent); }
+.ui-confirm-danger, .ui-confirm-danger:hover:not(:disabled) { background: var(--ui-danger); color: #fff; }
 .ui-button:focus-visible, .ui-field:focus-visible { outline: 2px solid var(--custom-focus, var(--ui-ring)); outline-offset: 2px; }
 .ui-field { min-height: 40px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); background: var(--custom-input, var(--ui-surface)); color: var(--custom-input-fg, var(--ui-text)); padding: 8px 14px; font-size: 13px; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
 .ui-input-box { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--ui-border); border-radius: 10px; padding: 6px 12px; background: transparent; color: var(--ui-text); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out), background-color var(--duration-fast) var(--ease-out); }
@@ -532,6 +534,10 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
   .secondary-shell-chat[data-sidebar-open="false"] .secondary-nav { opacity: 0.72; transform: scale(0.985); visibility: hidden; pointer-events: none; transition: opacity 220ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 300ms; }
 }
 
+/* Hidden tooltips still count as scrollable overflow; anchor the last one in a right-aligned row to its edge */
+.chat-user-meta .ui-tip-wrap:last-child[data-tooltip]::after,
+.chat-user-meta .ui-tip-wrap:last-child[data-tooltip]:hover::after,
+.chat-user-meta .ui-tip-wrap:last-child[data-tooltip]:has(:focus-visible)::after { left: auto; right: 0; transform: none; }
 /* Sleek Pill Tooltips on Action Icons */
 .ui-tip-wrap { position: relative; display: inline-flex; }
 .ui-tip-wrap[data-tooltip]::after {
@@ -991,22 +997,20 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
   }
 }
 
-/* Chat Right Summary Drawer Reveal */
+/* Chat Right Summary Drawer Reveal: sized by the conversation column, not the viewport */
 .chat-tools-conversation {
   overflow-x: clip;
+  container: chat-conversation / inline-size;
 }
-@media (min-width: 960px) {
-  .chat-tools-conversation[data-summary-open="true"] .chat-summary-pusher {
-    transform: none;
-    box-shadow: none;
-  }
-  .chat-tools-conversation .chat-summary-drawer {
+@container chat-conversation (min-width: 40rem) {
+  .chat-tools-conversation[data-summary-open="true"] .chat-summary-pusher { box-shadow: none; transform: none; }
+  .chat-summary-drawer {
     position: relative;
     top: auto;
     right: auto;
     bottom: auto;
     flex: none;
-    width: min(17.5rem, 32vw);
+    width: min(17.5rem, 40cqw);
     height: calc(100% - 1.5rem);
     margin: 0.75rem 0.75rem 0.75rem 0;
   }
