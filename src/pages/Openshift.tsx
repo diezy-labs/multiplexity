@@ -708,9 +708,10 @@ export default function OpenshiftPage() {
             {insecureTls && (
               <div
                 role="note"
-                className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] px-3 py-2 text-xs text-[var(--ui-text)]"
+                className="inline-flex items-center gap-2 rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] px-3 py-1.5 text-xs text-[var(--ui-warning-fg)]"
               >
-                Warning: TLS verification is disabled for this OpenShift cluster. Use only for development or non-production labs.
+                <AppIcon name="warning" size={14} className="shrink-0" />
+                <span>TLS verification disabled — lab / non-production use only.</span>
               </div>
             )}
 
@@ -990,7 +991,7 @@ export default function OpenshiftPage() {
             </div>
 
             {showRawJson ? (
-              <pre className="max-h-[60dvh] overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-muted)] p-4 text-xs font-mono whitespace-pre-wrap break-all">
+              <pre className="max-h-[60dvh] overflow-auto rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] p-4 text-xs font-mono whitespace-pre-wrap break-all">
                 {JSON.stringify(detailItem, null, 2)}
               </pre>
             ) : kind === 'configmaps' ? (
@@ -1125,7 +1126,7 @@ export default function OpenshiftPage() {
                     <p className="text-[var(--ui-text-muted)] mb-2">Labels</p>
                     <div className="flex flex-wrap gap-1.5">
                       {Object.entries(detailItem.metadata.labels).map(([k, v]) => (
-                        <span key={k} className="rounded-md bg-[var(--ui-surface-muted)] px-2 py-0.5 font-mono">
+                        <span key={k} className="rounded-md bg-[var(--ui-surface-subtle)] px-2 py-0.5 font-mono">
                           {k}={v}
                         </span>
                       ))}

@@ -88,9 +88,9 @@ export default function ServiceLogsModal({
 
       <div className="relative w-full max-w-5xl h-[88vh] bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-[var(--ui-text)]">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-subtle)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)] shrink-0">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-soft)] text-[var(--ui-info-fg)] shrink-0">
               <AppIcon name="file" size={16} />
             </span>
             <div className="min-w-0">
@@ -198,7 +198,7 @@ export default function ServiceLogsModal({
           )}
 
           {!loading && error && (
-            <div className="p-4 text-[var(--ui-danger-fg)] bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] rounded-lg">
+            <div className="p-4 text-[var(--ui-danger-fg)] bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] rounded-lg">
               Failed to load logs: {error}
             </div>
           )}
@@ -227,7 +227,7 @@ export default function ServiceLogsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] text-xs text-[var(--ui-text-muted)] flex items-center justify-between">
+        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] text-xs text-[var(--ui-text-muted)] flex items-center justify-between">
           <span>Showing {filteredLogLines.length} log lines</span>
           <Button size="sm" onClick={onClose}>
             Close

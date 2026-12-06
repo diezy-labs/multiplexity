@@ -262,7 +262,7 @@ export default function SQLEditor({
       />
 
       {/* Toolbar */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-t border-[var(--ui-border)]">
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-subtle)] border-t border-[var(--ui-border)]">
         <span className="text-xs text-[var(--ui-text-muted)]">
           {shortcutLabel} to run • Highlight/select query to execute
         </span>

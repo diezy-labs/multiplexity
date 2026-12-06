@@ -1,6 +1,6 @@
 'use client';
 import ActionIcon from '@/components/ActionIcon';
-import { useState, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AppIcon, Skeleton, SnackbarProvider, Tooltip } from '@/components/ui';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -43,6 +43,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const [titleExtraTarget, setTitleExtraTarget] = useState<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    if (!open && !activeDock) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (activeDock) setDock(null);
+      else if (open) setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, activeDock]);
+
   const title =
     ({
       '/': 'Terminal SSH',
@@ -62,7 +73,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     } as Record<string, string>)[pathname] || 'Multiplexity';
 
   const navClass = (active: boolean) =>
-    `flex items-center gap-3 min-h-[36px] px-2.5 py-2 rounded-lg text-[13px] transition-colors ${
+    `flex items-center gap-3 min-h-[36px] px-2.5 py-2 rounded-xl text-[13px] transition-colors ${
       active
         ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] font-semibold'
         : 'text-[var(--ui-text-secondary,var(--ui-text-muted))] hover:bg-[var(--ui-hover)] hover:text-[var(--ui-text)]'
@@ -72,22 +83,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     <SnackbarProvider>
       <PageActionsContext.Provider value={actionsTarget}>
         <PageTitleExtraContext.Provider value={titleExtraTarget}>
-        <div className="h-dvh flex overflow-hidden bg-[var(--ui-canvas)] text-[var(--ui-text)] app-shell">
+        <div
+          className="h-dvh flex overflow-hidden bg-[var(--ui-canvas)] text-[var(--ui-text)] app-shell reveal-container"
+          data-reveal-mobile={open ? 'open' : 'closed'}
+        >
           <AppearanceProvider />
-          {open && (
-            <button
-              type="button"
-              aria-label="Close sidebar"
-              className="fixed inset-0 z-30 bg-black/40 lg:hidden"
-              onClick={() => setOpen(false)}
-            />
-          )}
           <aside
-            className={`fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] transition-all lg:static lg:translate-x-0 ${
-              open ? 'translate-x-0' : '-translate-x-full'
-            } ${collapsed ? 'lg:w-14' : 'lg:w-52'} w-52 shrink-0`}
+            className={`app-reveal-menu flex flex-col border-r border-[color-mix(in_srgb,var(--ui-border)_58%,transparent)] bg-[var(--ui-surface-elevated)] lg:static ${
+              collapsed ? 'lg:w-14' : 'lg:w-52'
+            } w-52 shrink-0`}
           >
-            <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-[var(--ui-border)]">
+            <div className="h-14 shrink-0 flex items-center justify-between px-3 border-b border-[color-mix(in_srgb,var(--ui-border)_58%,transparent)]">
               {!collapsed && (
                 <span className="inline-flex items-center gap-2 font-semibold text-sm tracking-tight">
                   <BrandMark />
@@ -133,9 +139,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 );
               })}
               {!!visibleApps.length && (
-                <div className="border-t border-[var(--ui-border)] pt-2 mt-2 space-y-0.5">
+                <div className="border-t border-[color-mix(in_srgb,var(--ui-border)_58%,transparent)] pt-2 mt-2 space-y-0.5">
                   {!collapsed && (
-                    <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--ui-text-muted)]">
+                    <p className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-[var(--ui-text-muted)]">
                       Apps
                     </p>
                   )}
@@ -173,7 +179,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {!collapsed && <span>{activityNav.label}</span>}
               </Link>
             </nav>
-            <div className="p-2 border-t border-[var(--ui-border)] space-y-1.5">
+            <div className="p-2 border-t border-[color-mix(in_srgb,var(--ui-border)_58%,transparent)] space-y-1.5">
               <div className={collapsed ? 'flex justify-center' : ''}>
                 <ThemeToggle showLabel={!collapsed} />
               </div>
@@ -193,7 +199,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </Link>
             </div>
           </aside>
-          <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          <div className="app-reveal-pusher flex-1 min-w-0 min-h-0 flex flex-col">
+            {open && (
+              <button
+                type="button"
+                aria-label="Close sidebar"
+                className="app-reveal-scrim lg:hidden"
+                onClick={() => setOpen(false)}
+              />
+            )}
             <PageHeader
               title={title}
               actionsRef={setActionsTarget}
@@ -238,15 +252,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </div>
               )}
             />
-            <div className="flex-1 min-h-0 flex relative overflow-hidden">
-              <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
-                {children}
-              </main>
+            <div
+              className="dock-reveal-stage flex-1 min-h-0 flex relative overflow-hidden"
+              data-dock-open={activeDock ?? 'none'}
+            >
+              <div className="dock-reveal-pusher flex-1 min-w-0 min-h-0 flex flex-col">
+                {activeDock && (
+                  <button
+                    type="button"
+                    aria-label="Close right drawer"
+                    className="dock-reveal-scrim"
+                    onClick={() => setDock(null)}
+                  />
+                )}
+                <main className={`flex-1 min-w-0 min-h-0 ${pathname === '/chat' ? 'overflow-hidden' : 'p-4 md:p-6 overflow-auto'}`}>
+                  {children}
+                </main>
+              </div>
               {activeDock === 'snippets' && (
                 <section
                   aria-label="Snippets popup"
                   role="dialog"
-                  className="floating-popover-panel"
+                  className="floating-popover-panel dock-reveal-panel"
                 >
                   <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--ui-border)]">
                     <span className="inline-flex items-center gap-2 text-xs font-semibold">
@@ -272,7 +299,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {activeDock === 'chat' && (
                 <aside
                   aria-label="Docked Chat popup"
-                  className="floating-popover-panel floating-popover-chat"
+                  className="floating-popover-panel floating-popover-chat dock-reveal-panel"
                 >
                   <div className="flex justify-between items-center px-3.5 py-2.5 border-b border-[var(--ui-border)]">
                     <span className="inline-flex items-center gap-2 text-xs font-semibold">

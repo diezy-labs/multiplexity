@@ -29,14 +29,22 @@
   align-items: center;
   gap: .35rem;
   max-width: 100%;
-  padding: .19rem .48rem;
-  border-radius: .4rem;
-  border: 1px solid var(--ui-border);
-  background: var(--custom-panel, var(--ui-surface));
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in srgb, var(--ui-text) 6%, transparent);
   font-size: .75rem;
 }
 .review-demo { border-color: color-mix(in srgb, var(--review-accent), var(--ui-border) 54%); }
-.review-queue { display: none; padding: 1rem; max-height: calc(100dvh - 9rem); overflow: auto; }
+.review-queue { display: none; padding: 1rem; max-height: calc(100dvh - 9rem); overflow: auto; transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease; }
+.review-rail { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease; }
+@starting-style {
+  .review-queue { opacity: 0; transform: translate3d(-14px, 0, 0); }
+  .review-rail { opacity: 0; transform: translate3d(14px, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-queue, .review-rail { transition: none; transform: none; }
+}
 .review-queue-item, .review-file-button {
   width: 100%;
   display: flex;

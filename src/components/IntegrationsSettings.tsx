@@ -418,7 +418,10 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
           </div>
         )}
         {scm && (
-          <p className="text-[var(--ui-text-muted)]">{kind === 'bitbucket' ? 'Use the Bitbucket HTTPS base URL (including install path) and a personal PAT with Repository read permission. Enable one Bitbucket profile for Code Review.' : 'Use an HTTPS origin and token with read permission for Pull requests, Checks, and Commit statuses on reviewed repositories.'}</p>
+          <p className="text-[var(--ui-text-muted)] flex items-center gap-1.5">
+            <AppIcon name="info" size={14} className="shrink-0" />
+            <span>{kind === 'bitbucket' ? 'HTTPS base URL + read-only Repository PAT.' : 'HTTPS origin + read token for PRs, Checks, and Commit statuses.'}</span>
+          </p>
         )}
         <label className="block">Enterprise CA (PEM, optional)
           <textarea className="ui-field ui-textarea w-full mt-1 font-mono" rows={3} maxLength={32768} value={caPem} disabled={removeCa}
@@ -430,7 +433,7 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
         {!scm && insecureTls && (
           <p role="note" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] px-3 py-2 flex items-center gap-2">
             <AppIcon name="warning" size={14} className="flex-none" />
-            <span>TLS verification bypassed: use only in isolated non-production networks; prefer Enterprise CA (PEM) above.</span>
+            <span>TLS verification bypassed — non-prod only; prefer Enterprise CA above.</span>
           </p>
         )}
         <div className="flex gap-2">
@@ -501,7 +504,7 @@ export default function IntegrationsSettings({ initialKind = 'bamboo', kinds, on
         {mcpInsecureTls && (
           <p role="note" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] px-3 py-2 flex items-center gap-2">
             <AppIcon name="warning" size={14} className="flex-none" />
-            <span>MCP HTTP TLS verification bypassed: attach Enterprise CA (PEM) for trusted corporate endpoints.</span>
+            <span>MCP HTTP TLS verification bypassed — attach Enterprise CA for corporate hosts.</span>
           </p>
         )}
         <button type="submit" className="ui-button" disabled={busy}>Add MCP</button>

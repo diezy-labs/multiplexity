@@ -196,7 +196,7 @@ export default function FileEditorModal({
 
       <div role="dialog" aria-modal="true" className="relative w-full max-w-5xl h-[92vh] ui-dialog rounded-2xl flex flex-col overflow-hidden z-10">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex-shrink-0">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] flex-shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="p-1.5 rounded-lg bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] flex-shrink-0">
               <AppIcon name="edit" size={16} />
@@ -359,7 +359,7 @@ export default function FileEditorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex items-center justify-between text-xs text-[var(--ui-text-muted)] font-mono flex-shrink-0">
+        <div className="px-5 py-2.5 border-t border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] flex items-center justify-between text-xs text-[var(--ui-text-muted)] font-mono flex-shrink-0">
           <div className="flex items-center gap-4">
             <span>
               Ln {cursorPos.line}, Col {cursorPos.col}

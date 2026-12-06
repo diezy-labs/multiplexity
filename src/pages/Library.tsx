@@ -477,7 +477,7 @@ function AppDetail({
 
         {app.id === 'mcp' && mcpServers && mcpServers.length > 0 && (
           <div className="space-y-2 pt-1">
-            <h4 className="text-xs font-semibold uppercase tracking-wide library-muted">
+            <h4 className="text-xs font-semibold text-[var(--ui-text-muted)]">
               Discovered MCP Server Tools ({mcpServers.reduce((n, s) => n + s.tools.length, 0)})
             </h4>
             {mcpServers.map(srv => (

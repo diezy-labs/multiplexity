@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import MarkdownOutput from './MarkdownOutput';
-import { Button } from '@/components/ui';
+import { Button, Checkbox } from '@/components/ui';
 import { CODEX_CHAT_RUNTIME } from '@/lib/ai/conversations';
 import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import type { ProviderId } from '@/lib/ai/catalog';
@@ -135,7 +135,7 @@ export default function ChatSideTab({ parent, parentBusy, provider, model, ready
     {delta && <p className="whitespace-pre-wrap" aria-label="Side chat response streaming">{delta}</p>}
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
       {excerpt && <div className="rounded-lg border border-[var(--ui-border)] p-2 text-sm">
-        <label><input type="checkbox" checked={includeExcerpt} onChange={event => setIncludeExcerpt(event.target.checked)} /> Include selected excerpt</label>
+        <Checkbox size="sm" checked={includeExcerpt} onCheckedChange={setIncludeExcerpt} label="Include selected excerpt" />
         {includeExcerpt && <blockquote className="mt-2 whitespace-pre-wrap">{excerpt}</blockquote>}
       </div>}
       <label className="block text-sm">

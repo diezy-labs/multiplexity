@@ -319,7 +319,7 @@ export default function BoardPage() {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+        <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] px-3 py-2 text-xs text-[var(--ui-danger-fg)]">
           {error}
         </div>
       )}
@@ -367,7 +367,7 @@ export default function BoardPage() {
                       ))}
                     </Select>
                     {role && (
-                      <div className="flex flex-wrap items-center gap-1 text-[10px] text-[var(--ui-text-muted)]">
+                      <div className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--ui-text-muted)]">
                         <Badge tone="accent">{role.provider}</Badge>
                         {role.modelOverride && <span className="truncate">{role.modelOverride}</span>}
                         <span>· {role.executionMode === 'cli_worktree' ? 'Worktree' : 'API'}</span>
@@ -395,7 +395,7 @@ export default function BoardPage() {
                           </div>
                           <div className="mt-1 text-xs font-semibold leading-snug">{card.title}</div>
                           {card.branch_name && (
-                            <div className="mt-1 truncate font-mono text-[10px] text-[var(--ui-text-muted)]">
+                            <div className="mt-1 truncate font-mono text-[11px] text-[var(--ui-text-muted)]">
                               {card.branch_name}
                             </div>
                           )}
@@ -403,7 +403,7 @@ export default function BoardPage() {
                             {latestRun ? (
                               <Badge tone={statusTone(latestRun.status)}>{latestRun.status}</Badge>
                             ) : (
-                              <span className="text-[10px] text-[var(--ui-text-muted)]">Idle</span>
+                              <span className="text-[11px] text-[var(--ui-text-muted)]">Idle</span>
                             )}
                             <div className="flex items-center gap-1">
                               <Button
@@ -447,7 +447,7 @@ export default function BoardPage() {
           <Card as="aside" className="flex min-h-0 flex-col p-4 overflow-y-auto">
             {!selectedCard ? (
               <div className="flex flex-1 items-center justify-center text-center text-xs text-[var(--ui-text-muted)]">
-                Select a card to inspect role handoffs, run AI providers, approve gates, or view git worktree diffs.
+                Select a card to inspect handoffs, AI runs, and diffs.
               </div>
             ) : (
               <div className="space-y-4">
@@ -594,8 +594,8 @@ export default function BoardPage() {
                 </div>
 
                 <div className="space-y-3 border-t border-[var(--ui-border)] pt-3">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--ui-text-muted)]">
-                    Role Execution History ({selectedCardRuns.length})
+                  <h4 className="text-xs font-semibold text-[var(--ui-text-muted)]">
+                    Role execution history ({selectedCardRuns.length})
                   </h4>
                   {selectedCardRuns.map(run => (
                     <div
@@ -609,7 +609,7 @@ export default function BoardPage() {
                         <Badge tone={statusTone(run.status)}>{run.status}</Badge>
                       </div>
                       {run.error_message && (
-                        <div className="rounded bg-red-500/10 p-2 text-[11px] text-red-400">
+                        <div className="rounded bg-[var(--ui-danger-soft)] p-2 text-[11px] text-[var(--ui-danger-fg)]">
                           {run.error_message}
                         </div>
                       )}
@@ -620,7 +620,7 @@ export default function BoardPage() {
                       )}
                       {run.diff_patch && (
                         <div className="space-y-1.5">
-                          <pre className="max-h-40 overflow-auto rounded bg-[var(--ui-canvas)] p-2 font-mono text-[10px]">
+                          <pre className="max-h-40 overflow-auto rounded bg-[var(--ui-canvas)] p-2 font-mono text-[11px]">
                             {run.diff_patch}
                           </pre>
                           {detail.board.repo_path && (
@@ -717,7 +717,7 @@ export default function BoardPage() {
               <span className="block font-medium text-[var(--ui-text-muted)]">Git Repository Path</span>
               <input
                 className="ui-field w-full font-mono"
-                placeholder="C:\Users\...\Github\my-service (optional)"
+                placeholder="~/projects/my-service (optional)"
                 value={newBoardRepo}
                 onChange={e => setNewBoardRepo(e.target.value)}
               />

@@ -117,7 +117,7 @@ function VMCard({
               <button
                 type="button"
                 {...dragHandleProps}
-                className="icon-action !h-6 !w-5 cursor-grab active:cursor-grabbing text-[var(--ui-text-muted)] hover:text-[var(--ui-brand)]"
+                className="icon-action !h-6 !w-6 cursor-grab active:cursor-grabbing text-[var(--ui-text-muted)] hover:text-[var(--ui-brand)]"
               >
                 <span aria-hidden="true" className="text-xs leading-none tracking-tighter">⋮⋮</span>
               </button>
@@ -1047,7 +1047,7 @@ export default function DashboardPage() {
           }`}
         >
           {/* SSH Terminal Tabs & Toolbar */}
-          <div className="flex items-center justify-between bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] rounded-t-lg overflow-x-auto flex-shrink-0 select-none">
+          <div className="flex items-center justify-between bg-[var(--ui-surface-subtle)] border border-[var(--ui-border)] rounded-t-lg overflow-x-auto flex-shrink-0 select-none">
             {/* Tabs List */}
             <div className="flex items-center min-w-0 flex-1 overflow-x-auto">
               {terminalTabs.map((tab) => {
@@ -1081,10 +1081,10 @@ export default function DashboardPage() {
 
                     {/* Split pane badge indicator */}
                     {isSplitView && isLeftActive && (
-                      <span className="text-[10px] font-mono px-1 rounded bg-[var(--ui-accent-soft)] text-[var(--ui-accent)]">L</span>
+                      <span className="text-[11px] font-mono px-1 rounded bg-[var(--ui-accent-soft)] text-[var(--ui-accent)]">L</span>
                     )}
                     {isSplitView && isRightActive && (
-                      <span className="text-[10px] font-mono px-1 rounded bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)]">R</span>
+                      <span className="text-[11px] font-mono px-1 rounded bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)]">R</span>
                     )}
 
                     {/* Duplicate tab button */}
@@ -1138,7 +1138,7 @@ export default function DashboardPage() {
                 onClick={handleToggleSplit}
                 className={`flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded transition-colors ${
                   isSplitView
-                    ? 'bg-[var(--ui-primary)] text-[var(--ui-primary-fg)]'
+                    ? 'bg-[var(--ui-brand)] text-[var(--ui-brand-fg)]'
                     : 'text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] hover:bg-[var(--ui-hover)]'
                 }`}
                 title={isSplitView ? 'Switch to single view' : 'Split terminal side by side'}

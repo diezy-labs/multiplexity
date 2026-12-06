@@ -122,7 +122,7 @@ export default function SettingsPage() {
           {section === 'Account' && (
             <Card tone="default" className="p-5 space-y-4">
               <div className="space-y-1">
-                <span className="text-xs font-medium uppercase tracking-wide library-muted">Signed-in User</span>
+                <span className="text-xs font-medium text-[var(--ui-text-muted)]">Signed-in user</span>
                 <p className="text-sm font-semibold">{username || 'Loading…'}</p>
               </div>
               <label className="block text-sm">
@@ -197,7 +197,7 @@ export default function SettingsPage() {
           {section === 'Agent' && (
             <Card tone="default" className="p-5 space-y-4">
               <div className="space-y-1">
-                <span className="text-xs font-medium uppercase tracking-wide library-muted">Workspace Root</span>
+                <span className="text-xs font-medium text-[var(--ui-text-muted)]">Workspace root</span>
                 <p className="text-sm break-all font-mono">{workspace || 'Loading…'}</p>
               </div>
               <div className="text-xs text-[var(--ui-text-muted)] space-y-1">

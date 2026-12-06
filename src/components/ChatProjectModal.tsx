@@ -161,7 +161,7 @@ export default function ChatProjectModal({
                     {sourceType === 'local' && <AppIcon name="check" size={14} />}
                   </button>
 
-                  <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">
+                  <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold text-[var(--ui-text-muted)]">
                     Terminal SSH (Remote devices)
                   </div>
 

@@ -24,7 +24,7 @@ export function ThemeToggle({ showLabel = false, className = '' }: { showLabel?:
         {showLabel && <span>{isDark ? 'Dark · Charcoal' : 'Day · Paper'}</span>}
       </span>
       {showLabel && (
-        <span className="text-[10px] opacity-65 uppercase tracking-wide">
+        <span className="text-[11px] text-[var(--ui-text-muted)] uppercase tracking-wide">
           {isDark ? 'Dark' : 'Day'}
         </span>
       )}

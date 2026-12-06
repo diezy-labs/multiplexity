@@ -255,9 +255,9 @@ export default function McpToolRunnerModal({
             <span className="font-mono text-[var(--ui-text-muted)] break-all">{server.target}</span>
           </div>
           {tool.description && <p className="text-[var(--ui-text-secondary)]">{tool.description}</p>}
-          <p role="note" className="text-[var(--ui-text-muted)] flex items-start gap-1.5">
-            <AppIcon name="info" size={14} className="mt-0.5 shrink-0" />
-            <span>The server declares this tool read-only. Confirm that you trust the server and its credentials grant only read access. Text output is capped at 24k characters and redacted.</span>
+          <p role="note" className="text-[var(--ui-text-muted)] flex items-center gap-1.5">
+            <AppIcon name="info" size={14} className="shrink-0" />
+            <span>Read-only tool · output redacted &amp; capped at 24k chars.</span>
           </p>
         </div>
 

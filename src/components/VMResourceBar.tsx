@@ -125,8 +125,8 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
         </div>
         <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
-            className={`h-full transition-all duration-300 ${getProgressColor(resources.cpuPercent)}`}
-            style={{ width: `${Math.min(100, resources.cpuPercent)}%` }}
+            className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ${getProgressColor(resources.cpuPercent)}`}
+            style={{ transform: `scaleX(${Math.min(100, Math.max(0, resources.cpuPercent)) / 100})` }}
           />
         </div>
       </div>
@@ -141,8 +141,8 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
         </div>
         <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
-            className={`h-full transition-all duration-300 ${getProgressColor(resources.ram.percent)}`}
-            style={{ width: `${Math.min(100, resources.ram.percent)}%` }}
+            className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ${getProgressColor(resources.ram.percent)}`}
+            style={{ transform: `scaleX(${Math.min(100, Math.max(0, resources.ram.percent)) / 100})` }}
           />
         </div>
       </div>
@@ -157,8 +157,8 @@ export default function VMResourceBar({ vmId, isOnline, compact = false }: VMRes
         </div>
         <div className="w-full bg-[var(--ui-surface-subtle,var(--ui-hover))] h-1.5 rounded-full overflow-hidden">
           <div
-            className={`h-full transition-all duration-300 ${getProgressColor(resources.disk.percent)}`}
-            style={{ width: `${Math.min(100, resources.disk.percent)}%` }}
+            className={`h-full w-full origin-left transition-[transform,background-color] duration-300 ${getProgressColor(resources.disk.percent)}`}
+            style={{ transform: `scaleX(${Math.min(100, Math.max(0, resources.disk.percent)) / 100})` }}
           />
         </div>
       </div>

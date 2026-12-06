@@ -906,3 +906,46 @@ fn antigravity_acp_projects_to_the_same_activity_contract() {
     assert_eq!(tool["id"], "tool-1");
     assert_eq!(tool["status"], "completed");
 }
+
+#[tokio::test]
+async fn ai_detect_and_connect_validate_cli_providers_and_paths() -> Result<(), AppError> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let state = state(dir.path());
+    let router = app(state);
+
+    let invalid = router
+        .clone()
+        .oneshot(
+            Request::post("/api/ai/detect")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"provider":"openai","path":""}).to_string()))
+                .expect("invalid detect request"),
+        )
+        .await
+        .expect("detect response");
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+
+    let bad_path = router
+        .clone()
+        .oneshot(
+            Request::post("/api/ai/detect")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"provider":"codex","path":"bad\npath"}).to_string()))
+                .expect("bad path request"),
+        )
+        .await
+        .expect("detect response");
+    assert_eq!(bad_path.status(), StatusCode::BAD_REQUEST);
+
+    let connect_invalid = router
+        .oneshot(
+            Request::post("/api/ai/connect")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"provider":"openai"}).to_string()))
+                .expect("invalid connect request"),
+        )
+        .await
+        .expect("connect response");
+    assert_eq!(connect_invalid.status(), StatusCode::BAD_REQUEST);
+    Ok(())
+}

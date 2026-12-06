@@ -791,7 +791,10 @@ export default function DatabaseManagementPage() {
       )}
 
       {/* Main layout: sidebar + content */}
-      <div className="flex flex-1 gap-4 min-h-0">
+      <div
+        className="flex-1 min-h-0 db-reveal-shell"
+        data-sidebar-open={sidebarCollapsed ? 'false' : 'true'}
+      >
         {/* Sidebar toggle button (visible when collapsed) */}
         {sidebarCollapsed && (
           <button
@@ -802,7 +805,7 @@ export default function DatabaseManagementPage() {
             title="Open sidebar"
           >
             <AppIcon name="caret-right" size={16} className="text-[var(--ui-text-muted)]" />
-            <span className="mt-2 text-[10px] text-[var(--ui-text-muted)] writing-mode-vertical" style={{ writingMode: 'vertical-rl' }}>
+            <span className="mt-2 text-[11px] text-[var(--ui-text-muted)] writing-mode-vertical" style={{ writingMode: 'vertical-rl' }}>
               Explorer
             </span>
           </button>
@@ -810,10 +813,10 @@ export default function DatabaseManagementPage() {
 
         {/* Left sidebar */}
         {!sidebarCollapsed && (
-          <aside className="w-[300px] flex-shrink-0 flex flex-col gap-4 min-h-0 overflow-hidden">
+          <aside className="w-[300px] db-reveal-aside flex-shrink-0 flex flex-col gap-4 min-h-0 overflow-hidden">
             {/* Collapse button */}
             <div className="flex items-center justify-between flex-shrink-0">
-              <span className="text-xs font-medium text-[var(--ui-text-muted)] uppercase tracking-wide">
+              <span className="text-xs font-semibold text-[var(--ui-text-muted)]">
                 Explorer
               </span>
               <button
@@ -898,7 +901,7 @@ export default function DatabaseManagementPage() {
         )}
 
         {/* Main content area */}
-        <div className="flex-1 flex flex-col gap-2 min-w-0 min-h-0">
+        <div className="db-reveal-pusher flex-1 flex flex-col gap-2 min-w-0 min-h-0">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
             <div className="flex items-center gap-2">
               <Badge
@@ -1096,7 +1099,7 @@ export default function DatabaseManagementPage() {
                   <span className="ml-2 text-sm text-[var(--ui-text-muted)]">Loading DDL...</span>
                 </div>
               ) : (
-                <pre className="text-xs font-mono whitespace-pre-wrap bg-[var(--ui-surface-muted)] p-4 rounded-xl border border-[var(--ui-border)] overflow-auto">
+                <pre className="text-xs font-mono whitespace-pre-wrap bg-[var(--ui-surface-subtle)] p-4 rounded-xl border border-[var(--ui-border)] overflow-auto">
                   {ddlContent.ddl}
                 </pre>
               )}
@@ -1106,7 +1109,7 @@ export default function DatabaseManagementPage() {
       )}
 
       {/* Dangerous Query Confirmation Modal */}
-      {confirmQuery&&<ConfirmDialog confirmation={{title:'Confirm Execution',target:confirmQuery.sql,description:'Query ini mengubah data. Jalankan pada koneksi aktif?',action:async()=>{await executeQuery(confirmQuery.sql);}}} onClose={handleCancelExecute}/>}
+      {confirmQuery&&<ConfirmDialog confirmation={{title:'Confirm Execution',target:confirmQuery.sql,description:'This query modifies data. Execute on the active connection?',action:async()=>{await executeQuery(confirmQuery.sql);}}} onClose={handleCancelExecute}/>}
     </div>
   );
 }
@@ -1237,7 +1240,7 @@ function ConnectionTreeView({
                     : 'hover:bg-[var(--ui-hover)]'
                 }`}
               >
-                <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
+                <span className="text-[11px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                   {isConnExpanded ? '▼' : '▶'}
                 </span>
                 <AppIcon name="database" size={14} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
@@ -1287,7 +1290,7 @@ function ConnectionTreeView({
                           className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                         >
                           {!isDbAccessDenied && (
-                            <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
+                            <span className="text-[11px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                               {isDbExpanded ? '▼' : '▶'}
                             </span>
                           )}
@@ -1356,7 +1359,7 @@ function ConnectionTreeView({
                                     }}
                                     className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                                   >
-                                    <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
+                                    <span className="text-[11px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                                       {isTableExpanded ? '▼' : '▶'}
                                     </span>
                                     <AppIcon name="spreadsheet" size={13} className="flex-shrink-0 text-[var(--ui-text-muted)]" />
@@ -1364,7 +1367,7 @@ function ConnectionTreeView({
                                       {displayName}
                                     </span>
                                     {schemaName && (
-                                      <span className="ml-auto text-[10px] text-[var(--ui-text-muted)] shrink-0">
+                                      <span className="ml-auto text-[11px] text-[var(--ui-text-muted)] shrink-0">
                                         {schemaName}
                                       </span>
                                     )}
@@ -1395,12 +1398,12 @@ function ConnectionTreeView({
                                             {col.type}
                                           </span>
                                           {col.nullable && (
-                                            <span className="text-[var(--ui-text-muted)] text-[10px]">
+                                            <span className="text-[var(--ui-text-muted)] text-[11px]">
                                               NULL
                                             </span>
                                           )}
                                           {!col.nullable && (
-                                            <span className="text-[var(--ui-warning-fg)] text-[10px]">
+                                            <span className="text-[var(--ui-warning-fg)] text-[11px]">
                                               NOT NULL
                                             </span>
                                           )}

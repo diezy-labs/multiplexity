@@ -278,9 +278,9 @@ export default function ConfluentPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-base font-semibold">Confluent Topics, Lag &amp; Schemas</h2>
-          <p className="text-xs text-[var(--ui-text-muted)]">Metadata Only — message payloads are never consumed.</p>
+          <Badge tone="neutral" iconName="trust">Metadata Only</Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {consoleUrl && (
@@ -301,11 +301,6 @@ export default function ConfluentPage() {
             {busy ? 'Loading…' : 'Load Metadata'}
           </Button>
         </div>
-      </div>
-
-      <div role="note" className="rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] px-3 py-2 text-xs flex items-center gap-2 text-[var(--ui-text-secondary)]">
-        <AppIcon name="trust" size={14} className="shrink-0" />
-        <span>Metadata Only — message payloads are never consumed. Inspect topics, partition counts, consumer group lag, and Schema Registry compatibility safely.</span>
       </div>
 
       {!connectors.length ? (
@@ -396,7 +391,12 @@ export default function ConfluentPage() {
                   {metadata.consumerGroups.length === 0 ? (
                     <EmptyState title="No consumer group lag entries" description="No consumer group lag metrics were returned." />
                   ) : (
-                    <div className="overflow-x-auto rounded-xl border border-[var(--ui-border)]">
+                    <div
+                      role="region"
+                      aria-label="Consumer group lag"
+                      tabIndex={0}
+                      className="overflow-x-auto rounded-xl border border-[var(--ui-border)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-ring)]"
+                    >
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]">
@@ -445,7 +445,12 @@ export default function ConfluentPage() {
                       }
                     />
                   ) : metadata.schemas.length > 0 ? (
-                    <div className="overflow-x-auto rounded-xl border border-[var(--ui-border)]">
+                    <div
+                      role="region"
+                      aria-label="Schema Registry subjects"
+                      tabIndex={0}
+                      className="overflow-x-auto rounded-xl border border-[var(--ui-border)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-ring)]"
+                    >
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-[var(--ui-border)] bg-[var(--ui-surface-elevated)]">

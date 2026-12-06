@@ -126,10 +126,10 @@ export default function TerminalPanel({
                 <div className="flex items-center justify-between px-2.5 py-1 bg-[#141416] border-b border-[#27272a] text-xs text-[#d4d4d8] shrink-0 select-none">
                   <div className="flex items-center gap-2 truncate">
                     <span
-                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold ${
                         isLeftActive
-                          ? 'bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)] border border-[var(--ui-info-border)]'
-                          : 'bg-[var(--ui-success-bg)] text-[var(--ui-success-fg)] border border-[var(--ui-success-border)]'
+                          ? 'bg-[var(--ui-info-soft)] text-[var(--ui-info-fg)] border border-[color-mix(in_srgb,var(--ui-info)_35%,transparent)]'
+                          : 'bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] border border-[color-mix(in_srgb,var(--ui-success)_35%,transparent)]'
                       }`}
                     >
                       {isLeftActive ? 'Pane 1 (Left)' : 'Pane 2 (Right)'}
