@@ -49,36 +49,36 @@ erDiagram
 
 | Table | PK & Scoping | Encrypted / Sensitive Fields | Constraints / Invariants | Source Reference |
 | :--- | :--- | :--- | :--- | :--- |
-| `users` | `id`, `username UNIQUE` | `password_hash` (bcrypt cost 12) | `auth_version` added via migration (`0`) | [`schema.sql`](../../rust/app/src/schema.sql#L24-L30), [`store.rs`](../../rust/app/src/store.rs#L57) |
-| `rust_sessions` | `token_hash` (SHA-256), `user_id` FK | Session token never stored in plaintext | `expires`, `INDEX rust_session_expiry(expires)` | [`store.rs`](../../rust/app/src/store.rs#L94) |
-| `snippets` | `id`, `user_id` | `ciphertext`, `iv`, `auth_tag` (AES-256-GCM) | `kind IN ('credential','path','script')` | [`schema.sql`](../../rust/app/src/schema.sql#L2-L11) |
-| `ui_preferences` | `(user_id, scope)` | `value` JSON | `core.rs` allowlists known scopes (`vm-cards`, `service-cards:*`, `infra-nav`) | [`schema.sql`](../../rust/app/src/schema.sql#L17-L22), [`core.rs`](../../rust/app/src/core.rs) |
-| `artifact_versions` | `id`, `user_id` | `content`, `hash` | `INDEX (user_id, name, created_at)` | [`schema.sql`](../../rust/app/src/schema.sql#L113-L121) |
-| `ai_side_chats` | `parent_id` PK, unique `child_id`, `user_id` | `excerpt` redacted before storage | One child per parent. Both IDs reference `ai_conversations` with `ON DELETE CASCADE`. The parent deletion handler also deletes the child and both transcripts in one transaction. | [SQLite schema](../../rust/app/src/schema.sql#L107-L112), [create and ownership checks](../../rust/app/src/ai/side_chat.rs), [parent deletion handler](../../rust/app/src/ai.rs#L793) |
+| `users` | `id`, `username UNIQUE` | `password_hash` (bcrypt cost 12) | `auth_version` added via migration (`0`) | [`schema.sql`](../../rust/app/src/schema.sql), [`store.rs`](../../rust/app/src/store.rs) |
+| `rust_sessions` | `token_hash` (SHA-256), `user_id` FK | Session token never stored in plaintext | `expires`, `INDEX rust_session_expiry(expires)` | [`store.rs`](../../rust/app/src/store.rs) |
+| `snippets` | `id`, `user_id` | `ciphertext`, `iv`, `auth_tag` (AES-256-GCM) | `kind IN ('credential','path','script')` | [`schema.sql`](../../rust/app/src/schema.sql) |
+| `ui_preferences` | `(user_id, scope)` | `value` JSON | `core.rs` allowlists known scopes (`vm-cards`, `service-cards:*`, `infra-nav`) | [`schema.sql`](../../rust/app/src/schema.sql), [`core.rs`](../../rust/app/src/core.rs) |
+| `artifact_versions` | `id`, `user_id` | `content`, `hash` | `INDEX (user_id, name, created_at)` | [`schema.sql`](../../rust/app/src/schema.sql) |
+| `ai_side_chats` | `parent_id` PK, unique `child_id`, `user_id` | `excerpt` redacted before storage | One child per parent. Both IDs reference `ai_conversations` with `ON DELETE CASCADE`. The parent deletion handler also deletes the child and both transcripts in one transaction. | [SQLite schema](../../rust/app/src/schema.sql), [create and ownership checks](../../rust/app/src/ai/side_chat.rs), [parent deletion handler](../../rust/app/src/ai.rs) |
 
 ### B. Infrastructure & Connections
 
 | Table | PK & Scoping | Encrypted / Sensitive Fields | Constraints / Notes | Source Reference |
 | :--- | :--- | :--- | :--- | :--- |
-| `vms` | `id`, `user_id` (migrated) | `encrypted_password`, `private_key_encrypted`, `passphrase_encrypted` (+ IV/tag) | `auth_type` default `'password'`; `environment TEXT NOT NULL DEFAULT ''` is the policy source for the prod guard (empty = blocked, label is advisory, changes logged as `env_relabel`); TOFU SHA-256 host keys stored in separate file/table flow | [`schema.sql`](../../rust/app/src/schema.sql#L33-L44), [`store.rs`](../../rust/app/src/store.rs#L60-L67) |
-| `database_connections` | `id`, `user_id` (migrated) | `encrypted_password` (+ IV/tag) | `db_type IN ('mysql','postgresql','mariadb')`, `ssl_mode` migrated; `read_only INTEGER NOT NULL DEFAULT 1` (existing rows migrate read-only) and `environment TEXT NOT NULL DEFAULT ''`; writes need `read_only=0` and a non-prod environment | [`schema.sql`](../../rust/app/src/schema.sql#L141-L154), [`store.rs`](../../rust/app/src/store.rs#L69-L73) |
-| `query_history` | `id`, `connection_id` FK | `query_text` (redacted before insert) | `status IN ('success','error')`, `INDEX idx_query_history_connection(connection_id, executed_at DESC)` | [`schema.sql`](../../rust/app/src/schema.sql#L157-L171) |
-| `openshift_clusters` | `id`, `user_id` | `token_encrypted` (+ IV/tag), `ca_pem` | `auth_type IN ('oauth_password','token')`, `insecure_tls` default `1` in legacy DDL (API defaults `false`); `environment TEXT NOT NULL DEFAULT ''` (empty = mutations and pod exec blocked) | [`schema.sql`](../../rust/app/src/schema.sql#L184-L202), [`store.rs`](../../rust/app/src/store.rs#L74) |
-| `kong_connections` | `user_id` PK | `token_encrypted` (+ IV/tag) | One record per user; `environment TEXT NOT NULL DEFAULT ''` (empty = mutations blocked) | [`schema.sql`](../../rust/app/src/schema.sql#L75-L81) |
+| `vms` | `id`, `user_id` (migrated) | `encrypted_password`, `private_key_encrypted`, `passphrase_encrypted` (+ IV/tag) | `auth_type` default `'password'`; `environment TEXT NOT NULL DEFAULT ''` is the policy source for the prod guard (empty = blocked, label is advisory, changes logged as `env_relabel`); TOFU SHA-256 host keys stored in separate file/table flow | [`schema.sql`](../../rust/app/src/schema.sql), [`store.rs`](../../rust/app/src/store.rs) |
+| `database_connections` | `id`, `user_id` (migrated) | `encrypted_password` (+ IV/tag) | `db_type IN ('mysql','postgresql','mariadb')`, `ssl_mode` migrated; `read_only INTEGER NOT NULL DEFAULT 1` (existing rows migrate read-only) and `environment TEXT NOT NULL DEFAULT ''`; writes need `read_only=0` and a non-prod environment | [`schema.sql`](../../rust/app/src/schema.sql), [`store.rs`](../../rust/app/src/store.rs) |
+| `query_history` | `id`, `connection_id` FK | `query_text` (redacted before insert) | `status IN ('success','error')`, `INDEX idx_query_history_connection(connection_id, executed_at DESC)` | [`schema.sql`](../../rust/app/src/schema.sql) |
+| `openshift_clusters` | `id`, `user_id` | `token_encrypted` (+ IV/tag), `ca_pem` | `auth_type IN ('oauth_password','token')`, `insecure_tls` default `1` in legacy DDL (API defaults `false`); `environment TEXT NOT NULL DEFAULT ''` (empty = mutations and pod exec blocked) | [`schema.sql`](../../rust/app/src/schema.sql), [`store.rs`](../../rust/app/src/store.rs) |
+| `kong_connections` | `user_id` PK | `token_encrypted` (+ IV/tag) | One record per user; `environment TEXT NOT NULL DEFAULT ''` (empty = mutations blocked) | [`schema.sql`](../../rust/app/src/schema.sql) |
 
 ### C. Pilot Investigation, Policy, MCP & Work Board
 
 | Table | PK & Scoping | Constraints & Indexes | Runtime Notes | Source Reference |
 | :--- | :--- | :--- | :--- | :--- |
-| `evidence_cases` | `id`, `user_id` | `INDEX (user_id, updated_at DESC)` | Complete | [`store.rs`](../../rust/app/src/store.rs#L96-L109) |
-| `evidence_items` | `id`, `case_id` FK, `user_id` | `source_type IN ('openshift_log','sarif','ci_run','note')`, `INDEX (case_id, user_id, created_at DESC)` | Content, source fields, and structured metadata are redacted before new writes. Reads filter previously stored text using the account’s current policy. Checkmarx and SARIF use canonical dedup keys. | [`store.rs`](../../rust/app/src/store.rs#L110-L126) |
-| `pilot_connectors` | `id`, `user_id` | `kind IN ('bamboo','sonarqube','jira','bitbucket','ghes','checkmarx','confluent')`, `ghes_ca_pem` | `config_json` holds connector edition and optional endpoint metadata. | [`store.rs`](../../rust/app/src/store.rs#L127-L144) |
-| `mcp_servers` | `id`, `user_id` | `transport IN ('stdio','http')`, `ca_pem`, `tools_json` | HTTP is the default. Local stdio requires explicit enablement and an allowlisted executable. Tool calls require a unique read-only declaration. | [`store.rs`](../../rust/app/src/store.rs#L153-L168) |
-| `user_policies` | `user_id` PK | `allowed_nonprod_envs`, `custom_redaction_patterns`, `max_ai_payload_chars`, `allowed_test_commands` | `allowed_repo_roots` optionally restricts Git checkouts. | [`store.rs`](../../rust/app/src/store.rs#L145-L152) |
-| `jira_drafts` | `id`, `case_id` FK, `user_id` | `idempotency_key`, `status`, `issue_key` | Complete | [`store.rs`](../../rust/app/src/store.rs#L169-L182) |
-| `operation_receipts` | `id`, `user_id` | `status IN ('success','denied','timeout','unknown')`, `INDEX (user_id, created_at DESC)` | `cluster_label` = stored target label, `namespace_name` = real namespace only, `environment` = stored env; `action_type` also covers `ocp_exec`, `db_write`, `db_query`, `mcp_call`, `env_relabel`. Add index on `(user_id, environment, status, created_at DESC)` if activity volume grows | [`store.rs`](../../rust/app/src/store.rs#L183-L200) |
+| `evidence_cases` | `id`, `user_id` | `INDEX (user_id, updated_at DESC)` | Complete | [`store.rs`](../../rust/app/src/store.rs) |
+| `evidence_items` | `id`, `case_id` FK, `user_id` | `source_type IN ('openshift_log','sarif','ci_run','note')`, `INDEX (case_id, user_id, created_at DESC)` | Content, source fields, and structured metadata are redacted before new writes. Reads filter previously stored text using the account’s current policy. Checkmarx and SARIF use canonical dedup keys. | [`store.rs`](../../rust/app/src/store.rs) |
+| `pilot_connectors` | `id`, `user_id` | `kind IN ('bamboo','sonarqube','jira','bitbucket','ghes','checkmarx','confluent')`, `ghes_ca_pem` | `config_json` holds connector edition and optional endpoint metadata. | [`store.rs`](../../rust/app/src/store.rs) |
+| `mcp_servers` | `id`, `user_id` | `transport IN ('stdio','http')`, `ca_pem`, `tools_json` | HTTP is the default. Local stdio requires explicit enablement and an allowlisted executable. Tool calls require a unique read-only declaration. | [`store.rs`](../../rust/app/src/store.rs) |
+| `user_policies` | `user_id` PK | `allowed_nonprod_envs`, `custom_redaction_patterns`, `max_ai_payload_chars`, `allowed_test_commands` | `allowed_repo_roots` optionally restricts Git checkouts. | [`store.rs`](../../rust/app/src/store.rs) |
+| `jira_drafts` | `id`, `case_id` FK, `user_id` | `idempotency_key`, `status`, `issue_key` | Complete | [`store.rs`](../../rust/app/src/store.rs) |
+| `operation_receipts` | `id`, `user_id` | `status IN ('success','denied','timeout','unknown')`, `INDEX (user_id, created_at DESC)` | `cluster_label` = stored target label, `namespace_name` = real namespace only, `environment` = stored env; `action_type` also covers `ocp_exec`, `db_write`, `db_query`, `mcp_call`, `env_relabel`. Add index on `(user_id, environment, status, created_at DESC)` if activity volume grows | [`store.rs`](../../rust/app/src/store.rs) |
 | `ai_provider_profiles`, `board_roles`, `boards`, `board_stages`, `board_cards`, `board_card_runs` | `user_id` scoped | `UNIQUE(board_id, issue_key)`, `priority IN ('low','medium','high','urgent')`, run `status` CHECK constraint | Complete in `store.rs` | [`store.rs`](../../rust/app/src/store.rs) |
-| `ai_connections_v2` and `ai_settings_v2` | `(user_id, provider)` and `user_id` respectively | Runtime reads are account-scoped. | Legacy rows are copied only for a workspace with one account. | [Migration and schema](../../rust/app/src/store.rs#L288) |
+| `ai_connections_v2` and `ai_settings_v2` | `(user_id, provider)` and `user_id` respectively | Runtime reads are account-scoped. | Legacy rows are copied only for a workspace with one account. | [Migration and schema](../../rust/app/src/store.rs) |
 
 ---
 
@@ -94,4 +94,4 @@ The store creates `ai_connections_v2` and `ai_settings_v2`. A workspace with exa
 
 ### PostgreSQL non-public schema introspection (`BE-TECH-06`)
 
-[Table and column lookup](../../rust/app/src/databases.rs#L920) supports explicit schema filtering and returns the table's schema. A column lookup with an unqualified table and no schema parameter defaults to `public`.
+[Table and column lookup](../../rust/app/src/databases.rs) supports explicit schema filtering and returns the table's schema. A column lookup with an unqualified table and no schema parameter defaults to `public`.

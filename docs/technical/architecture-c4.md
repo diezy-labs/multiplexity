@@ -131,30 +131,56 @@ sequenceDiagram
 
 ### B. Controlled Infrastructure Mutation & Human-in-the-Loop Policy Gate
 
+All remote mutations go through one two-step contract in [`pilot/ops.rs`](../../rust/app/src/pilot/ops.rs): preview, then execute with the single-use `previewToken`. The old direct routes were removed. `POST/PATCH/DELETE /api/konga` and `POST /api/openshift` now answer 405 (only `GET`/`PUT` on `/api/konga` and `GET`/`PUT`/`DELETE` on `/api/openshift` remain, for connection settings). The VM git pull route is gone too; it is the `vm_git_pull` op type.
+
 ```mermaid
 sequenceDiagram
     autonumber
     actor Op as Developer / SRE
-    participant UI as Openshift / Konga / Services / Investigate
+    participant UI as Openshift / Konga / ServicesModal / FileEditorModal / Investigate
     participant Dialog as OpsPreviewDialog.tsx
     participant Ops as pilot/ops.rs + policies.rs
     participant Ext as Target Cluster / Kong / VM
     participant DB as SQLite (operation_receipts)
 
-    Op->>UI: Click Restart / ConfigMap Save / Kong Mutate / Service Action
-    UI->>Ops: POST /api/ops/preview (or /api/cases/{id}/restart/preview)
-    Ops->>Ops: is_env_allowed(user_id, env)
-    Ops-->>Dialog: Plan + env badge + policyAllowed (false for prod/prd/live)
-    alt Environment blocked (prod/unknown)
-        Dialog-->>Op: Policy Blocked banner + disabled Execute button
-    else Non-production allowed & confirmed
-        Op->>Dialog: Click Confirm Execute
-        Dialog->>Ops: POST /api/ops/execute (or /restart/execute)
-        Ops->>Ext: Real execution (ignoring client simulatedOutcome)
-        Ops->>DB: INSERT operation_receipts (success | denied | timeout | unknown)
-        Ops-->>Dialog: Sanitized receipt + link to /activity
+    Op->>UI: Restart / ConfigMap save / Kong mutate / service action / save file / git pull
+    UI->>Ops: POST /api/ops/preview {opType, target, vmId or clusterId, ...}<br/>(Investigate: POST /api/cases/{id}/restart/preview with clusterId)
+    Ops->>Ops: Read environment from the stored row (never from the client)
+    alt Empty clusterId or vmId
+        Ops-->>UI: 400 "<field> is required"
+    else Environment empty, prod-like or not in the allowed list
+        Ops-->>UI: 403 {error, reason} (no preview, no receipt)
+        UI-->>Op: Show reason. Empty env: "Set Environment on the target"
+    else Environment allowed
+        Ops->>Ops: Store token for (user, opType, target, env, SHA-256 of request), TTL 300 s
+        Ops-->>Dialog: previewToken + preview (environment, isProd=false, policyAllowed=true, impact)
+        Op->>Dialog: Confirm Execute
+        Dialog->>Ops: POST /api/ops/execute (or /restart/execute) + previewToken
+        alt Environment denied again at execute time
+            Ops->>DB: INSERT receipt status=denied
+            Ops-->>Dialog: 403 {error, reason, status:"denied", receiptId}
+        else Token missing, expired, reused, or request changed
+            Ops-->>Dialog: 403 "A valid preview is required before execute." (no receipt)
+        else Token valid (consumed, single use)
+            Ops->>Ext: Real execution (client simulatedOutcome is ignored)
+            Ops->>DB: INSERT receipt success | denied | timeout | unknown
+            Ops-->>Dialog: {receipt, result, success}
+        end
     end
 ```
+
+Request-hash binding (`ops_request_hash`, `request_hash` in `ops.rs`): the token is bound to opType, target, vmId, clusterId, namespace, kind, method (uppercased; `kong_mutate` defaults to `PATCH`) and the key-sorted `payload`. Labels, summary and diff text are not part of the hash. Changing any bound field after the preview makes execute fail. The restart flow hashes caseId, clusterId, namespace, workload and kind.
+
+Op types accepted by `/api/ops/*` (`OPS_TYPES`): `vm_service`, `vm_config`, `vm_git_pull`, `kong_mutate`, `ocp_rollout`, `ocp_configmap`. The restart preview and execute routes use the receipt type `rollout-restart`.
+
+Two guarded paths do not use a preview token:
+
+| Path | Guard | Receipt |
+| :--- | :--- | :--- |
+| Pod exec (Socket.IO, `integrations.rs`) | Same `env_denial` check on the cluster row when the session opens. The denial reason goes to the terminal. | `ocp_exec`: one `denied` receipt per refused open, one `success` receipt per opened session. Commands typed inside the session are not recorded. |
+| Environment label change on a VM, cluster or Kong row (`log_env_change`) | None. The label is advisory because the same user can edit it. | `env_relabel` receipt with the old and new value. |
+
+Other receipt types written outside this sequence: `db_write` and denied `db_query` ([database design](database-design.md)), and `mcp_call` (read-only marker).
 
 ---
 

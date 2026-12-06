@@ -18,15 +18,21 @@
     - **Given** `dist/client` is built and Rust server binary is compiled, **When** running `npm run rust:browser:test`, **Then** headless Chromium tests complete end-to-end with `EXIT=0` and zero console/page errors.
   - **DoD:** `npm run rust:browser:test` & `npm run web:test` execute cleanly on Windows without requiring Electron.
 
-- [x] **`QA-TECH-02` `[P1]` Add Automated Visual & WCAG 2.2 AA Accessibility Gate (`@axe-core/playwright`)**
+- [ ] **`QA-TECH-02` `[P1]` Add Automated Visual & WCAG 2.2 AA Accessibility Gate (`axe-core` + `playwright-core`)**
   - **Dependencies:** `QA-TECH-01`, `DES-TECH-04`
   - **Target Files:** New `tests/rust/a11y-smoke.cjs` (or integrated into Playwright browser runner), [`package.json`](../../package.json)
   - **Technical Scope:**
-    - Run `@axe-core/playwright` across all primary & Library routes (`/login`, `/`, `/investigate`, `/chat`, `/workspace`, `/library`, the MCP runner dialog, the populated `/code-review` demo, `/board`, `/activity`, `/databases`, `/konga`, `/openshift`, `/confluent`, `/settings`) at three viewports (`375x812`, `768x1024`, `1440x960`) in both **Light** and **Dark** themes.
+    - Run `axe-core` through `playwright-core` (`resolveAxeAnalyzer` in `tests/rust/browser-lib.cjs`; there is no `@axe-core/playwright` dependency) across all primary & Library routes (`/login`, `/`, `/investigate`, `/chat`, `/workspace`, `/library`, the MCP runner dialog, the populated `/code-review` demo, `/board`, `/activity`, `/databases`, `/konga`, `/openshift`, `/confluent`, `/settings`) at three viewports (`375x812`, `768x1024`, `1440x960`) in both **Light** and **Dark** themes.
     - Verify keyboard-only navigation (sidebar groups, modal focus trap/restore, composer popovers) and check zero horizontal page overflow (`document.documentElement.scrollWidth <= window.innerWidth`).
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** the Playwright suite scans all routes at `375px`, `768px`, and `1440px`, **When** evaluated by axe-core, **Then** `0` `critical` or `serious` WCAG 2.2 AA violations are reported.
   - **DoD:** A11y gate script outputs JSON summary in `.test-artifacts/` and fails `npm run web:test` on any `critical`/`serious` regression.
+  - **Status (checked on `main` @ `423abd5`):**
+    - Done: axe scan of `/login` plus 14 routes at 3 viewports in light and dark (90 scans, 0 critical, 0 serious, 0 overflow) with a JSON summary at `.test-artifacts/a11y-summary.json`.
+    - Done: keyboard checks in `tests/rust/a11y-smoke.cjs`. Sidebar Tab order, composer focus, and for `Dialog` (Add provider), `ConfirmDialog` (Delete snippet) and the Conversations popup: 14 Tab and 14 Shift+Tab presses never reach page content outside the dialog, and closing with the keyboard returns focus to the opener.
+    - **Open:** `ConfirmDialog` Cancel by keyboard leaves focus on `body` instead of the Delete button. The check is recorded as `knownIssue` in the summary and does not fail the gate. Fix the focus restore in `src/components/ConfirmDialog.tsx` / `Dialog.tsx`, then remove the `knownIssue` flag and tick this box.
+    - **Open:** no CI workflow exists (the repo has no `.github/`). "Fails `npm run web:test`" holds only on a developer machine. Add a CI job that runs `npm run web:test`.
+    - Running it needs a built Rust server (`MULTIPLEXITY_SMOKE_SERVER` or `rust/target/debug/multiplexity-server`) and Chrome, Edge or Playwright Chromium (`PLAYWRIGHT_CHANNEL=chrome`).
 
 ---
 
@@ -93,3 +99,7 @@ Status: **Pending staging execution**. Record the candidate commit, Windows rele
   - **Acceptance Criteria (Given / When / Then)** — **Given** a streaming Chat and an unsent draft, **When** the workspace layout changes, **Then** the stream and draft remain usable and the correct tool stays selected. Given a failed tool request, the launcher and Chat remain usable.
   - **DoD** — Record light/dark and compact browser evidence, pass existing Chat/Codex checks and add scoped integration tests for every newly enabled backend tool.
   - **Evidence** — The focused crosscheck passed 15 frontend tests and 69 Rust tests. [Cross-phase verification](chat-workspace-tabs.md#10-cross-phase-verification) records the full suite, browser fixtures, accessibility results, and outstanding live checks.
+
+## Open-task check (`main` @ `423abd5`)
+
+Every unchecked box under `docs/technical/` was reviewed and none is already done. `QA-TECH-02` (reopened above), `QA-TECH-05` (needs a Windows release build and `npm run desktop:smoke`, which no automated run here covers), `QA-TECH-06` (needs the staging tenant), the Agent Chat "Live check" in [agent-chat-panel.md](agent-chat-panel.md), and the two live checks in [chat-workspace-tabs.md](chat-workspace-tabs.md#10-cross-phase-verification) stay open.

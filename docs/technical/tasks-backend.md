@@ -10,7 +10,7 @@
 
 - [x] **`BE-TECH-01` `[P0]` Migrate `ai_connections` & `ai_settings` to Per-User (`user_id`) Scoping**
   - **Dependencies:** ADR-004 ([`database-design.md`](database-design.md#migration-1--ai_connections-user-isolation-be-tech-01))
-  - **Target Files:** [`rust/app/src/schema.sql`](../../rust/app/src/schema.sql#L64-L72), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/ai/settings.rs`](../../rust/app/src/ai/settings.rs), [`rust/app/src/ai.rs`](../../rust/app/src/ai.rs), [`rust/app/src/ai/tests.rs`](../../rust/app/src/ai/tests.rs)
+  - **Target Files:** [`rust/app/src/schema.sql`](../../rust/app/src/schema.sql), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/ai/settings.rs`](../../rust/app/src/ai/settings.rs), [`rust/app/src/ai.rs`](../../rust/app/src/ai.rs), [`rust/app/src/ai/tests.rs`](../../rust/app/src/ai/tests.rs)
   - **Technical Scope:**
     - Perform expand-and-contract migration creating `ai_connections_v2(user_id, provider, ...)` with `PRIMARY KEY (user_id, provider)` and backfilling existing global keys/configs safely without breaking single-user installations.
     - Pass `&user.id` into `settings::connection(state, &user_id, provider)`, `settings::list(state, &user_id)`, `save_settings`, `toggle_settings`, `delete_settings`, `probe_settings`, and `connect`.
@@ -21,10 +21,10 @@
 
 - [x] **`BE-TECH-02` `[P0]` Enforce `redact_for_user` Across Evidence/CI/Jira Persistence + Pre-Connect DNS SSRF Guard**
   - **Dependencies:** None (immediate security hardening)
-  - **Target Files:** [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs#L165), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L87), [`rust/app/src/integrations.rs`](../../rust/app/src/integrations.rs#L51)
+  - **Target Files:** [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs), [`rust/app/src/integrations.rs`](../../rust/app/src/integrations.rs)
   - **Technical Scope:**
     - Apply account-specific redaction to evidence content, source fields, and structured metadata before writing it. Filter older text values when reading a case.
-    - Replace bare `redact(...)` calls in `cases::add_evidence` (`cases.rs:165`), `connectors::fetch_ci_run` (`connectors.rs:588`), and `connectors::save_jira_draft` (`connectors.rs:705`) with `crate::pilot::policies::redact_for_user(&state, &user.id, ...)`.
+    - Replace bare `redact(...)` calls in `cases::add_evidence`, `connectors::fetch_ci_run`, and `connectors::save_jira_draft` with `crate::pilot::policies::redact_for_user(&state, &user.id, ...)`.
     - Enhance outbound SSRF validation for connector & MCP probes (`resolve` / connect guard) to reject hostnames resolving to link-local (`169.254.0.0/16`, `fe80::/10`), CGNAT/metadata (`100.64.0.0/10`), and unspecified (`0.0.0.0`, `::`) IPs while respecting explicit internal host policy for office MCP/HTTP instances.
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** a user saves custom regex `CORP-[0-9]{4}` in `user_policies`, **When** they save a pod log or Bamboo/Sonar log into `Evidence Case` or draft a Jira body, **Then** matching strings are persisted as `[REDACTED]`.
@@ -37,7 +37,7 @@
 
 - [x] **`BE-TECH-03` `[P1]` Checkmarx Editions (`cxone` / `cxsast` / `sca`), Structured Findings, Lockfile Matching & SARIF Dedup (`#22`)**
   - **Dependencies:** `BE-TECH-02`
-  - **Target Files:** [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L329), [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
+  - **Target Files:** [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs), [`rust/app/src/pilot/cases.rs`](../../rust/app/src/pilot/cases.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
   - **Technical Scope:**
     - Add `config_json` to `pilot_connectors` to store Checkmarx `edition` (`cxone` | `cxsast` | `sca`), optional `projectId`, `iamTokenUrl`, and `authFlow` (`bearer` | `oauth_client` calling `{IAM_Base_URL}/auth/realms/{tenant}/protocol/openid-connect/token` with credentials scrubbed).
     - Update `test_connector` & `fetch_ci_run` (`checkmarx`) to probe & fetch read-only results per edition (`GET /api/scans`, `GET /api/results/?scan-id=...&limit=100&offset=0`, `GET /api/sast-results`, or bounded `POST /api/sca/export/requests` + status poll + download) with bounded pagination (<= 100 findings, `body_limited` <= 2 MB) without triggering `POST /api/scans`.
@@ -50,7 +50,7 @@
 
 - [x] **`BE-TECH-04` `[P1]` Confluent Consumer Lag Summary, Schema Registry Subjects & Config Split (`#23`)**
   - **Dependencies:** `BE-TECH-02`
-  - **Target Files:** [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L609-L645), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
+  - **Target Files:** [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs), [`rust/app/src/store.rs`](../../rust/app/src/store.rs), [`rust/app/src/pilot/tests.rs`](../../rust/app/src/pilot/tests.rs)
   - **Technical Scope:**
     - Parse `config_json` for `confluent`: `mode` (`cloud` | `platform`), `clusterId`, `schemaRegistryUrl` (validated with `valid_url`), and optional `consoleUrl`.
     - Extend `GET /api/connectors/{id}/confluent-metadata` (read-only metadata only; zero record consumption endpoints) to return:
@@ -64,17 +64,17 @@
 
 - [x] **`BE-TECH-05` `[P1]` Unified Jira Issue/JQL Read & Bitbucket/GHES Investigation Intake (`#21`)**
   - **Dependencies:** `BE-TECH-02`
-  - **Target Files:** [`rust/app/src/pilot/mod.rs`](../../rust/app/src/pilot/mod.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs#L510-L590), [`rust/app/src/scm/mod.rs`](../../rust/app/src/scm/mod.rs)
+  - **Target Files:** [`rust/app/src/pilot/mod.rs`](../../rust/app/src/pilot/mod.rs), [`rust/app/src/pilot/connectors.rs`](../../rust/app/src/pilot/connectors.rs), [`rust/app/src/scm/mod.rs`](../../rust/app/src/scm/mod.rs)
   - **Technical Scope:**
     - Add read-only Jira intake in `connectors::fetch_ci_run` (or dedicated `GET /api/connectors/{id}/jira/issue/{key}` & `POST /api/connectors/{id}/jira/search`) supporting `/rest/api/2/issue/{key}` and bounded JQL search (`maxResults <= 20`, fields allowlisted: `summary`, `status`, `assignee`, `priority`, `updated`).
-    - Upgrade `bitbucket` and `ghes` handling inside `connectors::fetch_ci_run` (`connectors.rs:540-585`) from raw JSON text slice to structured PR/commit/branch summaries with `redact_for_user` + `scm::probe` consistency.
+    - Upgrade `bitbucket` and `ghes` handling inside `connectors::fetch_ci_run` from raw JSON text slice to structured PR/commit/branch summaries with `redact_for_user` + `scm::probe` consistency.
   - **Acceptance Criteria (Given / When / Then):**
     - **Given** a Jira DC connector (`authType: "bearer"` or `"basic"`), **When** fetching issue `PAY-412`, **Then** `Evidence Item` stores summary, status, assignee, issue URL, and redacted excerpt (no raw token leakage).
   - **DoD:** Regression tests in `pilot/tests.rs` pass for Jira issue fetch, Bitbucket PR intake, and GHES PR intake.
 
 - [x] **`BE-TECH-06` `[P2]` Fix PostgreSQL Multi-Schema Introspection (`databases.rs`)**
   - **Dependencies:** None
-  - **Target Files:** [`rust/app/src/databases.rs`](../../rust/app/src/databases.rs#L585-L700), [`rust/app/src/tests.rs`](../../rust/app/src/tests.rs)
+  - **Target Files:** [`rust/app/src/databases.rs`](../../rust/app/src/databases.rs), [`rust/app/src/tests.rs`](../../rust/app/src/tests.rs)
   - **Technical Scope:**
     - Replace hardcoded `table_schema = 'public'` in PostgreSQL table & column queries with `table_schema NOT IN ('pg_catalog', 'information_schema')` and return `{ schema, name }` (plus optional `?schema=...` filter) so non-`public` schemas appear accurately in DB explorer & autocomplete.
     - Keep `single_statement` guard, `1000`-row cap, `BEGIN READ ONLY` enforcement when `readOnly: true`, and `redact()` on `query_history`.
@@ -84,7 +84,7 @@
 
 - [x] **`BE-TECH-07` `[P2]` MCP `2025-11-25` Cursor/isError Compliance, `allowed_repo_roots` Policy & Guarded `stdio` Decision Gate (`#20`, `#24`)**
   - **Dependencies:** ADR-001, `BE-TECH-02`
-  - **Target Files:** [`rust/app/src/pilot/policies.rs`](../../rust/app/src/pilot/policies.rs), [`rust/app/src/pilot/git_apply.rs`](../../rust/app/src/pilot/git_apply.rs), [`rust/app/src/pilot/mcp.rs`](../../rust/app/src/pilot/mcp.rs#L172)
+  - **Target Files:** [`rust/app/src/pilot/policies.rs`](../../rust/app/src/pilot/policies.rs), [`rust/app/src/pilot/git_apply.rs`](../../rust/app/src/pilot/git_apply.rs), [`rust/app/src/pilot/mcp.rs`](../../rust/app/src/pilot/mcp.rs)
   - **Technical Scope:**
     - Support `params.cursor` / `result.nextCursor` pagination (capped at `10` pages / `200` tools) inside `probe_mcp` (`tools/list`), and parse `result.isError` + `result.content[]` + `result.structuredContent` cleanly in `call_mcp_tool` per MCP `2025-11-25`.
     - Add optional `allowedRepoRoots: string[]` in `user_policies`: when non-empty, `validate_repo_root` and `board` reject any checkout path outside the user's configured workspace roots.
