@@ -65,7 +65,7 @@ Per [`docs/product/local-first-roadmap.md`](https://github.com/diezy-labs/multip
 
 ## Chat agent runtime pilot
 
-The pilot follows **05 · Chat & Composer**, **15 · Chat Popovers & Project** in [the canonical FigCraft file](multiplexity-pages-complete.figcraft), and **05 Tool Switching in Composer** in [the redesign](multiplexity-uiux-redesign.figcraft). The floating context bar, provider popover, message column, and Summary drawer keep their existing placement. Activity cards reuse the existing surface, border, muted text, warning, and brand tokens. There are no new palette values or binary FigCraft edits.
+The pilot follows **05 · Chat & Composer** and **15 · Chat Popovers & Project** in [the canonical FigCraft file](multiplexity-pages-complete.figcraft). The Chat and Codex App Server tabs use the existing message column and composer. Activity cards reuse the existing surface, border, muted text, warning, and brand tokens.
 
 | Area | Implemented change |
 | --- | --- |
@@ -86,4 +86,4 @@ Protocol references: [Codex App Server](https://learn.chatgpt.com/docs/app-serve
 
 ## Agent Chat panel
 
-Open [the Agent Chat panel FigCraft file](multiplexity-agent-chat-panel.figcraft) for the default Chat tab, Codex readiness states, and the compact active conversation. The new file uses the existing Multiplexity palette. See the [technical phases and acceptance criteria](../technical/agent-chat-panel.md).
+Open **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). Below the original Chat reference are four editable frames for the default Chat tab, Codex ready, Codex sign-in required, and an active Codex conversation at 1024 px. See the [design task](tasks-design.md#agent-chat-panel) and the [technical phases and acceptance criteria](../technical/agent-chat-panel.md).

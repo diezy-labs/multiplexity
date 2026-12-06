@@ -21,6 +21,7 @@
 - **[`tasks-backend.md`](tasks-backend.md)** — Backend tasks (`BE-TECH-01`..`07`).
 - **[`tasks-frontend.md`](tasks-frontend.md)** — Frontend tasks (`FE-TECH-01`..`06`).
 - **[`tasks-qa.md`](tasks-qa.md)** — QA tasks (`QA-TECH-01`..`06`).
+- **[`agent-chat-panel.md`](agent-chat-panel.md)** — Chat and Codex panel delivery phases, runtime binding, acceptance criteria, and verification.
 
 ### Folder `docs/design/` (UI/UX & Figcraft Parity)
 - **[`../design/README.md`](../design/README.md)** — Design Token Architecture & 16-page Figcraft-to-Code Parity Matrix.

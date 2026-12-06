@@ -1,4 +1,10 @@
-# Agent Chat Panel
+# Agent Chat Panel — Design, API Contract & Delivery (`0.3.0`)
+
+> **Owner roles** — UI/UX, Frontend, Rust Backend, and QA.
+>
+> **Dependencies** — [Local runtime pilot](../design/README.md#chat-agent-runtime-pilot), [API contract](api-contract.md), and [database design](database-design.md).
+>
+> **Target files** — [Chat workspace](../../src/components/ChatWorkspace.tsx), [Codex panel](../../src/components/CodexChatPanel.tsx), and [Rust Chat handler](../../rust/app/src/ai.rs).
 
 ## Baseline and scope
 
@@ -10,9 +16,9 @@ References [Codex partner client architecture](https://openai.com/index/unlockin
 
 | Phase | Deliverable | Acceptance gate |
 | --- | --- | --- |
-| 1. Design | [Editable FigCraft file](../design/multiplexity-agent-chat-panel.figcraft) with Chat default, Codex ready, sign-in required, and an active conversation at 1024 px. | Open with FigCraft 0.19.0 and render the frames using the local CLI. Reuse existing canvas, surface, text, brand, success, and warning colors. |
+| 1. Design | Four editable frames on **05 · Chat & Composer** in [Multiplexity Complete Pages](../design/multiplexity-pages-complete.figcraft). | Given page 05 in FigCraft, when the designer inspects the layers below the original Chat reference, then Chat default, Codex ready, sign-in required, and active at 1024 px are available. |
 | 2. Contract | Separate Chat and Codex panels within the existing Chat page. Persist the runtime on each conversation and expose safe resume metadata. | Define admission checks, migration behavior, and the exact runtime selected before the first prompt. |
-| 3. Build and test | Implement tab navigation, readiness, resume entry point, and the provider-aware composer. Retain existing tool activity and source-sharing behavior. | Verify each readiness state, correct runtime selection in the outbound request, session isolation, and legacy conversation behavior. |
+| 3. Build and test | Implement tab navigation, readiness, resume entry point, and the provider-aware composer. Retain existing tool activity and source-sharing behavior. | Given the Chat and Codex panels, when the user opens Codex, then readiness is visible before their first prompt and native turns stay within the Codex conversation. Verify setup states, legacy history, and resume. |
 | 4. Verify | Browser comparison against FigCraft at 1440 and 1024 px, frontend checks, Rust checks, and reviewable branch. | Show a visible Codex panel before any prompt. Inspect screenshots and report the difference between offline fixtures and live provider verification. |
 
 ## Contract
@@ -31,7 +37,7 @@ The build uses the shipped sidebar widths, buttons, icons, and message actions. 
 
 ## Verification
 
-- FigCraft CLI 0.19.0 opened and rendered all four editable frames. The FigCraft archive passed its integrity check.
+- FigCraft CLI 0.19.0 opened and rendered page 05 with the four editable frames. The archive integrity check passed. All 16 pages and the original layers were preserved.
 - `npm run typecheck`, `npm run lint`, and `npm run build:web` passed. Vitest passed 434 tests across 38 files. Rust passed 66 tests, and `npm run rust:check` passed with warnings treated as errors.
 - The standard Rust browser smoke test passed. A separate Chrome run used the built frontend, Rust server, a disposable database, and a local Codex App Server protocol fixture. It exercised Chat as the default, the Codex tab before any prompt, sign-in gating, the first native turn alongside existing Chat history, streamed plan and approval events, and native resume after reload. The run checked for horizontal overflow and kept the composer visible at 1024 px. Axe reported zero serious or critical violations on the ready panel at 1440 px and the active conversation at 1024 px.
 - Browser verification used fixture credentials and provider responses. A live, signed-in Codex model turn remains to be verified.

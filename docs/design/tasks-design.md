@@ -67,3 +67,15 @@
   4. **Work Board Responsive Check ([`Board.tsx`](../../src/pages/Board.tsx)):** Confirm `768px` tablet Kanban column scroll container doesn't clip card action buttons or dropdown popovers.
 - **Acceptance Criteria (Given / When / Then):**
   - **Given** updated tokens & dialog specs are applied, **When** scanned by `@axe-core/playwright` (`QA-TECH-02`), **Then** `0` contrast or target-size critical/serious violations occur across `375px`, `768px`, and `1440px` viewports.
+
+---
+
+## Agent Chat panel
+
+### [x] `DES-TECH-05` `[P1]` — Design the Chat and Codex App Server tabs
+
+- **Owner Role** — Design (UI/UX).
+- **Target Page** — **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft).
+- **Technical Scope & Components** — Four editable frames beneath the original Chat reference. Use the existing palette and shell components. Show the workspace, read-only scope, and readiness before the first prompt.
+- **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file in FigCraft, **When** the designer selects page 05, **Then** the Layers panel lists Chat default, Codex ready, sign-in required, and active at 1024 px.
+- **DoD** — FigCraft CLI renders the updated page. The [technical phases and verification](../technical/agent-chat-panel.md) link to the canonical file.
