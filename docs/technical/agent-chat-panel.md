@@ -21,6 +21,12 @@ References [Codex partner client architecture](https://openai.com/index/unlockin
 | 3. Build and test | Implement tab navigation, readiness, resume entry point, and the provider-aware composer. Retain existing tool activity and source-sharing behavior. | Given the Chat and Codex panels, when the user opens Codex, then readiness is visible before their first prompt and native turns stay within the Codex conversation. Verify setup states, legacy history, and resume. |
 | 4. Verify | Browser comparison against FigCraft at 1440 and 1024 px, frontend checks, Rust checks, and reviewable branch. | Show a visible Codex panel before any prompt. Inspect screenshots and report the difference between offline fixtures and live provider verification. |
 
+- [X] **Design** — Four editable Agent Chat frames on page 05. [Design checklist](../design/tasks-design.md#agent-chat-panel)
+- [X] **Contract** — Runtime binding, readiness, and native resume are defined and implemented. [Contract](#contract)
+- [X] **Build and test** — Runtime tabs, readiness, and resume are implemented on the Agent Chat Panel branch. [Codex panel](../../src/components/CodexChatPanel.tsx), [Codex panel tests](../../tests/unit/codex-chat-panel.test.tsx)
+- [X] **Verify with fixtures** — Desktop and compact browser checks passed using the local App Server protocol fixture. [Verification](#verification)
+- [ ] **Live check** — Exercise a signed-in model turn and resume using live Codex App Server.
+
 ## Contract
 
 - **Tab selection.** Chat is the default. Codex App Server opens an agent-specific panel before a prompt is sent. Both tabs share the application shell, sidebar components, composer primitives, and transcript renderer. Tab changes do not send prompts. New conversations and sidebar history are scoped to the selected panel.
@@ -40,4 +46,4 @@ The build uses the shipped sidebar widths, buttons, icons, and message actions. 
 - FigCraft CLI 0.19.0 opened and rendered page 05 with the four editable frames. The archive integrity check passed. All 16 pages and the original layers were preserved.
 - `npm run typecheck`, `npm run lint`, and `npm run build:web` passed. Vitest passed 434 tests across 38 files. Rust passed 66 tests, and `npm run rust:check` passed with warnings treated as errors.
 - The standard Rust browser smoke test passed. A separate Chrome run used the built frontend, Rust server, a disposable database, and a local Codex App Server protocol fixture. It exercised Chat as the default, the Codex tab before any prompt, sign-in gating, the first native turn alongside existing Chat history, streamed plan and approval events, and native resume after reload. The run checked for horizontal overflow and kept the composer visible at 1024 px. Axe reported zero serious or critical violations on the ready panel at 1440 px and the active conversation at 1024 px.
-- Browser verification used fixture credentials and provider responses. A live, signed-in Codex model turn remains to be verified.
+- Browser verification used fixture credentials and provider responses. The subsequent Show tabs work records its [local verification and pending live checks](chat-workspace-tabs.md#10-cross-phase-verification).

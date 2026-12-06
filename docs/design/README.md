@@ -87,3 +87,20 @@ Protocol references: [Codex App Server](https://learn.chatgpt.com/docs/app-serve
 ## Agent Chat panel
 
 Open **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). Below the original Chat reference are four editable frames for the default Chat tab, Codex ready, Codex sign-in required, and an active Codex conversation at 1024 px. See the [design task](tasks-design.md#agent-chat-panel) and the [technical phases and acceptance criteria](../technical/agent-chat-panel.md).
+
+## Chat workspace tabs
+
+Find the **Show tabs** frames on **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). They cover hidden, New tab, multiple tabs, full view, compact navigation, and the tool views. The Chat and Codex App Server runtime tabs stay in the Chat column. See the [design task](tasks-design.md#chat-workspace-tabs) and [technical audit and delivery plan](../technical/chat-workspace-tabs.md).
+
+### Membuka Live Preview Show tabs
+
+Setelah file `.figcraft` diperbarui di disk melalui Git atau CLI, tutup tab **multiplexity-pages-complete** yang sudah terbuka di FigCraft dan buka ulang file dari folder repo `multiplexity`. Pada FigCraft Desktop 0.19.0, tab yang sudah terbuka masih menampilkan dokumen yang sebelumnya dimuat. Jika masih ada edit lokal di tab itu, simpan salinan edit tersebut terlebih dahulu.
+
+1. Pilih **05 · Chat & Composer → Prototype**.
+2. Di **Flow starting points**, pilih ikon **Preview this flow** di samping **Show tabs — Desktop** atau **Show tabs — Compact**. Gunakan **Present this flow** untuk tampilan berukuran penuh.
+3. Untuk Desktop, klik **Show tabs → Changes → New tab → Sources**. Coba berpindah tab, **Expand**, **Back to split**, **Hide tabs**, dan **Show tabs** lagi. Klik **×** pada Sources untuk kembali ke Changes.
+4. Untuk Compact, klik **Show tabs → All 3 tabs**, lalu **Back to Chat**.
+
+Preview mengikuti edit pada dokumen yang sedang terbuka di editor. Flow berisi simulasi klik antarlayar. Status dan alat produksi tetap mengikuti [fase BE/FE](../technical/chat-workspace-tabs.md#3-delivery-phases-and-gates). [Dokumentasi Prototype FigCraft 0.19.0](https://github.com/storytold/figcraft/blob/v0.19.0/docs/mcp.md)
+
+Untuk mencoba implementasi di aplikasi lokal, buka **Chat → Show tabs → New tab**. **Changes** memakai proyek Git lokal yang terpasang pada percakapan. **Side chat** memakai transkrip sendiri. **Terminal SSH** meminta pemilihan host dan **Connect**. Preview FigCraft tetap memakai data contoh.

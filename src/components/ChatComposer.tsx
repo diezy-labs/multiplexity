@@ -783,7 +783,8 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           {availableProviders.length ? (
             <button
               type="button"
-              aria-label={props.codexPanel ? `Codex model: ${model || 'Default model'}` : 'AI Provider'}
+              aria-label={props.codexPanel ? `Codex model: ${model || 'Default model'}`
+                : `AI Provider: ${activeProviderConn ? activeProviderLabel : 'AI Provider'}${model ? ` · ${model}` : ''}`}
               aria-haspopup="dialog"
               aria-expanded={menu === 'models'}
               aria-controls={menu === 'models' ? id + '-popup' : undefined}

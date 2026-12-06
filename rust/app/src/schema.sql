@@ -104,6 +104,12 @@ CREATE TABLE IF NOT EXISTS ai_conversations (
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS ai_conversations_user_idx ON ai_conversations(user_id, updated_at);
+CREATE TABLE IF NOT EXISTS ai_side_chats (
+  parent_id TEXT PRIMARY KEY REFERENCES ai_conversations(id) ON DELETE CASCADE,
+  child_id TEXT NOT NULL UNIQUE REFERENCES ai_conversations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  excerpt TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS artifact_versions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

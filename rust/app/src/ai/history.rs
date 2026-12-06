@@ -36,6 +36,7 @@ pub fn latest(
 ) -> Result<Option<Value>, AppError> {
     state.db.one(
         &format!("{CONVERSATIONS} AND archived=0 AND (? IS NULL OR runtime=?)
+                 AND NOT EXISTS (SELECT 1 FROM ai_side_chats s WHERE s.child_id=c.id)
                  ORDER BY pinned DESC,updated_at DESC,rowid DESC LIMIT 1"),
         &[json!(user), json!(runtime), json!(runtime)],
     )
@@ -43,7 +44,8 @@ pub fn latest(
 
 pub fn list(state: &AppState, user: &str) -> Result<Vec<Value>, AppError> {
     state.db.query(
-        &format!("{CONVERSATIONS} ORDER BY pinned DESC,updated_at DESC,rowid DESC"),
+        &format!("{CONVERSATIONS} AND NOT EXISTS (SELECT 1 FROM ai_side_chats s WHERE s.child_id=c.id)
+                 ORDER BY pinned DESC,updated_at DESC,rowid DESC"),
         &[json!(user)],
     )
 }

@@ -19,11 +19,12 @@ interface TerminalProps {
   onError?: (message: string) => void;
   onGitBranchChange?: (branch: string | null) => void;
   pendingCommand?: { command: string; timestamp: number };
+  manualSession?: boolean;
 }
 
 type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
 
-export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, onGitBranchChange, pendingCommand }: TerminalProps) {
+export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, onGitBranchChange, pendingCommand, manualSession = false }: TerminalProps) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<XTerm | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -48,12 +49,13 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
   const cwdDetectedRef = useRef<boolean>(false);
   const lastExecutedCmdTimestamp = useRef<number>(0);
   const pendingCommandRef = useRef(pendingCommand);
+  const readyRef = useRef(false);
   pendingCommandRef.current = pendingCommand;
 
   // Execute pending command if terminal is already connected
   useEffect(() => {
     if (
-      pendingCommand &&
+      !manualSession && pendingCommand &&
       pendingCommand.timestamp > lastExecutedCmdTimestamp.current
     ) {
       lastExecutedCmdTimestamp.current = pendingCommand.timestamp;
@@ -64,7 +66,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
         }, 150);
       }
     }
-  }, [pendingCommand, connectionState]);
+  }, [pendingCommand, connectionState, manualSession]);
 
   const sendCommand = useCallback((command: string) => {
     if (socketRef.current?.connected) {
@@ -118,8 +120,9 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
 
       // Register input handler — only once when xterm is created
       term.onData((data: string) => {
-        if (socketRef.current?.connected) {
+        if (socketRef.current?.connected && (!manualSession || readyRef.current)) {
           socketRef.current.emit('terminal:input', data);
+          if (manualSession) return;
 
           // Track typed input to detect cd commands
           if (data === '\r' || data === '\n') {
@@ -168,12 +171,13 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
     const socket = io({
       path: '/api/socketio',
       transports: ['websocket', 'polling'],
+      ...(manualSession ? { forceNew: true, reconnection: false } : {}),
     });
 
     socketRef.current = socket;
 
     socket.on('connect', () => {
-      setConnectionState('connected');
+      if (!manualSession) setConnectionState('connected');
       console.log(`[Terminal:${vmId}] Socket connected`);
 
       // Get current terminal size and send with open request
@@ -188,6 +192,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
       }
 
       socket.emit('terminal:open', vmId, initialSize);
+      if (manualSession) return;
 
       // After shell is ready, cd to pending command or last known directory
       const pendingCmd = pendingCommandRef.current?.command;
@@ -258,10 +263,16 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
       }, savedDir ? 3500 : 2000);
     });
 
+    socket.on('terminal:ready', () => {
+      readyRef.current = true;
+      if (manualSession) setConnectionState('connected');
+    });
+
     socket.on('terminal:output', (data: string) => {
       if (xtermRef.current) {
         xtermRef.current.write(data);
       }
+      if (manualSession) return;
 
       // Parse prompt to detect current working directory
       // Strip ANSI escape codes first for reliable matching
@@ -301,6 +312,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
     });
 
     socket.on('terminal:error', (message: string) => {
+      readyRef.current = false;
       setConnectionState('error');
       setErrorMessage(message);
       if (onError) {
@@ -309,7 +321,8 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
     });
 
     socket.on('terminal:close', () => {
-      setConnectionState('disconnected');
+      readyRef.current = false;
+      setConnectionState(previous => previous === 'error' ? previous : 'disconnected');
     });
 
     socket.on('connect_error', (err) => {
@@ -318,6 +331,7 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
     });
 
     socket.on('disconnect', (reason) => {
+      readyRef.current = false;
       if (reason !== 'io client disconnect') {
         setConnectionState('disconnected');
       }
@@ -344,9 +358,10 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
 
     // Forward xterm input to server — only register once during xterm initialization
     // (moved to after xterm creation above to avoid duplicate listeners on reconnect)
-  }, [vmId, onError, onGitBranchChange]);
+  }, [vmId, onError, onGitBranchChange, manualSession]);
 
   const disconnect = useCallback(() => {
+    readyRef.current = false;
     if (socketRef.current) {
       socketRef.current.emit('terminal:close');
       socketRef.current.disconnect();
@@ -452,14 +467,15 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
         toggleSearchBar();
       }
     };
+    if (manualSession) return;
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isActive, toggleSearchBar]);
+  }, [isActive, toggleSearchBar, manualSession]);
 
   return (
     <div className={`flex flex-col h-full ${isActive ? '' : 'hidden'}`}>
       {/* Search toolbar — always visible */}
-      <TerminalSearchBar
+      {!manualSession && <TerminalSearchBar
         onExecute={sendCommand}
         visible={true}
         onToggle={toggleSearchBar}
@@ -467,10 +483,10 @@ export default function Terminal({ vmId, vmLabel, isActive, onClose, onError, on
         currentDir={currentDir}
         loadingLogs={loadingLogs}
         onNavigate={listDirectory}
-      />
+      />}
 
       {/* Terminal toolbar — only show when there's content */}
-      {(selectedText || gitBranch) && (
+      {!manualSession && (selectedText || gitBranch) && (
         <div className="flex items-center justify-end px-2 py-1 bg-[#141416] border-b border-[#27272a] gap-1.5">
           {/* Buttons that show when text is selected */}
           {selectedText && (

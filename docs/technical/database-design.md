@@ -53,7 +53,8 @@ erDiagram
 | `rust_sessions` | `token_hash` (SHA-256), `user_id` FK | Session token never stored in plaintext | `expires`, `INDEX rust_session_expiry(expires)` | [`store.rs`](../../rust/app/src/store.rs#L94) |
 | `snippets` | `id`, `user_id` | `ciphertext`, `iv`, `auth_tag` (AES-256-GCM) | `kind IN ('credential','path','script')` | [`schema.sql`](../../rust/app/src/schema.sql#L2-L11) |
 | `ui_preferences` | `(user_id, scope)` | `value` JSON | `core.rs` allowlists known scopes (`vm-cards`, `service-cards:*`, `infra-nav`) | [`schema.sql`](../../rust/app/src/schema.sql#L17-L22), [`core.rs`](../../rust/app/src/core.rs) |
-| `artifact_versions` | `id`, `user_id` | `content`, `hash` | `INDEX (user_id, name, created_at)` | [`schema.sql`](../../rust/app/src/schema.sql#L106-L114) |
+| `artifact_versions` | `id`, `user_id` | `content`, `hash` | `INDEX (user_id, name, created_at)` | [`schema.sql`](../../rust/app/src/schema.sql#L113-L121) |
+| `ai_side_chats` | `parent_id` PK, unique `child_id`, `user_id` | `excerpt` redacted before storage | One child per parent. Both IDs reference `ai_conversations` with `ON DELETE CASCADE`. The parent deletion handler also deletes the child and both transcripts in one transaction. | [SQLite schema](../../rust/app/src/schema.sql#L107-L112), [create and ownership checks](../../rust/app/src/ai/side_chat.rs), [parent deletion handler](../../rust/app/src/ai.rs#L793) |
 
 ### B. Infrastructure & Connections
 
