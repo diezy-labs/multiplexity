@@ -3,19 +3,31 @@
 Versi aktif **0.3.0** menggunakan **Vite + React + backend Rust bersama + Tauri**.
 Spesifikasi aktif dan pemeriksaan rilis tersedia di [dokumen teknis](docs/technical/README.md).
 
-```powershell
-npm install
+### Menjalankan web lokal
+
+Gunakan Node.js 22.12+ dalam seri Node 22 dan Rust 1.97+.
+
+```sh
+npm ci
 npm run dev
-# Desktop Tauri
-npm run desktop:dev
-# Installer Windows
-npm run desktop:dist
 ```
 
-Memerlukan Node.js 22.12+, Rust 1.97+, Windows C++ Build Tools dan WebView2 untuk
-build desktop Windows. Data Rust dimulai dari profil baru. Windows Hello dinonaktifkan.
-Backend web dan desktop menggunakan library Rust yang sama; Node hanya untuk
-tooling development/build. Jalankan `npm run web:test` untuk memverifikasi alur web dan aksesibilitas.
+Buka [Multiplexity lokal](http://localhost:3300). Secara default, Vite menggunakan port 3300 dan meneruskan permintaan API ke backend Rust di port 3301.
+
+Di macOS, build backend memerlukan Xcode Command Line Tools dan OpenSSL. Jika OpenSSL dipasang dengan Homebrew, jalankan:
+
+```sh
+brew install openssl@3
+OPENSSL_DIR="$(brew --prefix openssl@3)" npm run dev
+```
+
+Untuk instalasi OpenSSL di lokasi lain, isi `OPENSSL_DIR` dengan direktori yang memuat `include/openssl` dan `lib`. Agar pengaturan hanya berlaku pada checkout ini, tambahkan `[env]` dan `OPENSSL_DIR = "/path/ke/openssl"` di `.cargo/config.toml` lokal.
+
+### Desktop dan desain
+
+Gunakan `npm run desktop:dev` untuk aplikasi Tauri. Di Windows, gunakan `npm run desktop:dist` untuk membuat installer NSIS. Build desktop Windows memerlukan C++ Build Tools dan WebView2. Data Rust dimulai dari profil baru dengan Windows Hello dinonaktifkan.
+
+Jalankan `npm run web:test` untuk memverifikasi alur web dan aksesibilitas. Untuk membuka desain, lihat [panduan FigCraft](docs/design/README.md#membuka-desain-di-figcraft).
 
 ---
 
