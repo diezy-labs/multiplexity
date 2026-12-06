@@ -704,3 +704,75 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
 .ui-portal-tooltip[data-placement="bottom"] {
   transform: translate(-50%, 0);
 }
+
+.chat-tools-layout {
+  display: flex;
+  position: relative;
+  container-type: inline-size;
+}
+.chat-tools-slot {
+  flex: 0 0 clamp(19rem, 44cqi, 28rem);
+  min-width: 0;
+  min-height: 0;
+}
+.chat-tools-layout[data-view="full"] .chat-tools-conversation { display: none; }
+.chat-tools-layout[data-view="full"] .chat-tools-slot { flex: 1 1 0; }
+.chat-workspace-tabs {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border-inline-start: 1px solid var(--ui-border);
+  background: var(--ui-canvas);
+}
+.chat-tools-header, .chat-tools-strip {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem .75rem;
+  border-block-end: 1px solid var(--ui-border);
+}
+.chat-tools-header { flex-wrap: wrap; }
+.chat-tools-header h2, .chat-tools-header h3 { margin-inline-end: auto; }
+.chat-tools-header.p-0 { padding: 0 0 .5rem; }
+.chat-tools-strip .chat-tools-tablist {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.chat-tools-tablist .panel-tab { flex-shrink: 0; }
+.chat-tools-tablist .panel-tab span {
+  max-width: 13ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-tools-strip-button { flex-shrink: 0; }
+.chat-tools-manage:not([hidden]) {
+  max-height: 35%;
+  overflow-y: auto;
+  padding: .5rem .75rem;
+  border-block-end: 1px solid var(--ui-border);
+}
+.chat-tools-manage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: .25rem;
+  margin-block: .25rem;
+}
+.chat-tools-manage-row button { overflow-wrap: anywhere; }
+.chat-tools-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: .875rem;
+}
+.chat-tools-body > * + * { margin-block-start: .75rem; }
+.chat-tools-back { display: none; }
+@container (max-width: 799px) {
+  .chat-tools-layout[data-view="split"] .chat-tools-conversation { display: none; }
+  .chat-tools-layout[data-view="split"] .chat-tools-slot { flex: 1 1 0; }
+  .chat-tools-expand { display: none; }
+  .chat-tools-back { display: inline-flex; }
+}

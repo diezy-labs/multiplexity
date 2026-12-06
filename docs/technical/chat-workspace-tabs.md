@@ -83,4 +83,14 @@ The reference capture from OpenAI's public side-panel guide shows split Chat and
 
 FigCraft Desktop 0.19.0 displayed an older in-memory version until the canonical file was closed and reopened. After reopening, the Prototype panel showed both flows. The desktop presenter was exercised through Changes, New tab, Sources, switching tabs, expanding, returning to split, hiding and restoring the two-tab view, and closing Sources. The compact presenter was exercised through Show tabs, its overflow view, and Back to Chat. These checks cover the prototype with mock content.
 
+## 6. Phase 1 implementation
+
+- **Show tabs** lives in the existing Chat header. Summary remains available from its existing control. The workspace pane keeps its own tablist for Sources, generated outputs, and the launcher. The conversation component stays mounted across split, full, and compact layouts.
+- Open tabs, order, active tool, and text drafts are scoped to the conversation and runtime for the current page session. The first successful turn transfers the new conversation's tab layout to its assigned ID. Switching conversations clears the previous draft's source selections and attachments. Refresh starts with the pane hidden.
+- Source rows describe whether an attachment or log is in the current draft or was shared in a previous turn. Add source opens the existing composer picker. Terminal SSH opens the existing route, where the user can select a host and connect.
+- `GET /api/artifacts?name=…&conversation=…` checks that the artifact is referenced by an assistant message in that conversation for the signed-in user. The same condition applies to downloads. The Workspace route continues using its existing account-scoped contract. The preview renderer skips raw HTML and does not fetch Markdown images.
+- Read-only Git Changes and Side chat remain planned. The FigCraft flows use sample data to show those later panels.
+
+Phase 1 passed typecheck, lint, the production web build, 436 Vitest tests, 67 Rust tests, Clippy, and the standard browser smoke. A Chrome run with a local Codex protocol fixture checked layout switches during an active streamed response, scoped artifact preview, draft retention, and compact navigation. Axe reported no serious or critical findings in the tested dark and light split views at 1320 px and compact view at 1024 px.
+
 [OpenAI guide — Side panel, page 24](https://cdn.openai.com/pdf/8a9f00cf-d379-4e20-b06f-dd7ba5196a11/OAI_WhitePaper_Codex-maxxing26.pdf#page=24)

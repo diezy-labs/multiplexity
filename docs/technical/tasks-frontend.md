@@ -73,7 +73,7 @@
 
 ## Phase 2 — Chat Workspace Tabs
 
-- [ ] **`FE-TECH-07` `[P1]` Build Show tabs and the workspace tab lifecycle**
+- [x] **`FE-TECH-07` `[P1]` Build Show tabs and the workspace tab lifecycle**
   - **Dependencies** — `DES-TECH-06` and the [workspace tabs contract](chat-workspace-tabs.md#2-ux-contract-and-state-transitions).
   - **Target Files** — [ChatWorkspace](../../src/components/ChatWorkspace.tsx), [PageHeader](../../src/components/PageHeader.tsx), and [PanelTabs](../../src/components/ui/PanelTabs.tsx).
   - **Technical Scope** — Add hidden/split/full modes, a New tab launcher, conversation-scoped tab order and selection, close, compact overflow, and independent accessible runtime and workspace tablists. Keep the existing Chat composer and streaming subscription mounted while layout changes.
@@ -86,3 +86,4 @@
   - **Technical Scope** — Ship Sources and eligible Artifact preview first. Add Changes with stale/denied/empty states, then Side chat with a separate draft and visible busy state. Start Terminal SSH as a route link. Mount an in-pane terminal only after the socket lifecycle passes the QA gate.
   - **Acceptance Criteria (Given / When / Then)** — **Given** a context with limited capabilities, **When** the user opens a tool, **Then** eligible content loads from the active conversation and any unavailable tool gives a clear reason. Tab layout actions trigger zero sends, approvals, Git writes, and SSH sessions.
   - **DoD** — Tool-level loading, failure, stale-response, account-scope, and close tests pass.
+  - **Phase 1 status** — Sources, scoped Artifact preview, and the Terminal SSH link are implemented. Changes, Side chat, and in-pane Terminal SSH follow their delivery gates.

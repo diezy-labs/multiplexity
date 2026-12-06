@@ -191,6 +191,43 @@ async fn account_snippet_artifact_and_session_flow() -> Result<(), AppError> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn chat_output_requires_a_link_to_the_owned_conversation() -> Result<(), AppError> {
+    let (state, _directory) = fixture()?;
+    let app = router(state.clone(), state.data_dir.join("frontend"));
+    let cookies = sign_in(&app).await;
+    let user = state.db.one("SELECT id FROM users WHERE username='testuser'", &[])?
+        .expect("fixture user");
+    let user = user["id"].as_str().expect("fixture user ID");
+    core::write_workspace(&state, user, "artifacts/linked.md", "# Linked", None)?;
+    core::write_workspace(&state, user, "artifacts/unlinked.md", "# Unlinked", None)?;
+    for (owner, id) in [(user, "ours"), ("foreign-user", "foreign")] {
+        state.db.execute(
+            "INSERT INTO ai_conversations(id,user_id,title) VALUES(?,?,'Fixture')",
+            &[json!(id), json!(owner)],
+        )?;
+        state.db.execute(
+            "INSERT INTO ai_chat_messages(user_id,conversation_id,role,content,metadata)
+             VALUES(?,?,'assistant','fixture',?)",
+            &[json!(owner),json!(id),json!(r#"{"artifact":"artifacts/linked.md"}"#)],
+        )?;
+    }
+    let linked = request(&app, Method::GET,
+        "/api/artifacts?conversation=ours&name=artifacts/linked.md",
+        &cookies, Value::Null).await;
+    assert_eq!(linked.status(), StatusCode::OK);
+    assert_eq!(value(linked).await["content"], "# Linked");
+
+    for path in [
+        "/api/artifacts?conversation=foreign&name=artifacts/linked.md",
+        "/api/artifacts?conversation=ours&name=artifacts/unlinked.md",
+        "/api/artifacts?conversation=ours&name=artifacts/unlinked.md&download=1",
+    ] {
+        assert_eq!(request(&app, Method::GET, path, &cookies, Value::Null).await.status(), StatusCode::NOT_FOUND);
+    }
+    Ok(())
+}
 #[tokio::test]
 async fn rejects_cross_origin_and_disables_hello() -> Result<(), AppError> {
     let (state, _directory) = fixture()?;

@@ -669,6 +669,22 @@ async fn artifacts_get(
     Extension(user): Extension<User>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Response, AppError> {
+    if let Some(conversation) = query.get("conversation") {
+        let name = query
+            .get("name")
+            .ok_or_else(|| AppError::bad_request("Choose a conversation output."))?;
+        let linked = state.db.one(
+            "SELECT 1 AS linked FROM ai_chat_messages m
+             JOIN ai_conversations c ON c.id=m.conversation_id AND c.user_id=m.user_id
+             WHERE c.user_id=? AND c.id=? AND m.role='assistant'
+             AND CASE WHEN json_valid(m.metadata) THEN json_extract(m.metadata,'$.artifact') END=?
+             LIMIT 1",
+            &[json!(user.id), json!(conversation), json!(name)],
+        )?;
+        if linked.is_none() {
+            return Err(AppError::not_found("Conversation output not found."));
+        }
+    }
     let Some(name) = query.get("name") else {
         return Ok(Json(list_workspace(&state, &user.id)?).into_response());
     };
