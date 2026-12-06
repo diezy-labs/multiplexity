@@ -10,7 +10,7 @@ import { useChatReveal } from '@/hooks/useChatReveal';
 import { readChatResponse } from '@/lib/ai/chat-stream-client';
 import type { ProgressStage } from '@/lib/ai/stream-events';
 import type { RunStep } from '@/components/RunTimeline';
-import { openExternalUrl } from '@/lib/ops-preview';
+import { openExternalUrl, opsDenialMessage } from '@/lib/ops-preview';
 
 interface EvidenceCase {
   id: string;
@@ -240,6 +240,8 @@ export default function InvestigatePage() {
     workload: string;
     kind: string;
     environment: string;
+    isProd: boolean;
+    policyAllowed: boolean;
     impact: string;
   } | null>(null);
 
@@ -715,7 +717,7 @@ export default function InvestigatePage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Restart failed.');
+      if (!res.ok) throw new Error(opsDenialMessage(data, 'Restart failed.'));
       const outcome = String(data.receipt?.status || 'recorded');
       setRestartOutcome(outcome);
       setRestartPreview(null);
@@ -745,6 +747,8 @@ export default function InvestigatePage() {
       // Ignore storage quota errors
     }
   }
+
+  const restartBlocked = restartPreview ? restartPreview.isProd || !restartPreview.policyAllowed : false;
 
   const workspaceChangeHref = useMemo(() => {
     if (!selectedCase) return '/workspace?tab=changes';
@@ -1293,11 +1297,11 @@ export default function InvestigatePage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold"><AppIcon name="warning" size={14} /> Preview</span>
                 <div className="flex items-center gap-1.5">
-                  <Badge tone={/^(prod|production)$/i.test(restartPreview.environment) ? 'danger' : 'accent'}>
+                  <Badge tone={restartBlocked ? 'danger' : 'accent'}>
                     {restartPreview.environment}
                   </Badge>
-                  <Badge tone={/^(prod|production)$/i.test(restartPreview.environment) ? 'danger' : 'success'}>
-                    {/^(prod|production)$/i.test(restartPreview.environment) ? 'Policy: Blocked (prod)' : 'Policy: Allowed'}
+                  <Badge tone={restartBlocked ? 'danger' : 'success'}>
+                    {restartPreview.isProd ? 'Policy: Blocked (prod)' : restartBlocked ? 'Policy: Blocked' : 'Policy: Allowed'}
                   </Badge>
                 </div>
               </div>
@@ -1325,7 +1329,7 @@ export default function InvestigatePage() {
                 variant="primary"
                 leadingIcon={<AppIcon name="branch" size={13} />}
                 onClick={() => void executeRestart()}
-                disabled={busy || !restartClusterId || /^(prod|production)$/i.test(restartPreview.environment)}
+                disabled={busy || !restartClusterId || restartBlocked}
               >
                 Execute &amp; Record Receipt
               </Button>

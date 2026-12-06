@@ -21,6 +21,9 @@ export interface OpsPreviewResponse {
     target: string;
     kind: string;
     environment: string;
+    /** Classification from the API's canonical prod rule; the UI must not re-derive it. */
+    isProd: boolean;
+    policyAllowed: boolean;
     impact: string;
     diffPreview?: string;
     previewToken?: string;
@@ -38,6 +41,12 @@ export async function requestOpsPreview(req: OpsPreviewRequest): Promise<OpsPrev
   return { ...data.preview, previewToken: data.previewToken };
 }
 
+/** Shows the API reason for a 4xx (403 policy denial carries `reason` and `receiptId`). */
+export function opsDenialMessage(data: { error?: string; reason?: string; receiptId?: string }, fallback: string): string {
+  const reason = data.error || data.reason || fallback;
+  return data.receiptId ? `${reason} (receipt ${data.receiptId})` : reason;
+}
+
 export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPreviewRequest, previewToken?: string): Promise<{
   receipt?: { id?: string; status?: string; summary?: string };
   result?: T;
@@ -49,7 +58,7 @@ export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPrev
     body: JSON.stringify({ ...req, previewToken }),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Operation execution failed.');
+  if (!res.ok) throw new Error(opsDenialMessage(data, 'Operation execution failed.'));
   return data;
 }
 
