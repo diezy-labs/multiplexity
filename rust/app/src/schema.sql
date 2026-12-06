@@ -157,6 +157,8 @@ CREATE TABLE IF NOT EXISTS database_connections (
   encryption_iv TEXT NOT NULL,
   encryption_auth_tag TEXT NOT NULL,
   label TEXT,
+  read_only INTEGER NOT NULL DEFAULT 1,
+  environment TEXT NOT NULL DEFAULT '',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );

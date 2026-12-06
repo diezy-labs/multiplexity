@@ -93,6 +93,8 @@ fn public(row: Value, status: &str) -> Value {
         "username": row["db_username"],
         "label": row["label"],
         "sslMode": row["ssl_mode"],
+        "readOnly": row["read_only"].as_i64().unwrap_or(1) != 0,
+        "environment": row["environment"],
         "status": status,
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
@@ -153,6 +155,30 @@ fn valid_ssl_mode(raw: &str) -> Result<String, AppError> {
         Err(AppError::bad_request("Invalid sslMode"))
     }
 }
+fn valid_environment(raw: &str) -> Result<String, AppError> {
+    let value = raw.trim();
+    if value.len() > 64 || value.chars().any(char::is_control) {
+        return Err(AppError::bad_request("Invalid environment"));
+    }
+    Ok(value.to_owned())
+}
+// Writable only when marked so and the environment passes the non-production policy.
+fn check_writable(state: &AppState, user: &str, read_only: bool, env: &str) -> Result<(), AppError> {
+    if read_only {
+        return Ok(());
+    }
+    match crate::pilot::policies::env_denial(state, user, env) {
+        Some(reason) => Err(AppError::forbidden(format!("Writable connection refused: {reason}"))),
+        None => Ok(()),
+    }
+}
+// Best effort: keyword scan, so false positives only add receipts.
+fn looks_like_write(sql: &str) -> bool {
+    validate_read_only(sql).is_err()
+        || sql
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|w| matches!(w.to_ascii_uppercase().as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "DROP" | "ALTER" | "TRUNCATE" | "CREATE" | "REPLACE" | "INTO"))
+}
 async fn create(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -182,9 +208,12 @@ async fn create(
     if let Some(id) = vm_id.as_str() {
         vm(&state, &user.id, id)?;
     }
+    let environment = valid_environment(text(&body, "environment"))?;
+    let read_only = body.get("readOnly").and_then(Value::as_bool).unwrap_or(true);
+    check_writable(&state, &user.id, read_only, &environment)?;
     let secret = state.db.encrypt(password)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    state.db.execute("INSERT INTO database_connections(id,user_id,vm_id,db_type,host,port,db_username,encrypted_password,encryption_iv,encryption_auth_tag,label,ssl_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id),json!(user.id),vm_id,json!(kind),json!(host),json!(port),json!(username),json!(secret.ciphertext),json!(secret.iv),json!(secret.auth_tag),body.get("label").cloned().unwrap_or(Value::Null),json!(ssl_mode)])?;
+    state.db.execute("INSERT INTO database_connections(id,user_id,vm_id,db_type,host,port,db_username,encrypted_password,encryption_iv,encryption_auth_tag,label,ssl_mode,read_only,environment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",&[json!(id),json!(user.id),vm_id,json!(kind),json!(host),json!(port),json!(username),json!(secret.ciphertext),json!(secret.iv),json!(secret.auth_tag),body.get("label").cloned().unwrap_or(Value::Null),json!(ssl_mode),json!(i32::from(read_only)),json!(environment)])?;
     Ok((
         StatusCode::CREATED,
         Json(public(config(&state, &user.id, &id)?, "disconnected")),
@@ -196,9 +225,26 @@ async fn update(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    config(&state, &user.id, &id)?;
+    let old = config(&state, &user.id, &id)?;
     let mut columns = Vec::new();
     let mut values = Vec::new();
+    let environment = match body.get("environment") {
+        Some(_) => valid_environment(text(&body, "environment"))?,
+        None => text(&old, "environment").to_owned(),
+    };
+    let read_only = body
+        .get("readOnly")
+        .and_then(Value::as_bool)
+        .unwrap_or(old["read_only"].as_i64().unwrap_or(1) != 0);
+    check_writable(&state, &user.id, read_only, &environment)?;
+    if body.get("environment").is_some() {
+        columns.push("environment=?".into());
+        values.push(json!(environment));
+    }
+    if body.get("readOnly").is_some() {
+        columns.push("read_only=?".into());
+        values.push(json!(i32::from(read_only)));
+    }
     for (key, column) in [
         ("dbType", "db_type"),
         ("host", "host"),
@@ -744,13 +790,29 @@ async fn query(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    config(&state, &user.id, &id)?;
+    let row = config(&state, &user.id, &id)?;
     let sql = body["sql"]
         .as_str()
         .ok_or_else(|| AppError::bad_request("SQL query is required"))?;
-    let read_only = body["readOnly"].as_bool().unwrap_or(false);
+    // The stored flag decides; a client can only make a query stricter.
+    let stored_read_only = row["read_only"].as_i64().unwrap_or(1) != 0;
+    let read_only = stored_read_only || body["readOnly"].as_bool().unwrap_or(false);
     single_statement(sql)?;
     let database = text(&body, "database");
+    let is_write = !read_only && looks_like_write(sql);
+    let (env, label) = (text(&row, "environment"), text(&row, "label"));
+    if !read_only && let Some(reason) = crate::pilot::policies::env_denial(&state, &user.id, env) {
+        let reason = format!("Writable connection blocked: {reason}");
+        crate::pilot::ops::record_receipt(
+            &state, &user, None, "db_query", &id, label, database, "", "SQL", env, "denied", &reason, "No statement was run.",
+        )?;
+        return Err(AppError::forbidden(reason));
+    }
+    if stored_read_only && validate_read_only(sql).is_err() {
+        return Err(AppError::forbidden(
+            "This connection is read-only. Mark it writable on a non-production environment to run writes.",
+        ));
+    }
     let started = Instant::now();
     let result = async {
         let pool = active(&state, &user.id, &id, database).await?;
@@ -763,6 +825,16 @@ async fn query(
         Ok(value) => ("success", Value::Null, value["rowCount"].clone()),
         Err(_) => ("error", json!("Query failed"), Value::Null),
     };
+    if is_write {
+        let verb = sql.split_whitespace().next().unwrap_or("SQL").to_ascii_uppercase();
+        let (receipt_status, summary) = match &result {
+            Ok(_) => ("success", format!("{verb} statement ran on a writable connection.")),
+            Err(_) => ("unknown", format!("{verb} statement failed on a writable connection.")),
+        };
+        crate::pilot::ops::record_receipt(
+            &state, &user, None, "db_write", &id, label, database, &verb, "SQL", env, receipt_status, &summary, "Statement text is kept only in redacted query history.",
+        )?;
+    }
     let redacted_sql = crate::pilot::policies::redact_for_user(&state, &user.id, sql);
     state.db.execute("INSERT INTO query_history(connection_id,database_name,query_text,status,error_message,execution_time_ms,row_count) VALUES(?,?,?,?,?,?,?)",&[json!(id),json!(database),json!(redacted_sql),json!(status),error,json!(started.elapsed().as_millis()as u64),count])?;
     result.map(Json)

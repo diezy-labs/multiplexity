@@ -26,6 +26,16 @@ pub fn is_cli(provider: &str) -> bool {
     matches!(provider, "codex" | "kiro" | "antigravity")
 }
 
+// One rule for Chat and Board: CLI agents never run with the sandbox bypass.
+pub fn reject_cli_allow_all(provider: &str, permission: &str) -> Result<(), crate::AppError> {
+    if is_cli(provider) && permission == "allow-all" {
+        return Err(crate::AppError::forbidden(
+            "CLI providers cannot run with Allow All (sandbox bypass). Set the permission to Read-only or Ask.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn needs_key(provider: &str) -> bool {
     !is_cli(provider) && !matches!(provider, "ollama" | "custom")
 }

@@ -216,30 +216,45 @@ pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
 }
 
 // Canonical production rule; the UI renders the classification returned by the API.
+// Matches whole tokens (split on non-alphanumerics), so "nonprod" and "product" are not prod.
 pub fn is_prod_env(env: &str) -> bool {
-    let lower = env.trim().to_ascii_lowercase();
-    matches!(lower.as_str(), "prod" | "production" | "prd" | "live")
-        || (lower.contains("prod") && !lower.contains("nonprod"))
+    env.trim()
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(is_prod_token)
+}
+
+// "pre" stays blocked on purpose: preprod usually shares prod data paths.
+fn is_prod_token(token: &str) -> bool {
+    let word = token.strip_prefix("pre").unwrap_or(token).trim_end_matches(|c: char| c.is_ascii_digit());
+    matches!(word, "prod" | "production" | "prd" | "live")
 }
 
 fn is_blocked_prod_env(env: &str) -> bool {
     env.trim().is_empty() || is_prod_env(env)
 }
 
-pub fn is_env_allowed(state: &AppState, user_id: &str, env: &str) -> bool {
+// Why an environment is refused, or None when allowed; empty env gets its own hint.
+pub fn env_denial(state: &AppState, user_id: &str, env: &str) -> Option<String> {
     let lower = env.trim().to_ascii_lowercase();
-    if is_blocked_prod_env(&lower) {
-        return false;
+    if lower.is_empty() {
+        return Some("This target has no Environment label. Set Environment on the target (VM, OpenShift cluster or Kong connection) to a non-production value.".to_owned());
     }
-    if let Ok(policy) = load_policy(state, user_id)
-        && let Some(list) = policy["allowedNonprodEnvs"].as_array()
+    if is_prod_env(&lower) {
+        return Some(format!("Production target ({env}) is blocked."));
+    }
+    let allowed = match load_policy(state, user_id)
+        .ok()
+        .and_then(|policy| policy["allowedNonprodEnvs"].as_array().cloned())
     {
-        return list
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|item| item.trim().eq_ignore_ascii_case(&lower));
-    }
-    DEFAULT_ENVS.iter().any(|item| item.eq_ignore_ascii_case(&lower))
+        Some(list) => list.iter().filter_map(Value::as_str).any(|item| item.trim().eq_ignore_ascii_case(&lower)),
+        None => DEFAULT_ENVS.iter().any(|item| item.eq_ignore_ascii_case(&lower)),
+    };
+    (!allowed).then(|| format!("Environment \"{env}\" is not in the allowed list in Settings → Policies."))
+}
+
+pub fn is_env_allowed(state: &AppState, user_id: &str, env: &str) -> bool {
+    env_denial(state, user_id, env).is_none()
 }
 
 // Environment stored on the target row; empty when the row is missing or unscoped.
@@ -275,6 +290,7 @@ pub fn stored_env(state: &AppState, user_id: &str, table: &str, id: &str) -> Str
 // Display label stored on the target row; empty when the row is missing or unscoped.
 pub fn stored_label(state: &AppState, user_id: &str, table: &str, id: &str) -> String {
     let (sql, params) = match table {
+        "kong_connections" => return "Kong".to_owned(),
         "vms" => ("SELECT label FROM vms WHERE id=? AND user_id=?", vec![json!(id), json!(user_id)]),
         "openshift_clusters" if id.is_empty() => (
             "SELECT label FROM openshift_clusters WHERE user_id=? ORDER BY updated_at DESC LIMIT 1",
@@ -299,7 +315,7 @@ pub fn stored_label(state: &AppState, user_id: &str, table: &str, id: &str) -> S
 pub fn op_env(state: &AppState, user_id: &str, op_type: &str, body: &Value) -> String {
     let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned();
     match op_type {
-        "vm_service" | "vm_config" => stored_env(state, user_id, "vms", &field("vmId")),
+        "vm_service" | "vm_config" | "vm_git_pull" => stored_env(state, user_id, "vms", &field("vmId")),
         "kong_mutate" => stored_env(state, user_id, "kong_connections", ""),
         "ocp_rollout" | "ocp_configmap" => {
             stored_env(state, user_id, "openshift_clusters", &field("clusterId"))
@@ -450,7 +466,12 @@ mod prod_rule_tests {
         ("Live", true),
         ("prod-1", true),
         ("preprod", true),
+        ("nonprod-prod", true),
+        ("non-prod", true),
+        ("eu_production", true),
         ("nonprod", false),
+        ("product-demo", false),
+        ("reproduce", false),
         ("staging", false),
         ("uat", false),
         ("", false),

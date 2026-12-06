@@ -9,29 +9,43 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-fn validate_restart_target(
-    state: &AppState,
-    user_id: &str,
-    body: &Value,
-) -> Result<(String, String, String, String, String), AppError> {
-    let cluster_label = body.get("clusterLabel").and_then(Value::as_str).unwrap_or("").trim().to_owned();
-    let namespace = body.get("namespace").and_then(Value::as_str).unwrap_or("").trim().to_owned();
-    let workload = body.get("workload").and_then(Value::as_str).unwrap_or("").trim().to_owned();
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("Deployment").trim().to_owned();
-    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim();
-    let env = super::policies::stored_env(state, user_id, "openshift_clusters", cluster_id);
+struct RestartTarget {
+    cluster_id: String,
+    cluster_label: String,
+    namespace: String,
+    workload: String,
+    kind: String,
+    env: String,
+}
+
+fn body_str(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned()
+}
+
+// Cluster and label come from storage, never from the client; empty clusterId is rejected.
+fn validate_restart_target(state: &AppState, user_id: &str, body: &Value) -> Result<RestartTarget, AppError> {
+    let cluster_id = body_str(body, "clusterId");
+    let namespace = body_str(body, "namespace");
+    let workload = body_str(body, "workload");
+    let kind = match body_str(body, "kind") {
+        k if k.is_empty() => "Deployment".to_owned(),
+        k => k,
+    };
+    if cluster_id.is_empty() {
+        return Err(AppError::bad_request("OpenShift clusterId is required."));
+    }
     if namespace.is_empty() || workload.is_empty() {
         return Err(AppError::bad_request("Namespace and workload are required."));
     }
     if !matches!(kind.as_str(), "Deployment" | "DeploymentConfig") {
         return Err(AppError::bad_request("Kind must be Deployment or DeploymentConfig."));
     }
-    if !super::policies::is_env_allowed(state, user_id, &env) {
-        return Err(AppError::forbidden(
-            "Production targets or environments outside Settings → Policies are blocked.",
-        ));
+    let env = super::policies::stored_env(state, user_id, "openshift_clusters", &cluster_id);
+    let cluster_label = super::policies::stored_label(state, user_id, "openshift_clusters", &cluster_id);
+    if let Some(reason) = super::policies::env_denial(state, user_id, &env) {
+        return Err(AppError::forbidden(reason));
     }
-    Ok((cluster_label, namespace, workload, kind, env))
+    Ok(RestartTarget { cluster_id, cluster_label, namespace, workload, kind, env })
 }
 
 // Policy denial: 403 with the reason and the receipt id, so the UI can show both.
@@ -44,35 +58,51 @@ fn denied_response(receipt_id: &str, reason: &str) -> Response {
         .into_response()
 }
 
+fn own_case(state: &AppState, user_id: &str, case_id: &str) -> Result<(), AppError> {
+    state
+        .db
+        .one(
+            "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
+            &[json!(case_id), json!(user_id)],
+        )?
+        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
+    Ok(())
+}
+
+fn restart_hash(case_id: &str, t: &RestartTarget) -> String {
+    request_hash(&json!({
+        "caseId": case_id, "clusterId": t.cluster_id, "namespace": t.namespace,
+        "workload": t.workload, "kind": t.kind,
+    }))
+}
+
 pub async fn restart_preview(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Path(case_id): Path<String>,
     Json(body): Json<Value>,
 ) -> ApiResult {
-    let _ = state
-        .db
-        .one(
-            "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
-            &[json!(case_id), json!(user.id)],
-        )?
-        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
-    let (cluster_label, namespace, workload, kind, env) =
-        validate_restart_target(&state, &user.id, &body)?;
+    own_case(&state, &user.id, &case_id)?;
+    let t = validate_restart_target(&state, &user.id, &body)?;
+    let token = issue_preview_token(&user.id, RESTART_OP, &t.workload, &t.env, &restart_hash(&case_id, &t));
     Ok(Json(json!({
+        "previewToken": token,
         "preview": {
             "caseId": case_id,
-            "cluster": if cluster_label.is_empty() { "default" } else { &cluster_label },
-            "namespace": namespace,
-            "workload": workload,
-            "kind": kind,
-            "environment": env,
-            "isProd": super::policies::is_prod_env(&env),
+            "clusterId": t.cluster_id,
+            "cluster": if t.cluster_label.is_empty() { "default" } else { &t.cluster_label },
+            "namespace": t.namespace,
+            "workload": t.workload,
+            "kind": t.kind,
+            "environment": t.env,
+            "isProd": super::policies::is_prod_env(&t.env),
             "policyAllowed": true,
-            "impact": format!("Will trigger rollout-restart on {kind} {workload} in namespace {namespace} ({env}). Pods will be recreated incrementally."),
+            "impact": format!("Will trigger rollout-restart on {} {} in namespace {} ({}). Pods will be recreated incrementally.", t.kind, t.workload, t.namespace, t.env),
         }
     })))
 }
+
+const RESTART_OP: &str = "rollout-restart";
 
 pub async fn restart_execute(
     State(state): State<AppState>,
@@ -80,55 +110,47 @@ pub async fn restart_execute(
     Path(case_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Response, AppError> {
-    let _ = state
-        .db
-        .one(
-            "SELECT id FROM evidence_cases WHERE id=? AND user_id=?",
-            &[json!(case_id), json!(user.id)],
-        )?
-        .ok_or_else(|| AppError::not_found("Evidence Case not found."))?;
-    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim().to_owned();
-    if cluster_id.is_empty() {
-        return Err(AppError::bad_request(
-            "OpenShift clusterId is required for rollout restart.",
-        ));
+    own_case(&state, &user.id, &case_id)?;
+    let t = match validate_restart_target(&state, &user.id, &body) {
+        Ok(target) => target,
+        Err(err) if err.status == StatusCode::FORBIDDEN => {
+            let cluster_id = body_str(&body, "clusterId");
+            let receipt_id = record_receipt(
+                &state,
+                &user,
+                Some(&case_id),
+                RESTART_OP,
+                &cluster_id,
+                &super::policies::stored_label(&state, &user.id, "openshift_clusters", &cluster_id),
+                &body_str(&body, "namespace"),
+                &body_str(&body, "workload"),
+                &body_str(&body, "kind"),
+                &super::policies::stored_env(&state, &user.id, "openshift_clusters", &cluster_id),
+                "denied",
+                &err.message,
+                "Rejected before remote execution.",
+            )?;
+            return Ok(denied_response(&receipt_id, &err.message));
+        }
+        Err(err) => return Err(err),
+    };
+    let supplied = body_str(&body, "previewToken");
+    if !consume_preview_token(&supplied, &user.id, RESTART_OP, &t.workload, &t.env, &restart_hash(&case_id, &t)) {
+        return Err(AppError::forbidden("A valid preview is required before execute."));
     }
-    let (cluster_label, namespace, workload, kind, env) =
-        match validate_restart_target(&state, &user.id, &body) {
-            Ok(target) => target,
-            Err(err) => {
-                let receipt_id = record_receipt(
-                    &state,
-                    &user,
-                    Some(&case_id),
-                    "rollout-restart",
-                    &cluster_id,
-                    body.get("clusterLabel").and_then(Value::as_str).unwrap_or(""),
-                    body.get("namespace").and_then(Value::as_str).unwrap_or(""),
-                    body.get("workload").and_then(Value::as_str).unwrap_or(""),
-                    body.get("kind").and_then(Value::as_str).unwrap_or(""),
-                    &super::policies::stored_env(&state, &user.id, "openshift_clusters", &cluster_id),
-                    "denied",
-                    &err.message,
-                    "Rejected before remote execution.",
-                )?;
-                return Ok(denied_response(&receipt_id, &err.message));
-            }
-        };
-
     let (status, summary, post_check): (&str, String, String) = match crate::integrations::ocp_rollout_restart(
         &state,
         &user,
-        &cluster_id,
-        &namespace,
-        &workload,
-        &kind,
+        &t.cluster_id,
+        &t.namespace,
+        &t.workload,
+        &t.kind,
     )
     .await
     {
         Ok(_) => (
             "success",
-            format!("Live rollout restart sent to {kind}/{workload} ({namespace})."),
+            format!("Live rollout restart sent to {}/{} ({}).", t.kind, t.workload, t.namespace),
             "Restart request accepted by OpenShift cluster API.".to_owned(),
         ),
         Err(err) => classify_op_error(err, "Unable to confirm rollout status."),
@@ -138,13 +160,13 @@ pub async fn restart_execute(
         &state,
         &user,
         Some(&case_id),
-        "rollout-restart",
-        &cluster_id,
-        &cluster_label,
-        &namespace,
-        &workload,
-        &kind,
-        &env,
+        RESTART_OP,
+        &t.cluster_id,
+        &t.cluster_label,
+        &t.namespace,
+        &t.workload,
+        &t.kind,
+        &t.env,
         status,
         &summary,
         &post_check,
@@ -176,31 +198,102 @@ pub(crate) fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static
 
 const PREVIEW_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
-type PreviewKey = (String, String, String, String);
+// user, opType, target, env, hash of the normalized request.
+type PreviewKey = (String, String, String, String, String);
 static PREVIEW_TOKENS: std::sync::LazyLock<
     std::sync::Mutex<HashMap<String, (PreviewKey, std::time::Instant)>>,
 > = std::sync::LazyLock::new(Default::default);
 
-fn preview_key(user_id: &str, op_type: &str, target: &str, env: &str) -> PreviewKey {
-    (user_id.to_owned(), op_type.to_owned(), target.to_owned(), env.to_owned())
+fn preview_key(user_id: &str, op_type: &str, target: &str, env: &str, hash: &str) -> PreviewKey {
+    (user_id.to_owned(), op_type.to_owned(), target.to_owned(), env.to_owned(), hash.to_owned())
 }
 
-fn issue_preview_token(user_id: &str, op_type: &str, target: &str, env: &str) -> String {
+fn issue_preview_token(user_id: &str, op_type: &str, target: &str, env: &str, hash: &str) -> String {
     let token = Uuid::new_v4().simple().to_string();
     let mut tokens = PREVIEW_TOKENS.lock().unwrap_or_else(|p| p.into_inner());
     tokens.retain(|_, (_, issued)| issued.elapsed() < PREVIEW_TTL);
-    tokens.insert(token.clone(), (preview_key(user_id, op_type, target, env), std::time::Instant::now()));
+    tokens.insert(token.clone(), (preview_key(user_id, op_type, target, env, hash), std::time::Instant::now()));
     token
 }
 
 // Single-use: the token is removed on any lookup, valid or not for this request.
-fn consume_preview_token(token: &str, user_id: &str, op_type: &str, target: &str, env: &str) -> bool {
+fn consume_preview_token(token: &str, user_id: &str, op_type: &str, target: &str, env: &str, hash: &str) -> bool {
     let mut tokens = PREVIEW_TOKENS.lock().unwrap_or_else(|p| p.into_inner());
     match tokens.remove(token) {
         Some((key, issued)) => {
-            issued.elapsed() < PREVIEW_TTL && key == preview_key(user_id, op_type, target, env)
+            issued.elapsed() < PREVIEW_TTL && key == preview_key(user_id, op_type, target, env, hash)
         }
         None => false,
+    }
+}
+
+// Key-sorted copy so equal requests hash equally whatever the client's field order.
+fn canonical(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            Value::Object(keys.into_iter().map(|k| (k.clone(), canonical(&map[k]))).collect())
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical).collect()),
+        other => other.clone(),
+    }
+}
+
+fn request_hash(normalized: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(canonical(normalized).to_string().as_bytes()))
+}
+
+// Binds everything execute acts on; display-only fields (labels, summary, diff) are left out.
+fn ops_request_hash(op_type: &str, body: &Value) -> String {
+    let method = match body_str(body, "method").to_ascii_uppercase() {
+        m if m.is_empty() && op_type == "kong_mutate" => "PATCH".to_owned(),
+        m => m,
+    };
+    request_hash(&json!({
+        "opType": op_type,
+        "target": body_str(body, "target"),
+        "vmId": body_str(body, "vmId"),
+        "clusterId": body_str(body, "clusterId"),
+        "namespace": body_str(body, "namespace"),
+        "kind": body_str(body, "kind"),
+        "method": method,
+        "payload": body.get("payload").cloned().unwrap_or_else(|| json!({})),
+    }))
+}
+
+const OPS_TYPES: &[&str] = &["vm_service", "vm_config", "vm_git_pull", "kong_mutate", "ocp_rollout", "ocp_configmap"];
+
+// Server-resolved (clusterId, label) of the target; the client's label is display-only.
+fn target_identity(state: &AppState, user_id: &str, op_type: &str, body: &Value) -> (String, String) {
+    match op_type {
+        "vm_service" | "vm_config" | "vm_git_pull" => {
+            let id = body_str(body, "vmId");
+            let label = super::policies::stored_label(state, user_id, "vms", &id);
+            (id, label)
+        }
+        "ocp_rollout" | "ocp_configmap" => {
+            let id = body_str(body, "clusterId");
+            let label = super::policies::stored_label(state, user_id, "openshift_clusters", &id);
+            (id, label)
+        }
+        _ => (String::new(), super::policies::stored_label(state, user_id, "kong_connections", "")),
+    }
+}
+
+fn check_op_request(op_type: &str, body: &Value) -> Result<(), AppError> {
+    if body_str(body, "target").is_empty() || !OPS_TYPES.contains(&op_type) {
+        return Err(AppError::bad_request("Invalid operation type or target."));
+    }
+    let missing = match op_type {
+        "vm_service" | "vm_config" | "vm_git_pull" => body_str(body, "vmId").is_empty().then_some("vmId"),
+        "ocp_rollout" | "ocp_configmap" => body_str(body, "clusterId").is_empty().then_some("clusterId"),
+        _ => None,
+    };
+    match missing {
+        Some(field) => Err(AppError::bad_request(format!("{field} is required for {op_type}."))),
+        None => Ok(()),
     }
 }
 
@@ -210,45 +303,23 @@ pub async fn ops_preview(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let op_type = body.get("opType").and_then(Value::as_str).unwrap_or("");
+    check_op_request(op_type, &body)?;
     let env = super::policies::op_env(&state, &user.id, op_type, &body);
     let env = env.as_str();
-    if !super::policies::is_env_allowed(&state, &user.id, env) {
-        return Err(AppError::forbidden(
-            "Production environment or environment not allowed in Settings → Policies.",
-        ));
+    if let Some(reason) = super::policies::env_denial(&state, &user.id, env) {
+        return Err(AppError::forbidden(reason));
     }
-    let target = body.get("target").and_then(Value::as_str).unwrap_or("").trim();
-    if target.is_empty()
-        || !matches!(
-            op_type,
-            "vm_service" | "vm_config" | "kong_mutate" | "ocp_rollout" | "ocp_configmap"
-        )
-    {
-        return Err(AppError::bad_request("Invalid operation type or target."));
-    }
-    let token = issue_preview_token(&user.id, op_type, target, env);
-    let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned();
-    let (cluster_id, cluster_label) = match op_type {
-        "vm_service" | "vm_config" => {
-            let id = field("vmId");
-            let label = super::policies::stored_label(&state, &user.id, "vms", &id);
-            (id, label)
-        }
-        "ocp_rollout" | "ocp_configmap" => {
-            let id = field("clusterId");
-            let label = super::policies::stored_label(&state, &user.id, "openshift_clusters", &id);
-            (id, label)
-        }
-        _ => (String::new(), "Kong".to_owned()),
-    };
+    let target = body_str(&body, "target");
+    let token = issue_preview_token(&user.id, op_type, &target, env, &ops_request_hash(op_type, &body));
+    let (cluster_id, cluster_label) = target_identity(&state, &user.id, op_type, &body);
     Ok(Json(json!({
         "previewToken": token,
         "preview": {
             "opType": op_type,
             "clusterId": cluster_id,
             "clusterLabel": cluster_label,
-            "namespace": field("namespace"),
-            "kind": field("kind"),
+            "namespace": body_str(&body, "namespace"),
+            "kind": body_str(&body, "kind"),
             "target": target,
             "environment": env,
             "action": body.get("action").and_then(Value::as_str).unwrap_or("update"),
@@ -265,34 +336,31 @@ pub async fn ops_execute(
     Json(body): Json<Value>,
 ) -> Result<Response, AppError> {
     let op_type = body.get("opType").and_then(Value::as_str).unwrap_or("");
+    check_op_request(op_type, &body)?;
     let env = super::policies::op_env(&state, &user.id, op_type, &body);
     let env = env.as_str();
-    let target = body.get("target").and_then(Value::as_str).unwrap_or("").trim();
+    let target = body_str(&body, "target");
+    let target = target.as_str();
     let case_id = body.get("caseId").and_then(Value::as_str);
-    let namespace = body.get("namespace").and_then(Value::as_str).unwrap_or("").trim();
-    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim();
-    let cluster_label = body.get("clusterLabel").and_then(Value::as_str).unwrap_or(op_type).trim();
-    let workload_kind = body.get("kind").and_then(Value::as_str).unwrap_or(op_type).trim();
-    if !super::policies::is_env_allowed(&state, &user.id, env) {
+    let namespace = body_str(&body, "namespace");
+    let namespace = namespace.as_str();
+    let (resolved_id, cluster_label) = target_identity(&state, &user.id, op_type, &body);
+    let cluster_id = resolved_id.as_str();
+    let cluster_label = cluster_label.as_str();
+    let workload_kind = match body_str(&body, "kind") {
+        k if k.is_empty() => op_type.to_owned(),
+        k => k,
+    };
+    let workload_kind = workload_kind.as_str();
+    if let Some(reason) = super::policies::env_denial(&state, &user.id, env) {
         let rid = record_receipt(
-            &state,
-            &user,
-            case_id,
-            op_type,
-            cluster_id,
-            cluster_label,
-            if namespace.is_empty() { env } else { namespace },
-            target,
-            workload_kind,
-            env,
-            "denied",
-            "Target rejected by non-production policy.",
-            "No changes made.",
+            &state, &user, case_id, op_type, cluster_id, cluster_label, namespace, target, workload_kind, env,
+            "denied", &reason, "No changes made.",
         )?;
-        return Ok(denied_response(&rid, "Target rejected by non-production policy."));
+        return Ok(denied_response(&rid, &reason));
     }
     let supplied = body.get("previewToken").and_then(Value::as_str).unwrap_or("");
-    if !consume_preview_token(supplied, &user.id, op_type, target, env) {
+    if !consume_preview_token(supplied, &user.id, op_type, target, env, &ops_request_hash(op_type, &body)) {
         return Err(AppError::forbidden("A valid preview is required before execute."));
     }
     let mut payload_result = Value::Null;
@@ -325,9 +393,26 @@ pub async fn ops_execute(
                 Err(err) => classify_op_error(err, "Failed to save SSH host config file."),
             }
         }
+        "vm_git_pull" => {
+            let vm_id = body_str(&body, "vmId");
+            match crate::machines::git_pull_inner(&state, &user, &vm_id, body.get("payload").cloned().unwrap_or_else(|| json!({}))).await {
+                Ok(val) => {
+                    payload_result = val;
+                    (
+                        "success",
+                        format!("Git pull --ff-only in {target} succeeded."),
+                        "Check the repository state and restart dependent services if needed.".to_owned(),
+                    )
+                }
+                Err(err) => classify_op_error(err, "Git pull on the SSH host failed."),
+            }
+        }
         "kong_mutate" => {
-            let method_str = body.get("method").and_then(Value::as_str).unwrap_or("PATCH");
-            let method = match method_str {
+            let method_str = match body_str(&body, "method").to_ascii_uppercase() {
+                m if m.is_empty() => "PATCH".to_owned(),
+                m => m,
+            };
+            let method = match method_str.as_str() {
                 "POST" => axum::http::Method::POST,
                 "DELETE" => axum::http::Method::DELETE,
                 _ => axum::http::Method::PATCH,
@@ -410,7 +495,7 @@ pub async fn ops_execute(
         op_type,
         cluster_id,
         cluster_label,
-        if namespace.is_empty() { env } else { namespace },
+        namespace,
         target,
         workload_kind,
         env,
@@ -467,6 +552,38 @@ pub(crate) fn record_receipt(
     Ok(id)
 }
 
+// The environment label is advisory (same user can edit it), so every change is audited.
+pub(crate) fn log_env_change(
+    state: &AppState,
+    user: &User,
+    kind: &str,
+    id: &str,
+    label: &str,
+    old: &str,
+    new: &str,
+) -> Result<(), AppError> {
+    let (old, new) = (old.trim(), new.trim());
+    if old == new {
+        return Ok(());
+    }
+    record_receipt(
+        state,
+        user,
+        None,
+        "env_relabel",
+        id,
+        label,
+        "",
+        kind,
+        "Environment",
+        new,
+        "success",
+        &format!("Environment label on {kind} changed from \"{old}\" to \"{new}\". The label is advisory."),
+        "Policy checks read this label; confirm the change was intended.",
+    )?;
+    Ok(())
+}
+
 pub async fn list_activity(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -487,11 +604,9 @@ pub async fn list_activity(
         params.push(json!(status));
     }
     if !target.is_empty() {
-        sql.push_str(" AND (workload_name LIKE ? OR namespace_name LIKE ? OR action_type LIKE ?)");
+        sql.push_str(" AND (workload_name LIKE ? OR namespace_name LIKE ? OR action_type LIKE ? OR cluster_label LIKE ?)");
         let pat = format!("%{target}%");
-        params.push(json!(pat.clone()));
-        params.push(json!(pat.clone()));
-        params.push(json!(pat));
+        params.extend(std::iter::repeat_n(json!(pat), 4));
     }
     sql.push_str(" ORDER BY created_at DESC LIMIT 200");
     let receipts = state.db.query(&sql, &params)?;
@@ -504,23 +619,53 @@ mod tests {
 
     #[test]
     fn preview_token_is_single_use_and_bound_to_its_request() {
-        let token = issue_preview_token("u1", "vm_service", "app", "staging");
-        assert!(!consume_preview_token(&token, "u2", "vm_service", "app", "staging"));
-        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging"), "burned by the failed try");
-        let token = issue_preview_token("u1", "vm_service", "app", "staging");
-        assert!(consume_preview_token(&token, "u1", "vm_service", "app", "staging"));
-        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging"));
+        let token = issue_preview_token("u1", "vm_service", "app", "staging", "h1");
+        assert!(!consume_preview_token(&token, "u2", "vm_service", "app", "staging", "h1"));
+        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging", "h1"), "burned by the failed try");
+        let token = issue_preview_token("u1", "vm_service", "app", "staging", "h1");
+        assert!(consume_preview_token(&token, "u1", "vm_service", "app", "staging", "h1"));
+        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging", "h1"));
+    }
+
+    #[test]
+    fn preview_token_rejects_a_different_request_hash() {
+        let token = issue_preview_token("u1", "vm_service", "app", "staging", "h1");
+        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging", "h2"));
+    }
+
+    #[test]
+    fn request_hash_binds_payload_cluster_namespace_and_method_but_not_labels() {
+        let base = json!({"target":"app","vmId":"v1","payload":{"serviceName":"app","action":"restart"}});
+        let h = ops_request_hash("vm_service", &base);
+        let other_action = json!({"target":"app","vmId":"v1","payload":{"serviceName":"app","action":"stop"}});
+        let other_unit = json!({"target":"app","vmId":"v1","payload":{"serviceName":"db","action":"restart"}});
+        let other_vm = json!({"target":"app","vmId":"v2","payload":{"serviceName":"app","action":"restart"}});
+        for changed in [other_action, other_unit, other_vm] {
+            assert_ne!(h, ops_request_hash("vm_service", &changed));
+        }
+        let reordered = json!({"payload":{"action":"restart","serviceName":"app"},"vmId":"v1","target":"app","clusterLabel":"x","summary":"y"});
+        assert_eq!(h, ops_request_hash("vm_service", &reordered), "key order and display fields do not matter");
+        let ns_a = json!({"target":"api","clusterId":"c1","namespace":"a"});
+        let ns_b = json!({"target":"api","clusterId":"c1","namespace":"b"});
+        assert_ne!(ops_request_hash("ocp_rollout", &ns_a), ops_request_hash("ocp_rollout", &ns_b));
+        let kong_default = json!({"target":"s","payload":{}});
+        let kong_patch = json!({"target":"s","method":"patch","payload":{}});
+        assert_eq!(ops_request_hash("kong_mutate", &kong_default), ops_request_hash("kong_mutate", &kong_patch));
+        assert_ne!(
+            ops_request_hash("kong_mutate", &kong_default),
+            ops_request_hash("kong_mutate", &json!({"target":"s","method":"DELETE","payload":{}}))
+        );
     }
 
     #[test]
     fn expired_preview_token_is_rejected() {
-        let token = issue_preview_token("u1", "ocp_rollout", "api", "dev");
+        let token = issue_preview_token("u1", "ocp_rollout", "api", "dev", "h");
         let old = std::time::Instant::now().checked_sub(PREVIEW_TTL + std::time::Duration::from_secs(1));
         if let (Some(old), Ok(mut tokens)) = (old, PREVIEW_TOKENS.lock())
             && let Some(entry) = tokens.get_mut(&token)
         {
             entry.1 = old;
         }
-        assert!(!consume_preview_token(&token, "u1", "ocp_rollout", "api", "dev"));
+        assert!(!consume_preview_token(&token, "u1", "ocp_rollout", "api", "dev", "h"));
     }
 }

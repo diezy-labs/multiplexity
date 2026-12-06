@@ -486,3 +486,26 @@ async fn card_keys_stage_deletions_profile_guards_and_bola_isolation() -> Result
 
     Ok(())
 }
+
+#[tokio::test]
+async fn board_roles_reject_allow_all_for_cli_providers() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state, dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let create = |provider: &str, permission: &str| json!({ "name": "R", "provider": provider, "permission": permission });
+    // Same rule as Chat: CLI providers never get the sandbox bypass.
+    for provider in ["codex", "kiro", "antigravity"] {
+        let res = request(&app, Method::POST, "/api/board-roles", &cookie, create(provider, "allow-all")).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{provider}");
+        let body = value(res).await;
+        assert!(body["error"].as_str().unwrap_or("").contains("Allow All"));
+    }
+    let ok = request(&app, Method::POST, "/api/board-roles", &cookie, create("codex", "ask")).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let api = request(&app, Method::POST, "/api/board-roles", &cookie, create("openai", "allow-all")).await;
+    assert_eq!(api.status(), StatusCode::OK, "API providers keep their existing behaviour");
+    let role_id = value(ok).await["role"]["id"].as_str().unwrap_or("").to_owned();
+    let patch = request(&app, Method::PATCH, &format!("/api/board-roles/{role_id}"), &cookie, json!({ "permission": "allow-all" })).await;
+    assert_eq!(patch.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}

@@ -173,6 +173,9 @@ pub(crate) async fn start_card_run(
         connection.model.clone()
     };
     connection.check_enabled(&model)?;
+    settings::reject_cli_allow_all(&connection.provider, text(&role, "permission")).map_err(|err| {
+        AppError::forbidden(format!("Role \"{}\": {}", text(&role, "name"), err.message))
+    })?;
 
     let mut worktree_override: Option<PathBuf> = None;
     let repo_path = text(&card, "repo_path").to_owned();

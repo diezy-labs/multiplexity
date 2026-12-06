@@ -695,6 +695,22 @@ pub async fn call_mcp_tool(
     }
     let redactor = super::policies::redactor(&state, &user.id);
     let (is_error, redacted, structured) = extract_mcp_call_output(&resp_json, &redactor);
+    // Read-only by construction; the receipt keeps the call traceable in Activity.
+    super::ops::record_receipt(
+        &state,
+        &user,
+        None,
+        "mcp_call",
+        &id,
+        row["label"].as_str().unwrap_or(""),
+        "",
+        tool_name,
+        "MCP read-only",
+        "",
+        if is_error { "unknown" } else { "success" },
+        if is_error { "Read-only MCP tool returned an error." } else { "Read-only MCP tool call completed." },
+        "Output redacted and capped; arguments are not stored.",
+    )?;
     let truncated = redacted.chars().count() > MAX_CALL_OUTPUT_CHARS;
     let bounded: String = redacted.chars().take(MAX_CALL_OUTPUT_CHARS).collect();
     Ok(Json(json!({

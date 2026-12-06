@@ -71,6 +71,9 @@ impl Store {
                 "TEXT NOT NULL DEFAULT ''",
             ),
             ("database_connections", "ssl_mode", "TEXT NOT NULL DEFAULT ''"),
+            // Existing rows migrate to read-only; writes need an explicit opt-in.
+            ("database_connections", "read_only", "INTEGER NOT NULL DEFAULT 1"),
+            ("database_connections", "environment", "TEXT NOT NULL DEFAULT ''"),
             ("openshift_clusters", "ca_pem", "TEXT NOT NULL DEFAULT ''"),
             ("vms", "environment", "TEXT NOT NULL DEFAULT ''"),
             ("openshift_clusters", "environment", "TEXT NOT NULL DEFAULT ''"),

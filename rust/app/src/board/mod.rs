@@ -294,6 +294,7 @@ fn validate_role_fields(body: &Value) -> Result<(String, String, String, String,
     if !matches!(permission, "read-only" | "ask" | "allow-all") {
         return Err(AppError::bad_request("Invalid permission mode."));
     }
+    settings::reject_cli_allow_all(provider, permission)?;
     let mode = text(body, "executionMode").trim();
     let mode = if mode.is_empty() { "api_analyze" } else { mode };
     if !matches!(mode, "api_analyze" | "cli_worktree") {
