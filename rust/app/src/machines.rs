@@ -27,7 +27,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/vms/{id}/services/logs", get(service_logs))
         .route("/api/vms/{id}/services/test-port", post(test_port))
         .route("/api/vms/{id}/services/git", get(git_info))
-        .route("/api/vms/{id}/services/git-pull", post(git_pull))
         .route("/api/vms/{id}/files/list", get(files))
         .route("/api/vms/{id}/files/read", get(read_file))
         .route("/api/vms/{id}/projects", get(projects))
@@ -268,7 +267,17 @@ async fn update(
         ),
         &values,
     )?;
-    Ok(Json(public_vm(vm(&state, &user.id, &id)?)))
+    let updated = vm(&state, &user.id, &id)?;
+    crate::pilot::ops::log_env_change(
+        &state,
+        &user,
+        "VM",
+        &id,
+        text(&updated, "label"),
+        text(&old, "environment"),
+        text(&updated, "environment"),
+    )?;
+    Ok(Json(public_vm(updated)))
 }
 async fn remove(
     State(state): State<AppState>,
@@ -648,21 +657,22 @@ async fn git_info(
         Err(_) => Ok(Json(json!({"isRepo":false}))),
     }
 }
-async fn git_pull(
-    State(state): State<AppState>,
-    Extension(user): Extension<User>,
-    Path(id): Path<String>,
-    Json(body): Json<Value>,
-) -> ApiResult {
+// Reached only through /api/ops (vm_git_pull): env guard, preview token and receipt.
+pub(crate) async fn git_pull_inner(
+    state: &AppState,
+    user: &User,
+    id: &str,
+    body: Value,
+) -> Result<Value, AppError> {
     let path = required(&body, "path")?;
     let output = execute(
-        &state,
+        state,
         &user.id,
-        &id,
+        id,
         &format!("cd {} && git pull --ff-only", quote(&path)),
     )
     .await?;
-    Ok(Json(json!({"success":true,"output":output,"path":path})))
+    Ok(json!({"success":true,"output":output,"path":path}))
 }
 fn query_path(query: &HashMap<String, String>, key: &str) -> Result<String, AppError> {
     let value = query

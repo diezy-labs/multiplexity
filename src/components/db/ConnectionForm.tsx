@@ -40,6 +40,8 @@ export default function ConnectionForm({
   const [username, setUsername] = useState(initialData?.username ?? '');
   const [password, setPassword] = useState('');
   const [sslMode, setSslMode] = useState(initialData?.sslMode ?? '');
+  const [readOnly, setReadOnly] = useState(initialData?.readOnly ?? true);
+  const [environment, setEnvironment] = useState(initialData?.environment ?? '');
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -60,6 +62,8 @@ export default function ConnectionForm({
       setUsername(initialData.username);
       setPassword('');
       setSslMode(initialData.sslMode ?? '');
+      setReadOnly(initialData.readOnly ?? true);
+      setEnvironment(initialData.environment ?? '');
       setErrors({});
     }
   }, [initialData]);
@@ -87,6 +91,8 @@ export default function ConnectionForm({
       username: username.trim(),
       password,
       sslMode,
+      readOnly,
+      environment: environment.trim(),
     };
 
     const result = onSubmit(formData);
@@ -269,6 +275,32 @@ export default function ConnectionForm({
           <option value="verify-full">Verify Full Hostname</option>
         </Select>
       </div>
+
+      <div>
+        <label htmlFor="db-environment" className="block text-sm font-medium mb-1">
+          Environment
+        </label>
+        <input
+          id="db-environment"
+          value={environment}
+          onChange={(e) => setEnvironment(e.target.value)}
+          disabled={isSubmitting}
+          placeholder="e.g. staging (writes are blocked when empty or production)"
+          className="ui-field w-full disabled:opacity-50"
+        />
+      </div>
+
+      <label className="inline-flex items-center gap-2 text-sm cursor-pointer select-none">
+        <input
+          type="checkbox"
+          className="ui-checkbox ui-checkbox-sm"
+          checked={!readOnly}
+          onChange={(e) => setReadOnly(!e.target.checked)}
+          disabled={isSubmitting}
+        />
+        <span className="font-medium">Allow writes &amp; DDL</span>
+        <span className="text-[var(--ui-text-muted)]">(non-production only; recorded in Activity)</span>
+      </label>
 
       <div className="flex gap-2 justify-end pt-2">
         {onCancel && (

@@ -1070,11 +1070,7 @@ async fn chat(
         ));
     }
 
-    if settings::is_cli(&connection.provider) && text(&body, "permission") == "allow-all" {
-        return Err(AppError::forbidden(
-            "Chat CLI execution does not allow sandbox bypass.",
-        ));
-    }
+    settings::reject_cli_allow_all(&connection.provider, text(&body, "permission"))?;
     let model = text(&body, "model");
     connection.check_enabled(if model.is_empty() {
         &connection.model

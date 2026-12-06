@@ -12,6 +12,9 @@ export interface ConnectionFormData {
   username: string;
   password: string;
   sslMode?: string;
+  /** Stored on the connection; the API default is true (writes blocked). */
+  readOnly?: boolean;
+  environment?: string;
 }
 
 export interface ConnectionFormInitialData {
@@ -20,6 +23,8 @@ export interface ConnectionFormInitialData {
   port: number;
   username: string;
   sslMode?: string;
+  readOnly?: boolean;
+  environment?: string;
 }
 
 export interface FieldErrors {

@@ -24,18 +24,11 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/api/konga",
-            get(kong_get)
-                .put(kong_save)
-                .post(kong_create)
-                .patch(kong_patch)
-                .delete(kong_delete),
+            get(kong_get).put(kong_save),
         )
         .route(
             "/api/openshift",
-            get(ocp_get)
-                .put(ocp_save)
-                .post(ocp_action)
-                .delete(ocp_delete),
+            get(ocp_get).put(ocp_save).delete(ocp_delete),
         )
 }
 
@@ -425,67 +418,13 @@ async fn kong_save(
         None => previous.as_ref().map(|r| string(r, "environment").to_owned()).unwrap_or_default(),
     };
     state.db.execute("INSERT INTO kong_connections(user_id,admin_url,token_encrypted,token_iv,token_auth_tag,environment) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET admin_url=excluded.admin_url,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,environment=excluded.environment", &[json!(user.id),json!(url),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(environment)])?;
+    crate::pilot::ops::log_env_change(
+        &state, &user, "Kong connection", "", "Kong",
+        previous.as_ref().map(|r| string(r, "environment")).unwrap_or(""), &environment,
+    )?;
     Ok(Json(json!({"success":true,"version":result["version"]})))
 }
-async fn kong_create(
-    State(s): State<AppState>,
-    Extension(u): Extension<User>,
-    Json(b): Json<Value>,
-) -> ApiResult {
-    kong_mutate(s, u, b, Method::POST).await
-}
-async fn kong_patch(
-    State(s): State<AppState>,
-    Extension(u): Extension<User>,
-    Json(b): Json<Value>,
-) -> ApiResult {
-    kong_mutate(s, u, b, Method::PATCH).await
-}
-async fn kong_delete(
-    State(s): State<AppState>,
-    Extension(u): Extension<User>,
-    Json(b): Json<Value>,
-) -> ApiResult {
-    kong_mutate(s, u, b, Method::DELETE).await
-}
-async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -> ApiResult {
-    let env = crate::pilot::policies::stored_env(&state, &user.id, "kong_connections", "");
-    let entity = string(&body, "entity").to_owned();
-    let target = if method == Method::POST {
-        string(&body["data"], "name").trim().to_owned()
-    } else {
-        string(&body, "id").to_owned()
-    };
-    let target_label = if target.is_empty() { entity.clone() } else { target };
-    let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
-    if !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
-        let _ = crate::pilot::ops::record_receipt(
-            &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
-            "denied", "Target rejected by non-production policy.", "No changes made.",
-        );
-        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
-    }
-    match kong_mutate_inner(state.clone(), user.clone(), body, method.clone()).await {
-        Ok(val) => {
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
-                "success", &format!("Kong {method} mutation on {target_label} succeeded."), "Inspect the Kong service/route list.",
-            );
-            Ok(Json(val))
-        }
-        Err(err) => {
-            let (status, summary, post) = crate::pilot::ops::classify_op_error(
-                AppError::new(err.status, err.message.clone()),
-                "Kong Admin API mutation failed.",
-            );
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
-                status, &summary, &post,
-            );
-            Err(err)
-        }
-    }
-}
+// Kong mutations are only reachable through /api/ops (preview token, env guard, receipt).
 pub(crate) async fn kong_mutate_inner(state: AppState, user: User, body: Value, method: Method) -> Result<Value, AppError> {
     if body.to_string().len() > 16000 {
         return Err(bad("Payload is too large."));
@@ -989,6 +928,10 @@ async fn ocp_save(
     state.db.execute("INSERT INTO openshift_clusters(id,user_id,label,api_url,console_url,auth_type,idp,username,token_encrypted,token_iv,token_auth_tag,insecure_tls,ca_pem,environment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET environment=excluded.environment, label=excluded.label,api_url=excluded.api_url,console_url=excluded.console_url,auth_type=excluded.auth_type,idp=excluded.idp,username=excluded.username,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,insecure_tls=excluded.insecure_tls,ca_pem=excluded.ca_pem,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(label),json!(api),json!(console),json!(auth_type),json!(idp),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(if insecure{1}else{0}),json!(ca_pem),json!(environment)])?;
     let row = connection(&state, &user, "openshift_clusters", Some(&id))?
         .ok_or_else(|| AppError::internal("Failed to save cluster."))?;
+    crate::pilot::ops::log_env_change(
+        &state, &user, "OpenShift cluster", &id, &label,
+        previous.as_ref().map(|r| string(r, "environment")).unwrap_or(""), &environment,
+    )?;
     Ok(Json(
         json!({"success":true,"cluster":public_cluster(&row),"apiUrl":api,"consoleUrl":console,"projectCount":projects["items"].as_array().map(Vec::len).unwrap_or(0)}),
     ))
@@ -1105,120 +1048,6 @@ pub(crate) async fn ocp_save_configmap(
     .await
 }
 
-async fn ocp_action(
-    State(state): State<AppState>,
-    Extension(user): Extension<User>,
-    Json(body): Json<Value>,
-) -> ApiResult {
-    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("");
-    let env = crate::pilot::policies::stored_env(&state, &user.id, "openshift_clusters", cluster_id);
-    let env = env.as_str();
-    let env_label = if env.is_empty() { "unscoped" } else { env };
-    let action = string(&body, "action");
-    let op_type = if action == "save-configmap" { "ocp_configmap" } else { "ocp_rollout" };
-    let project_raw = string(&body, "project");
-    let name_raw = string(&body, "name");
-    let kind_raw = if action == "save-configmap" { "ConfigMap" } else { string(&body, "kind") };
-    if !crate::pilot::policies::is_env_allowed(&state, &user.id, env) {
-        let _ = crate::pilot::ops::record_receipt(
-            &state, &user, None, op_type, cluster_id, op_type, project_raw, name_raw, kind_raw, env_label,
-            "denied", "Target rejected by non-production policy.", "No changes made.",
-        );
-        return Err(AppError::forbidden("Production environment or environment not allowed in Settings → Policies."));
-    }
-    let row = connection(
-        &state,
-        &user,
-        "openshift_clusters",
-        body.get("clusterId").and_then(Value::as_str),
-    )?
-    .ok_or_else(|| {
-        AppError::new(
-            StatusCode::CONFLICT,
-            "Connect OpenShift API first.",
-        )
-    })?;
-    let project = k8s_name(project_raw)?;
-    let name = k8s_name(name_raw)?;
-    let (endpoint, method, data, content_type) = match action {
-        "rollout-restart" if string(&body, "kind") == "DeploymentConfig" => (
-            format!(
-                "/apis/apps.openshift.io/v1/namespaces/{project}/deploymentconfigs/{name}/instantiate"
-            ),
-            Method::POST,
-            json!({"kind":"DeploymentRequest","apiVersion":"apps.openshift.io/v1","name":name,"latest":true,"force":true}),
-            "application/json",
-        ),
-        "rollout-restart" => (
-            format!("/apis/apps/v1/namespaces/{project}/deployments/{name}"),
-            Method::PATCH,
-            json!({"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":chrono::Utc::now().to_rfc3339()}}}}}),
-            "application/strategic-merge-patch+json",
-        ),
-        "save-configmap" => {
-            let data = body["data"]
-                .as_object()
-                .ok_or_else(|| bad("Invalid ConfigMap data."))?;
-            if data.iter().any(|(k, v)| {
-                k.is_empty()
-                    || k.len() > 253
-                    || !k
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
-                    || !(v.is_string() || v.is_null())
-            }) {
-                return Err(bad("Invalid ConfigMap data."));
-            }
-            (
-                format!("/api/v1/namespaces/{project}/configmaps/{name}"),
-                Method::PATCH,
-                json!({"data":data}),
-                "application/merge-patch+json",
-            )
-        }
-        _ => return Err(bad("Unknown action.")),
-    };
-    let cluster_label = string(&row, "label");
-    let resolved_cid = string(&row, "id");
-    match remote_json_ca(
-        string(&row, "api_url"),
-        &token(&state, &row)?,
-        &endpoint,
-        method,
-        Some(&data),
-        false,
-        row["insecure_tls"] == 1,
-        string(&row, "ca_pem"),
-        content_type,
-    )
-    .await
-    {
-        Ok(result) => {
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, op_type, resolved_cid, cluster_label, project, name, kind_raw, env_label,
-                "success", &format!("Direct OpenShift {action} on {name} ({project}) succeeded."),
-                "Verify OpenShift resource status.",
-            );
-            Ok(Json(if action == "save-configmap" {
-                json!({"success":true,"item":result})
-            } else {
-                json!({"success":true,"result":result})
-            }))
-        }
-        Err(err) => {
-            let (status, summary, post) = crate::pilot::ops::classify_op_error(
-                AppError::new(err.status, err.message.clone()),
-                "OpenShift operation failed.",
-            );
-            let _ = crate::pilot::ops::record_receipt(
-                &state, &user, None, op_type, resolved_cid, cluster_label, project, name, kind_raw, env_label,
-                status, &summary, &post,
-            );
-            Err(err)
-        }
-    }
-}
-
 #[derive(Default)]
 struct ExecSlot {
     generation: u64,
@@ -1243,11 +1072,14 @@ pub fn register_ocp(socket: SocketRef, state: AppState, user: User) {
                 return;
             };
             let result = open_exec(&state, &user, &socket, &body, current, generation).await;
-            if let Err(_error) = result {
-                let _ = socket.emit(
-                    "ocp:exec:error",
-                    "Pod exec failed. Check cluster, pod, token, and TLS.",
-                );
+            if let Err(error) = result {
+                // Policy denials carry an actionable reason; other errors stay generic.
+                let message = if error.status == StatusCode::FORBIDDEN {
+                    error.message
+                } else {
+                    "Pod exec failed. Check cluster, pod, token, and TLS.".to_owned()
+                };
+                let _ = socket.emit("ocp:exec:error", &message);
             }
         }
     });
@@ -1318,6 +1150,14 @@ async fn open_exec(
         body.get("clusterId").and_then(Value::as_str),
     )?
     .ok_or_else(|| bad("Cluster not found."))?;
+    let (cluster_id, cluster_label, env) = (string(&row, "id"), string(&row, "label"), string(&row, "environment"));
+    if let Some(reason) = crate::pilot::policies::env_denial(state, &user.id, env) {
+        crate::pilot::ops::record_receipt(
+            state, user, None, "ocp_exec", cluster_id, cluster_label, namespace, pod, "PodExec", env,
+            "denied", &reason, "No exec session opened.",
+        )?;
+        return Err(AppError::forbidden(reason));
+    }
     let secret = token(state, &row)?;
     let mut url =
         url::Url::parse(string(&row, "api_url")).map_err(|_| bad("Invalid cluster URL."))?;
@@ -1394,6 +1234,11 @@ async fn open_exec(
         }
         active.sender = Some(sender);
     }
+    // One receipt per exec session, not per command typed in it.
+    crate::pilot::ops::record_receipt(
+        state, user, None, "ocp_exec", cluster_id, cluster_label, namespace, pod, "PodExec", env,
+        "success", "Interactive exec session opened.", "Commands typed in the session are not recorded.",
+    )?;
     let _ = socket.emit("ocp:exec:ready", &());
     loop {
         tokio::select! {

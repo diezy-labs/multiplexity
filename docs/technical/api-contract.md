@@ -14,16 +14,16 @@
 
 | Domain | Router Module | Endpoints | Auth & Guardrails |
 | :--- | :--- | :--- | :--- |
-| **Auth & Health** | `auth.rs`, `lib.rs` | `GET /api/health`, `ANY /api/auth/{action}` (`session`, `login`, `setup`, `desktop-setup`, `signout`, `hello` -> `410`) | Rate limit `20/900s`, Hello blocked `410` |
+| **Auth & Health** | `auth.rs`, `lib.rs` | `GET /api/health`, `GET /api/auth/csrf`, `POST /api/auth/callback/credentials`, `ANY /api/auth/{action}` (`session`, `login`, `setup`, `desktop-setup`, `signout`, `hello` -> `410`) | Rate limit `20/900s`, Hello blocked `410` |
 | **Account, Prefs, Workspace** | `core.rs` | `GET/POST /api/account`, `GET/PUT /api/preferences`, `GET/PUT /api/appearance`, `GET/POST/DELETE /api/snippets`, `GET/POST /api/artifacts`, `POST /api/external/open` | `core.rs` scope allowlist, artifact symlink/path check, external URL IP/scheme guard |
 | **AI Chat & Settings** | `ai.rs` | `GET/POST/PATCH/DELETE /api/ai/settings`, `POST /api/ai/detect\|probe\|connect`, `GET /api/ai/models`, `GET/POST/PATCH/DELETE /api/ai/projects`, `GET /api/ai/projects/folders`, `GET/POST/PATCH/DELETE /api/ai/conversations`, `POST /api/ai/conversations/fork`, `GET/POST/DELETE /api/ai/chat`, `POST /api/ai/chat/cancel`, `POST /api/ai/analyze`, `POST /api/ai/preview` | SSE streaming, `redact_for_user`, `Operation` lock; **Delta (`BE-TECH-01`):** add `user_id` scoping on `ai_connections`/`ai_settings` |
-| **VMs & SSH** | `machines.rs`, `sockets.rs` | CRUD `/api/vms`, `/status`, `/resources`, `/services`, `/services/logs`, `/services/test-port`, `/services/git`, `/services/git-pull`, `/files/list\|read` (writes go through `POST /api/ops/execute`), `/projects`, `/logs/{project}`, `/logs/{project}/search\|{file}`; Socket.IO PTY | `user_id` scoped, TOFU SHA-256 host key pinning, optional key/passphrase auth |
-| **Databases** | `databases.rs`, `tunnel.rs` | CRUD `/api/databases`, `/connect\|disconnect\|status`, `POST /query`, `GET /history`, `POST /export`, `GET /schema`, `GET /schema/{database}`, `GET /schema/{database}/{table}` | `BEGIN READ ONLY` toggle, `single_statement` guard, `1000` rows max; **Delta (`BE-TECH-06`):** non-`public` PG schemas |
-| **Infra (Kong / OpenShift)** | `integrations.rs` | `GET/PUT/POST/PATCH/DELETE /api/konga`, `GET/PUT/POST/DELETE /api/openshift` (+ `entity=clusters\|events\|pods\|deployments\|configmaps\|services\|routes`), Pod Exec WS `ocp:exec:*` | `valid_url` SSRF check, default `insecureTls = false` |
+| **VMs & SSH** | `machines.rs`, `sockets.rs` | CRUD `/api/vms`, `/status`, `/resources`, `/services`, `/services/logs`, `/services/test-port`, `/services/git`, `/files/list\|read` (service actions, config saves and `git pull` go through `POST /api/ops/execute`, see 2.F), `/projects`, `/logs/{project}`, `/logs/{project}/search\|{file}`; Socket.IO PTY | `user_id` scoped, TOFU SHA-256 host key pinning, optional key/passphrase auth. A change of VM `environment` is written to Activity as `env_relabel` |
+| **Databases** | `databases.rs`, `tunnel.rs` | CRUD `/api/databases`, `/connect\|disconnect\|status`, `POST /query`, `GET /history`, `POST /export`, `GET /schema`, `GET /schema/{database}`, `GET /schema/{database}/{table}` | Per-connection stored `readOnly` (default `true`) and `environment` (see 2.G), `single_statement` guard, `1000` rows max; **Delta (`BE-TECH-06`):** non-`public` PG schemas |
+| **Infra (Kong / OpenShift)** | `integrations.rs` | `GET/PUT /api/konga`, `GET/PUT/DELETE /api/openshift` (+ `entity=clusters\|events\|pods\|deployments\|configmaps\|services\|routes`), Pod Exec WS `ocp:exec:*`. Kong and OpenShift mutations are not served here; they use `POST /api/ops/*` (2.F) | `valid_url` SSRF check, default `insecureTls = false`; pod exec needs a non-production `environment` on the cluster and writes one `ocp_exec` receipt per session |
 | **SCM Review** | `scm/mod.rs` | `GET /api/scm/profile`, `POST /api/scm/resolve`, `GET /api/scm/queue`, `GET /api/scm/pulls/{owner}/{repo}/{number}/{section}`, `POST .../open\|workspace`, `POST /api/scm/review/preview\|analyze` | GHES + Bitbucket DC read-only + CA PEM |
 | **Work Board** | `board/mod.rs` | `GET/POST /api/ai/profiles`, `DELETE /api/ai/profiles/{id}`, `GET/POST/PATCH/DELETE /api/board-roles`, `/api/boards`, `PUT /api/boards/{id}/stages`, `GET/POST /api/boards/{id}/cards`, `PATCH/DELETE /api/board-cards/{id}`, `POST /api/board-cards/{id}/transition\|run`, `POST /api/board-runs/{run_id}/approve\|cancel` | `user_id` scoped, stage delete `409`, `linkedCaseId` ownership check, isolated git worktree runs |
-| **Pilot Ops, Git, Cases, Policies** | `pilot/mod.rs` | `/api/cases*`, `/api/ops/preview\|execute`, `/api/activity`, `/api/workspace/git/*`, `/api/connectors*`, `/api/policies`, `/api/mcp*` | `WorktreeGuard`, symlink `120000` rejection, `60s` timeout, non-prod policy check, SSRF `valid_url` |
-| **Library & Skills** | `library/mod.rs` | `GET /api/library/apps`, `PATCH /api/library/apps/{id}`, `GET/PATCH /api/library/skill*` | Account-scoped app & skill visibility |
+| **Pilot Ops, Git, Cases, Policies** | `pilot/mod.rs` | `/api/cases*` (incl. `POST /api/cases/{id}/restart/preview\|execute`, `DELETE /api/cases/{id}/evidence/{item_id}`), `/api/ops/preview\|execute`, `/api/activity`, `/api/workspace/git/*` (incl. `apply-diff`), `/api/connectors*` (incl. `GET /api/connectors/{id}/jira/issue/{key}`), `/api/policies`, `/api/mcp*` | `WorktreeGuard`, symlink `120000` rejection, `60s` timeout, non-prod policy check, SSRF `valid_url` |
+| **Library & Skills** | `library/mod.rs` | `GET /api/library/apps`, `PATCH /api/library/apps/{id}`, `GET/PATCH /api/library/skill*` | Account-scoped app & skill visibility; skills at `GET /api/library/skills` |
 
 ### Chat workspace tools
 
@@ -71,6 +71,15 @@ Verified external upstream documentation ([`checkmarx.stoplight.io`](https://che
 }
 ```
 - **Validation:** Reject unsupported `edition` (must be `"cxone" | "cxsast" | "sca"`), validate `baseUrl` & `iamTokenUrl` with SSRF guard (`valid_url` + DNS check), never execute `POST /api/scans` (strictly read-only).
+
+#### `lockfileMatch` enum (one definition for API, UI and this document)
+
+| Value | Meaning | UI pill |
+| :--- | :--- | :--- |
+| `matched` | The case repo's lockfile has the package at the installed version. | success, check icon, `Matched (<lockfilePath>)` |
+| `version_mismatch` | The package is in the lockfile at another version. | warning, warning icon, `Version mismatch (<lockfilePath>)` |
+| `not_found` | A lockfile exists but does not list the package. | warning, warning icon, `Not in lockfile` |
+| `null` | No local repo is linked or no lockfile was read. | neutral, info icon, `No Local Repo Linked` |
 
 #### `POST /api/cases/{caseId}/ci-run` (`kind: "checkmarx"`) Response Schema
 ```json
@@ -167,7 +176,7 @@ Verified external upstream documentation ([`checkmarx.stoplight.io`](https://che
 Verified external specification (`https://modelcontextprotocol.io/specification/2025-11-25/server/tools`):
 - **Capabilities:** `initialize` + `notifications/initialized`, headers `Accept: application/json, text/event-stream`, `MCP-Protocol-Version: 2025-11-25`, `MCP-Session-Id`.
 - **`tools/list` Pagination (`BE-TECH-07`):** Loop `params.cursor` -> `result.nextCursor` (bounded to max `10` pages / `200` tools) during `POST /api/mcp/{id}/probe`.
-- **`POST /api/mcp/{id}/call` Request & Response (Existing in `mcp.rs:303` + Extension):**
+- **`POST /api/mcp/{id}/call` Request & Response (`call_mcp_tool` in `pilot/mcp.rs`):**
 ```json
 // Request
 {
@@ -192,6 +201,7 @@ Verified external specification (`https://modelcontextprotocol.io/specification/
   - `428 Precondition Required` if `confirmed !== true`.
   - `400 Bad Request` if `tool` is not in probed `tools_json`, server disabled, `transport != "http"` (unless opt-in `stdio`), or HTTP protocol error.
   - `200 OK` with `"isError": true` when the MCP server returns a tool-level error (`result.isError: true`), scrubbed via `redact_for_user`.
+- **Receipt:** every executed call writes one Activity receipt: `action_type: "mcp_call"`, `cluster_id` = server id, `cluster_label` = server label, `workload_name` = tool, `workload_kind: "MCP read-only"`, `status` `success` or `unknown` (tool error). Arguments and output are not stored.
 
 ---
 
@@ -211,3 +221,72 @@ Verified external specification (`https://modelcontextprotocol.io/specification/
   - PostgreSQL returns `{ "tables": [{ "schema": "billing", "name": "invoices" }, ...] }` excluding `pg_catalog` and `information_schema` (`MySQL`/`MariaDB` continue returning schema/database-scoped tables cleanly with optional `"schema"` field).
 - `GET /api/databases/{id}/schema/{database}/{table}?schema=<optional>`:
   - Uses explicit `table_schema = $1 AND table_name = $2` (defaulting to `'public'` when omitted for PG backward compatibility).
+
+---
+
+### F. Controlled Operations: preview, execute, restart, receipts (`FR-OPS-01`)
+
+All mutations of a VM, Kong or OpenShift target go through these endpoints. There is no other mutation route: `POST/PATCH/DELETE /api/konga`, `POST /api/openshift` and `POST /api/vms/{id}/services/git-pull` were removed (`405`/`404`).
+
+**Environment source.** The API reads `environment` from the stored target row (`vms`, `openshift_clusters`, `kong_connections`). A client-sent `environment` is ignored. The label is advisory, because the same user can edit it. Each change is written to Activity as `env_relabel` with the old and new value.
+
+**Policy.** A target is allowed only when its stored environment is non-empty, is not production (`is_prod_env`), and is in `allowedNonprodEnvs` (Settings → Policies). `is_prod_env` splits the value on non-alphanumerics and matches whole tokens `prod`, `production`, `prd`, `live`, with an optional `pre` prefix and trailing digits (`preprod`, `prod-1`). `nonprod` and `product` are not production; `non-prod` and `nonprod-prod` are, on purpose. Denials return `403` with a reason that tells the cases apart:
+
+| Case | Reason starts with |
+| :--- | :--- |
+| Empty or whitespace environment | `This target has no Environment label. Set Environment on the target ...` |
+| Production | `Production target (<env>) is blocked.` |
+| Not in allowed list | `Environment "<env>" is not in the allowed list in Settings → Policies.` |
+
+#### `POST /api/ops/preview`
+Request: `{ opType, target, vmId?, clusterId?, clusterLabel?, namespace?, kind?, method?, action?, payload?, summary?, diffPreview? }`. `opType` is one of `vm_service`, `vm_config`, `vm_git_pull`, `kong_mutate`, `ocp_rollout`, `ocp_configmap`. `vmId` is required for `vm_*`, `clusterId` for `ocp_*` (`400` otherwise).
+Response `200`:
+```json
+{
+  "previewToken": "<single-use, 300 s>",
+  "preview": {
+    "opType": "ocp_rollout", "clusterId": "c1", "clusterLabel": "stored label", "namespace": "orders",
+    "kind": "Deployment", "target": "api", "environment": "staging", "action": "update",
+    "isProd": false, "policyAllowed": true, "impact": "..."
+  }
+}
+```
+A blocked target never gets a `200` preview: the API answers `403` `{ "error": reason }` first. `isProd` and `policyAllowed` are classifications from the API; the UI must not derive them. `clusterLabel` always comes from storage (`Kong` for Kong).
+
+#### `POST /api/ops/execute`
+Request: the same body as the preview plus `previewToken` (and optional `caseId`). The token is single-use, expires after 300 s and is bound to the user, `opType`, `target`, the stored environment, and a SHA-256 of the normalized request: `target`, `vmId`, `clusterId`, `namespace`, `kind`, `method` (default `PATCH` for Kong) and `payload` (keys sorted). Labels, `summary` and `diffPreview` are not part of the hash. Changing any bound field after the preview returns `403 A valid preview is required before execute.`
+Responses:
+- `200` `{ "receipt": {...}, "result": {...}, "success": true|false }`.
+- `403` policy denial `{ "error": reason, "reason": reason, "status": "denied", "receiptId": "<uuid>" }`. A denied receipt is stored.
+- `403` `{ "error": "A valid preview is required before execute." }` for a missing, expired, reused or mismatched token. No receipt.
+- `400` unknown `opType` or missing target fields.
+
+`vm_git_pull` request: `{ opType: "vm_git_pull", vmId, target: "<path>", payload: { path: "<path>" } }`; it runs `git pull --ff-only` in `path`.
+
+#### `POST /api/cases/{id}/restart/preview` and `/restart/execute`
+Preview request: `{ clusterId, namespace, workload, kind?: "Deployment" | "DeploymentConfig", clusterLabel? }`. `clusterId` is required (`400` when empty); the environment is read from that cluster. Response: `{ previewToken, preview: { caseId, clusterId, cluster, namespace, workload, kind, environment, isProd, policyAllowed, impact } }`.
+Execute request: the same fields plus `previewToken`. The token is bound to case, cluster, namespace, workload and kind. Responses: `200 { receipt }`, `403` denial with `receiptId`, `403` for an invalid token. The FE does not send `environment`.
+
+#### Receipt (`operation_receipts`, `GET /api/activity`)
+`id, case_id, actor, action_type, cluster_id, cluster_label, namespace_name, workload_name, workload_kind, environment, status (success|denied|timeout|unknown), summary, post_check, created_at`. `cluster_label` is the stored label of the target and `environment` is the stored environment. `namespace_name` holds a real namespace only (empty for VM and Kong). `GET /api/activity?target=` searches `workload_name`, `namespace_name`, `action_type` and `cluster_label`.
+
+| `action_type` | Written when |
+| :--- | :--- |
+| `vm_service`, `vm_config`, `vm_git_pull`, `kong_mutate`, `ocp_rollout`, `ocp_configmap`, `rollout-restart` | an ops or restart execute ran, or was denied by policy |
+| `ocp_exec` | a pod exec session is opened (one per session, not per command), or denied |
+| `db_write`, `db_query` | a statement that looks like a write ran on a writable DB connection (`db_write`), or a writable connection was blocked by policy (`db_query`, `denied`) |
+| `mcp_call` | a read-only MCP tool call completed |
+| `env_relabel` | the `environment` of a VM, OpenShift cluster or Kong connection changed |
+
+#### Pod exec (`ocp:exec:open`, Socket.IO)
+The cluster's stored environment must pass the policy above. A denial emits `ocp:exec:error` with the reason and writes a denied `ocp_exec` receipt. Clusters saved before the `environment` column existed have an empty value and are denied until the owner sets it.
+
+---
+
+### G. Database connection write guard (`FR-INF-01`)
+
+`POST /api/databases` and `PUT /api/databases/{id}` accept `readOnly` (boolean, default `true`) and `environment` (string, 64 chars max). Responses include both. Rules:
+- A connection with `readOnly: true` rejects writes and DDL with `403` (keyword guard plus a read-only transaction). A client `readOnly: true` in the query body can only make a query stricter; `readOnly: false` never overrides a stored `true`.
+- `readOnly: false` is accepted only when the environment passes the policy in 2.F. Create or update with an empty or production environment returns `403`.
+- A query on a writable connection re-checks the stored environment. A blocked environment returns `403` and a denied `db_query` receipt; a statement that looks like a write writes a `db_write` receipt (best-effort keyword scan, so some read statements may also be recorded).
+- Existing rows migrate with `read_only = 1` and `environment = ''`.

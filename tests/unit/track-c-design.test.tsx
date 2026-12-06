@@ -152,8 +152,9 @@ describe('Track C — Design (DES-01..DES-03)', () => {
       expect(screen.getByText('Confirm Non-Production Restart')).toBeTruthy();
     });
     const dialog = screen.getByRole('dialog');
-    expect(within(dialog).getByText('staging')).toBeTruthy();
-    expect(within(dialog).getByText('Policy: Allowed')).toBeTruthy();
+    // No cluster: the API needs a clusterId, so no preview is requested and no policy badge is shown.
+    expect(within(dialog).queryByText('Policy: Allowed')).toBeNull();
+    expect((within(dialog).getByRole('button', { name: /Execute/ }) as HTMLButtonElement).disabled).toBe(true);
     const connectLink = within(dialog).getByRole('link', { name: /Connect a cluster first/i });
     expect(connectLink.getAttribute('href')).toBe('/openshift?connect=1');
   });
@@ -202,7 +203,9 @@ describe('Track C — Design (DES-01..DES-03)', () => {
         }
         if (url === '/api/cases/case-2/restart/preview' && init?.method === 'POST') {
           return jsonResponse({
+            previewToken: 'tok-1',
             preview: {
+              clusterId: 'cl-1',
               kind: 'Deployment',
               cluster: 'ocp-uat-01',
               namespace: 'auth-uat',
@@ -238,6 +241,16 @@ describe('Track C — Design (DES-01..DES-03)', () => {
     });
     const activityLink = screen.getByRole('link', { name: /View receipt in Activity/i });
     expect(activityLink.getAttribute('href')).toBe('/activity');
+
+    // Preview carries the chosen clusterId and no client env; execute replays the token and clusterId.
+    const calls = (globalThis.fetch as unknown as { mock: { calls: [string, RequestInit?][] } }).mock.calls;
+    const bodyOf = (path: string) => JSON.parse(String(calls.find(([url]) => url === path)?.[1]?.body ?? '{}'));
+    const previewBody = bodyOf('/api/cases/case-2/restart/preview');
+    expect(previewBody.clusterId).toBe('cl-1');
+    expect(previewBody).not.toHaveProperty('environment');
+    const executeBody = bodyOf('/api/cases/case-2/restart/execute');
+    expect(executeBody).toMatchObject({ clusterId: 'cl-1', previewToken: 'tok-1' });
+    expect(executeBody).not.toHaveProperty('environment');
   });
 
   it('DES-02 IntegrationsSettings enforces HTTP-only MCP and shows TLS warning banner when insecureTls is toggled', async () => {

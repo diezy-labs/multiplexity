@@ -1,5 +1,5 @@
 export interface OpsPreviewRequest {
-  opType: 'ocp_rollout' | 'ocp_configmap' | 'vm_service' | 'vm_config' | 'kong_mutate';
+  opType: 'ocp_rollout' | 'ocp_configmap' | 'vm_service' | 'vm_config' | 'vm_git_pull' | 'kong_mutate';
   clusterId?: string;
   clusterLabel?: string;
   namespace?: string;

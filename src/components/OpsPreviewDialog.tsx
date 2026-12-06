@@ -26,6 +26,7 @@ export default function OpsPreviewDialog({
   onClose,
 }: OpsPreviewDialogProps) {
   const env = preview.environment || 'staging';
+  // The API answers 403 before building a blocked preview; this only guards a future blocked 200.
   const prodBlocked = preview.isProd || !preview.policyAllowed;
   const displayTarget =
     targetLabel ||

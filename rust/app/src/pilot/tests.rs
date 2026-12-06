@@ -223,16 +223,28 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
     .await?;
     let case_id = created["case"]["id"].as_str().unwrap_or("");
 
-    // Production target rejected
-    let (st_prod, _) = call(
+    // Preview without a clusterId is rejected: it would otherwise read some other cluster's env.
+    let (st_no_cluster_preview, _) = call(
         &router,
         &alice,
         Method::POST,
         &format!("/api/cases/{case_id}/restart/preview"),
-        Some(json!({ "namespace": "orders", "workload": "api", "environment": "production" })),
+        Some(json!({ "namespace": "orders", "workload": "api", "environment": "staging" })),
     )
     .await?;
-    assert_eq!(st_prod, StatusCode::FORBIDDEN);
+    assert_eq!(st_no_cluster_preview, StatusCode::BAD_REQUEST);
+
+    // Unknown cluster has no stored env, so it is denied with the "set Environment" hint.
+    let (st_unknown, unknown_body) = call(
+        &router,
+        &alice,
+        Method::POST,
+        &format!("/api/cases/{case_id}/restart/preview"),
+        Some(json!({ "clusterId": "nope", "namespace": "orders", "workload": "api", "environment": "staging" })),
+    )
+    .await?;
+    assert_eq!(st_unknown, StatusCode::FORBIDDEN);
+    assert!(unknown_body["error"].as_str().unwrap_or("").contains("Set Environment"));
 
     // Executing without a real clusterId is rejected (simulatedOutcome backdoor removed).
     let (st_no_cluster, _) = call(
@@ -286,23 +298,55 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
         ],
     )?;
 
+    let restart_body = |workload: &str, token: &str| {
+        json!({
+            "clusterId": "ocp-1",
+            "clusterLabel": "client-label-ignored",
+            "namespace": "orders-stg",
+            "workload": workload,
+            "previewToken": token,
+        })
+    };
+    // Execute without a preview token is refused and leaves no receipt.
+    let (st_no_token, _) = call(
+        &router, &alice, Method::POST,
+        &format!("/api/cases/{case_id}/restart/execute"), Some(restart_body("orders-api", "")),
+    )
+    .await?;
+    assert_eq!(st_no_token, StatusCode::FORBIDDEN);
+
     for (workload, expected_status) in [("orders-api", "success"), ("denied-api", "denied")] {
+        let (st_prev, prev) = call(
+            &router, &alice, Method::POST,
+            &format!("/api/cases/{case_id}/restart/preview"), Some(restart_body(workload, "")),
+        )
+        .await?;
+        assert_eq!(st_prev, StatusCode::OK);
+        assert_eq!(prev["preview"]["clusterId"], "ocp-1");
+        let token = prev["previewToken"].as_str().unwrap_or("").to_owned();
+        // A token for one workload cannot restart another.
+        let (st_other, _) = call(
+            &router, &alice, Method::POST,
+            &format!("/api/cases/{case_id}/restart/execute"), Some(restart_body("other-api", &token)),
+        )
+        .await?;
+        assert_eq!(st_other, StatusCode::FORBIDDEN);
+        let (_, prev) = call(
+            &router, &alice, Method::POST,
+            &format!("/api/cases/{case_id}/restart/preview"), Some(restart_body(workload, "")),
+        )
+        .await?;
+        let token = prev["previewToken"].as_str().unwrap_or("").to_owned();
         let (st, res) = call(
-            &router,
-            &alice,
-            Method::POST,
-            &format!("/api/cases/{case_id}/restart/execute"),
-            Some(json!({
-                "clusterId": "ocp-1",
-                "clusterLabel": "staging-ocp",
-                "namespace": "orders-stg",
-                "workload": workload,
-                "environment": "staging"
-            })),
+            &router, &alice, Method::POST,
+            &format!("/api/cases/{case_id}/restart/execute"), Some(restart_body(workload, &token)),
         )
         .await?;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(res["receipt"]["status"], expected_status);
+        assert_eq!(res["receipt"]["cluster_label"], "staging-ocp", "label comes from storage");
+        assert_eq!(res["receipt"]["environment"], "staging");
+        assert_eq!(res["receipt"]["namespace_name"], "orders-stg");
     }
     server.abort();
 
@@ -440,7 +484,7 @@ async fn ticket16_18_20_24_parsers_policies_ops_and_mcp() -> Result<(), AppError
         &alice,
         Method::POST,
         "/api/ops/preview",
-        Some(json!({ "opType": "vm_service", "target": "nginx", "environment": "production" })),
+        Some(json!({ "opType": "vm_service", "target": "nginx", "vmId": "no-such-vm", "environment": "production" })),
     )
     .await?;
     assert_eq!(st_ops, StatusCode::FORBIDDEN);
@@ -530,12 +574,16 @@ async fn ssrf_and_direct_receipt_controls_block_metadata_and_audit_mutations() -
     )?;
     let (_, created) = call(&router, &alice, Method::POST, "/api/cases", Some(json!({ "title": "Err Case" }))).await?;
     let cid = created["case"]["id"].as_str().unwrap_or("");
+    let restart = json!({ "clusterId": "ocp-err", "namespace": "orders-stg", "workload": "api" });
+    let (_, restart_preview) = call(&router, &alice, Method::POST, &format!("/api/cases/{cid}/restart/preview"), Some(restart.clone())).await?;
+    let mut restart_exec = restart;
+    restart_exec["previewToken"] = restart_preview["previewToken"].clone();
     let (st_exec, exec_res) = call(
         &router,
         &alice,
         Method::POST,
         &format!("/api/cases/{cid}/restart/execute"),
-        Some(json!({ "clusterId": "ocp-err", "namespace": "orders-stg", "workload": "api", "environment": "staging" })),
+        Some(restart_exec),
     )
     .await?;
     assert_eq!(st_exec, StatusCode::OK);
@@ -561,31 +609,56 @@ async fn ssrf_and_direct_receipt_controls_block_metadata_and_audit_mutations() -
         }
         body
     };
-    let kong_post = |claimed: &str| {
-        json!({ "entity": "services", "environment": claimed, "data": { "name": "orders", "url": "https://orders.local" } })
+    // Legacy direct mutation routes are gone; only /api/ops mutates Kong and OpenShift.
+    for (method, uri) in [(Method::POST, "/api/konga"), (Method::PATCH, "/api/konga"), (Method::DELETE, "/api/konga"), (Method::POST, "/api/openshift")] {
+        let (st, _) = call(&full_router, &alice, method.clone(), uri, Some(json!({}))).await?;
+        assert_eq!(st, StatusCode::METHOD_NOT_ALLOWED, "{method} {uri} must not mutate");
+    }
+    let kong_req = |claimed: &str| {
+        json!({
+            "opType": "kong_mutate", "target": "orders", "kind": "KongService", "method": "POST",
+            "environment": claimed, "payload": { "entity": "services", "data": { "name": "orders", "url": "https://orders.local" } }
+        })
+    };
+    let kong_execute = async |claimed: &str| -> Result<(StatusCode, Value), AppError> {
+        let (st, prev) = call(&full_router, &alice, Method::POST, "/api/ops/preview", Some(kong_req(claimed))).await?;
+        if st != StatusCode::OK {
+            return call(&full_router, &alice, Method::POST, "/api/ops/execute", Some(kong_req(claimed))).await;
+        }
+        let mut body = kong_req(claimed);
+        body["previewToken"] = prev["previewToken"].clone();
+        call(&full_router, &alice, Method::POST, "/api/ops/execute", Some(body)).await
     };
     // Stored env empty (unscoped) is denied, whatever the body claims.
     let (st_kong_conn, _) = call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(None))).await?;
     assert_eq!(st_kong_conn, StatusCode::OK);
-    let (st_empty, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("staging"))).await?;
+    let (st_empty, empty_res) = kong_execute("staging").await?;
     assert_eq!(st_empty, StatusCode::FORBIDDEN);
+    assert!(empty_res["error"].as_str().unwrap_or("").contains("Set Environment"), "empty env gets its own hint");
 
     // Stored prod env is denied even when the body claims staging.
     for stored in ["production", "PROD-1", "prod"] {
         call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(Some(stored)))).await?;
-        let (st, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("staging"))).await?;
+        let (st, _) = kong_execute("staging").await?;
         assert_eq!(st, StatusCode::FORBIDDEN, "stored env {stored} must be denied");
     }
 
     // Stored staging env succeeds even when the body claims production.
     call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(Some("staging")))).await?;
-    let (st_kong_stg, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("production"))).await?;
+    let (st_kong_stg, kong_res) = kong_execute("production").await?;
     assert_eq!(st_kong_stg, StatusCode::OK);
+    assert_eq!(kong_res["receipt"]["cluster_label"], "Kong");
+    assert_eq!(kong_res["receipt"]["namespace_name"], "");
+    assert_eq!(kong_res["receipt"]["environment"], "staging");
 
     let (_, act) = call(&full_router, &alice, Method::GET, "/api/activity?target=orders", None).await?;
     let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
     assert!(receipts.iter().any(|r| r["action_type"] == "kong_mutate" && r["status"] == "denied"));
     assert!(receipts.iter().any(|r| r["action_type"] == "kong_mutate" && r["status"] == "success"));
+    // Every relabel of the advisory env label is logged with old and new value.
+    let (_, relabels) = call(&full_router, &alice, Method::GET, "/api/activity?target=env_relabel", None).await?;
+    let relabels = relabels["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(relabels.iter().any(|r| r["summary"].as_str().is_some_and(|s| s.contains("from \"prod\" to \"staging\""))));
     kong_server.abort();
     server.abort();
     Ok(())
@@ -713,6 +786,9 @@ async fn mcp_streamable_http_handshake_and_probe_guard() -> Result<(), AppError>
     .await?;
     assert_eq!(st_call, StatusCode::OK);
     assert!(call_res["output"].as_str().unwrap_or("").contains("Bearer [REDACTED]"));
+    let (_, act) = call(&router, &alice, Method::GET, "/api/activity?target=mcp_call", None).await?;
+    let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(receipts.iter().any(|r| r["action_type"] == "mcp_call" && r["workload_name"] == "list_issues" && r["workload_kind"] == "MCP read-only"));
 
     let recorded = seen_headers.lock().map(|g| g.clone()).unwrap_or_default();
     assert!(recorded.iter().any(|(m, sid, ver)| m == "tools/call" && sid.as_deref() == Some("sess-42") && ver.as_deref() == Some("2025-11-25")));
@@ -1691,7 +1767,7 @@ async fn direct_vm_mutation_routes_are_gone() -> Result<(), AppError> {
     let alice = User { id: "alice".into(), username: "alice".into() };
     insert_vm(&state, "vm-stg", "alice", "staging")?;
     // Mutations must go through /api/ops/preview + /api/ops/execute (single-use preview token).
-    for path in ["services/action", "files/save"] {
+    for path in ["services/action", "files/save", "services/git-pull"] {
         let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/vm-stg/{path}"), Some(json!({}))).await?;
         assert_eq!(st, StatusCode::NOT_FOUND, "{path} must not be routed");
     }
@@ -1800,5 +1876,125 @@ async fn ops_execute_policy_denial_is_403_with_reason_and_receipt() -> Result<()
     let (_, act) = call(&router, &alice, Method::GET, "/api/activity", None).await?;
     let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
     assert!(receipts.iter().any(|r| r["id"] == rid && r["status"] == "denied"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn preview_token_is_bound_to_namespace_and_payload() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    insert_vm(&state, "vm-stg", "alice", "staging")?;
+    let req = |unit: &str, action: &str| json!({
+        "opType": "vm_service", "vmId": "vm-stg", "target": "app", "payload": { "serviceName": unit, "action": action }
+    });
+    // Same target, different payload: the token must not carry over.
+    for changed in [req("app", "stop"), req("db", "restart")] {
+        let (st, prev) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(req("app", "restart"))).await?;
+        assert_eq!(st, StatusCode::OK);
+        let mut body = changed;
+        body["previewToken"] = prev["previewToken"].clone();
+        let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(body)).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn git_pull_is_an_ops_type_with_env_guard_and_token() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    insert_vm(&state, "vm-prod", "alice", "production")?;
+    insert_vm(&state, "vm-stg", "alice", "staging")?;
+    let req = |vm: &str, path: &str| json!({ "opType": "vm_git_pull", "vmId": vm, "target": path, "payload": { "path": path } });
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(req("vm-prod", "/srv/app"))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(req("", "/srv/app"))).await?;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "vmId is required");
+    // Staging: execute without a token is refused before any SSH happens.
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(req("vm-stg", "/srv/app"))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    // A token issued for one path cannot pull another.
+    let (st, prev) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(req("vm-stg", "/srv/app"))).await?;
+    assert_eq!(st, StatusCode::OK, "{prev}");
+    let mut other = req("vm-stg", "/srv/other");
+    other["previewToken"] = prev["previewToken"].clone();
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(other)).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    // Prod execute leaves a denied receipt.
+    let (st, res) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(req("vm-prod", "/srv/app"))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(res["status"], "denied");
+    Ok(())
+}
+
+#[tokio::test]
+async fn env_denial_reasons_are_distinct_and_prod_rule_uses_tokens() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let reason = |env: &str| super::policies::env_denial(&state, "alice", env);
+    assert!(reason("").is_some_and(|r| r.contains("Set Environment")));
+    assert!(reason("  ").is_some_and(|r| r.contains("Set Environment")));
+    assert!(reason("prod").is_some_and(|r| r.contains("Production")));
+    assert!(reason("nonprod-prod").is_some_and(|r| r.contains("Production")));
+    assert!(reason("qa-lab").is_some_and(|r| r.contains("allowed list")));
+    assert!(reason("staging").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn database_connections_default_read_only_and_writes_need_non_prod_env() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::databases::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    let create = |extra: Value| {
+        let mut body = json!({ "dbType": "postgresql", "host": "127.0.0.1", "port": 1, "username": "u", "password": "p" });
+        if let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object()) {
+            target.extend(source.clone());
+        }
+        body
+    };
+    let (st, res) = call(&router, &alice, Method::POST, "/api/databases", Some(create(json!({})))).await?;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(res["readOnly"], true, "default is read-only");
+    let ro_id = res["id"].as_str().unwrap_or("").to_owned();
+
+    // A write on a read-only connection is refused before any pool is opened.
+    let (st, res) = call(&router, &alice, Method::POST, &format!("/api/databases/{ro_id}/query"), Some(json!({ "sql": "DELETE FROM t", "readOnly": false }))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(res["error"].as_str().unwrap_or("").contains("read-only"));
+
+    // Writable needs a non-prod environment, at create and at update.
+    for env in ["", "production"] {
+        let (st, _) = call(&router, &alice, Method::POST, "/api/databases", Some(create(json!({ "readOnly": false, "environment": env })))).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN, "writable with env {env:?}");
+    }
+    let (st, res) = call(&router, &alice, Method::POST, "/api/databases", Some(create(json!({ "readOnly": false, "environment": "staging" })))).await?;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(res["readOnly"], false);
+    let rw_id = res["id"].as_str().unwrap_or("").to_owned();
+    let (st, _) = call(&router, &alice, Method::PUT, &format!("/api/databases/{rw_id}"), Some(json!({ "environment": "prod" }))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // If the label turns prod behind the API's back, the query path still blocks and leaves a receipt.
+    state.db.execute("UPDATE database_connections SET environment='prod' WHERE id=?", &[json!(rw_id)])?;
+    let (st, _) = call(&router, &alice, Method::POST, &format!("/api/databases/{rw_id}/query"), Some(json!({ "sql": "DELETE FROM t" }))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (_, act) = call(&router, &alice, Method::GET, "/api/activity?target=db_query", None).await?;
+    let receipts = act["receipts"].as_array().cloned().unwrap_or_default();
+    assert!(receipts.iter().any(|r| r["action_type"] == "db_query" && r["status"] == "denied"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_database_rows_migrate_to_read_only() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    state.db.execute(
+        "INSERT INTO database_connections(id,user_id,db_type,port,db_username,encrypted_password,encryption_iv,encryption_auth_tag) VALUES('old','alice','mysql',3306,'u','','','')",
+        &[],
+    )?;
+    let row = state.db.one("SELECT read_only, environment FROM database_connections WHERE id='old'", &[])?;
+    assert_eq!(row.as_ref().map(|r| r["read_only"].clone()), Some(json!(1)));
+    assert_eq!(row.map(|r| r["environment"].clone()), Some(json!("")));
     Ok(())
 }

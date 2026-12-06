@@ -100,11 +100,11 @@ function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
   );
 }
 
-function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }) {
+function GitInfoBlock({ vmId, vmLabel, workingDir }: { vmId: string; vmLabel: string; workingDir: string }) {
   const [gitInfo, setGitInfo] = useState<GitRepoInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [pulling, setPulling] = useState(false);
-  const [confirmPull, setConfirmPull] = useState(false);
+  const [pullPreview, setPullPreview] = useState<OpsPreviewResponse['preview'] | null>(null);
   const [pullResult, setPullResult] = useState<string | null>(null);
 
   const fetchGitInfo = useCallback(async () => {
@@ -126,18 +126,34 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
     fetchGitInfo();
   }, [fetchGitInfo]);
 
-  const handlePull = async () => {
-    setPulling(true);
-    setConfirmPull(false);
+  const pullRequest = {
+    opType: 'vm_git_pull' as const,
+    vmId,
+    clusterId: vmId,
+    clusterLabel: vmLabel,
+    target: workingDir,
+    kind: 'GitRepo',
+    summary: `Run git pull --ff-only in ${workingDir}`,
+    payload: { path: workingDir },
+  };
+
+  const openPullPreview = async () => {
     setPullResult(null);
     try {
-      const res = await fetch(`/api/vms/${vmId}/services/git-pull`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: workingDir }),
-      });
-      const data = await res.json();
-      setPullResult(data.output || (data.success ? 'Git pull succeeded' : 'Git pull failed'));
+      setPullPreview(await requestOpsPreview(pullRequest));
+    } catch (err: unknown) {
+      setPullResult(`Error: ${err instanceof Error ? err.message : 'Preview blocked by policy'}`);
+    }
+  };
+
+  const handlePull = async (previewToken?: string) => {
+    setPulling(true);
+    setPullPreview(null);
+    setPullResult(null);
+    try {
+      const res = await executeOpsAction<{ output?: string }>(pullRequest, previewToken);
+      const output = res.result?.output;
+      setPullResult(output || (res.success ? 'Git pull succeeded' : res.receipt?.summary || 'Git pull failed'));
       fetchGitInfo();
     } catch (err: unknown) {
       setPullResult(`Error: ${err instanceof Error ? err.message : 'Git pull failed'}`);
@@ -180,29 +196,28 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {confirmPull ? (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[var(--ui-warning-fg)] font-medium">Pull origin?</span>
-              <Button size="sm" variant="primary" onClick={handlePull} disabled={pulling}>
-                Confirm
-              </Button>
-              <Button size="sm" onClick={() => setConfirmPull(false)}>
-                Cancel
-              </Button>
-            </div>
-          ) : (
-            <Button
-              size="sm"
-              leadingIcon={<AppIcon name="download" size={12} className={pulling ? 'animate-spin' : ''} />}
-              onClick={() => setConfirmPull(true)}
-              disabled={pulling}
-              title="Run git pull in this directory"
-            >
-              {pulling ? 'Pulling...' : 'Git Pull'}
-            </Button>
-          )}
+          <Button
+            size="sm"
+            leadingIcon={<AppIcon name="download" size={12} className={pulling ? 'animate-spin' : ''} />}
+            onClick={() => void openPullPreview()}
+            disabled={pulling}
+            title="Preview, then run git pull --ff-only in this directory"
+          >
+            {pulling ? 'Pulling...' : 'Git Pull'}
+          </Button>
         </div>
       </div>
+
+      {pullPreview && (
+        <OpsPreviewDialog
+          title="Preview & Confirm GIT PULL"
+          preview={pullPreview}
+          targetLabel={`${vmLabel} · ${workingDir}`}
+          busy={pulling}
+          onConfirm={() => void handlePull(pullPreview.previewToken)}
+          onClose={() => setPullPreview(null)}
+        />
+      )}
 
       {pullResult && (
         <div className="mt-1.5 p-2 bg-[#0c0c0d] text-emerald-400 font-mono text-[11px] rounded overflow-x-auto whitespace-pre-wrap border border-[var(--ui-border)]">
@@ -974,7 +989,7 @@ export default function ServicesModal({
                               />
                             )}
 
-                            <GitInfoBlock vmId={vmId} workingDir={service.workingDir} />
+                            <GitInfoBlock vmId={vmId} vmLabel={vmLabel} workingDir={service.workingDir} />
                           </div>
                         )}
 
