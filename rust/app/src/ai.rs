@@ -1,3 +1,4 @@
+mod changes;
 mod cli;
 pub mod context;
 pub(crate) mod history;
@@ -64,6 +65,7 @@ pub fn router() -> Router<AppState> {
                 .delete(delete_conversation),
         )
         .route("/api/ai/conversations/fork", post(fork_conversation))
+        .route("/api/ai/conversations/{id}/changes", get(changes::get_changes))
         .route(
             "/api/ai/chat",
             get(chat_history).post(chat).delete(clear_history),

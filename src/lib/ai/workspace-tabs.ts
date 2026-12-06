@@ -1,6 +1,7 @@
 export type WorkspaceTab =
   | { id: 'new'; kind: 'new' }
   | { id: 'sources'; kind: 'sources' }
+  | { id: 'changes'; kind: 'changes' }
   | { id: `artifact:${string}`; kind: 'artifact'; name: string };
 
 export interface WorkspaceTabsState {
@@ -11,6 +12,7 @@ export interface WorkspaceTabsState {
 
 export const newWorkspaceTab: WorkspaceTab = { id: 'new', kind: 'new' };
 export const sourcesWorkspaceTab: WorkspaceTab = { id: 'sources', kind: 'sources' };
+export const changesWorkspaceTab: WorkspaceTab = { id: 'changes', kind: 'changes' };
 export const emptyWorkspaceTabs: WorkspaceTabsState = { view: 'hidden', tabs: [], active: '' };
 
 export function openWorkspaceTab(state: WorkspaceTabsState, tab: WorkspaceTab): WorkspaceTabsState {
@@ -33,5 +35,6 @@ export function closeWorkspaceTab(state: WorkspaceTabsState, id: string): Worksp
 
 export function workspaceTabLabel(tab: WorkspaceTab): string {
   if (tab.kind === 'artifact') return tab.name.split('/').pop() || tab.name;
+  if (tab.kind === 'changes') return 'Changes';
   return tab.kind === 'new' ? 'New tab' : 'Sources';
 }

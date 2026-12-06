@@ -95,7 +95,7 @@
 
 ## Phase 2 — Chat Workspace Tabs
 
-- [ ] **`BE-TECH-08` `[P1]` Serve read-only local Changes for an eligible Chat project**
+- [x] **`BE-TECH-08` `[P1]` Serve read-only local Changes for an eligible Chat project**
   - **Dependencies** — Existing local checkout authorization and the [workspace tabs contract](chat-workspace-tabs.md#4-be--fe-contract-checkpoints).
   - **Target Files** — [Chat router](../../rust/app/src/ai.rs) and [Git inspection](../../rust/app/src/pilot/git_apply.rs).
   - **Technical Scope** — Resolve conversation ownership and a policy-approved project checkout. Add bounded staged/unstaged summaries and revision-bound per-file diffs. Represent binary, renamed, and truncated changes without expanding read scope.

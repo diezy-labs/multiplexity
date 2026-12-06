@@ -776,3 +776,13 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
   .chat-tools-expand { display: none; }
   .chat-tools-back { display: inline-flex; }
 }
+
+.chat-file-diff {
+  max-height: 26rem;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  padding: .75rem;
+  font-size: .75rem;
+}

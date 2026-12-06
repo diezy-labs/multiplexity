@@ -687,6 +687,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const visibleMessages=messages.filter(message=>!message.variantOf||!messages.some(root=>root.id===message.variantOf));
   const activeConversation = conversations.find(item => item.id === conversationId.current);
   const activeProject = projects.find(p => p.id === (activeConversation?.project_id || selectedProjectId)) ?? null;
+  const checkout = activeProject?.source_type === 'local' && activeProject.id === activeConversation?.project_id
+    ? activeProject.folder_path : undefined;
   const searchLower = sidebarSearch.trim().toLowerCase();
   const filteredConversations = useMemo(
     () => conversations.filter(c => {
@@ -1180,7 +1182,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       <div id={workspaceId} className="chat-tools-slot" hidden={!workspaceVisible}>
         {workspaceVisible && <ChatWorkspaceTabs key={workspaceKey} state={workspace}
           onChange={updateWorkspace} onHide={hideWorkspace} sources={summarySources} artifacts={summaryOutputs}
-          conversation={conversationId.current} canAddSource={!busy && !loading && !attaching && (!codexPanel || codexReadiness === 'ready')}
+          conversation={conversationId.current} checkout={checkout}
+          canAddSource={!busy && !loading && !attaching && (!codexPanel || codexReadiness === 'ready')}
           onAddSource={() => { hideWorkspace(); setMenu('source'); }} />}
       </div>
       </div>
