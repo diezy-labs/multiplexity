@@ -138,7 +138,7 @@ describe('10-point UX Polish (WorkBoard, Layout, Chat Header & Composer)', () =>
     expect(toggleBtn.closest('.page-actions')).toBeNull();
 
     // Point 7 & 11: AI Provider pill lists connected AI providers & model selector together (without Computing speed/Effort)
-    const providerPill = await screen.findByRole('button', { name: 'AI Provider' });
+    const providerPill = await screen.findByRole('button', { name: /^AI Provider:/ });
     expect(screen.queryByRole('button', { name: /effort$/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Computing speed' })).toBeNull();
     fireEvent.click(providerPill);

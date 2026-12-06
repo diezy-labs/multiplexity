@@ -103,4 +103,4 @@ Setelah file `.figcraft` diperbarui di disk melalui Git atau CLI, tutup tab **mu
 
 Preview mengikuti edit pada dokumen yang sedang terbuka di editor. Flow berisi simulasi klik antarlayar. Status dan alat produksi tetap mengikuti [fase BE/FE](../technical/chat-workspace-tabs.md#3-delivery-phases-and-gates). [Dokumentasi Prototype FigCraft 0.19.0](https://github.com/storytold/figcraft/blob/v0.19.0/docs/mcp.md)
 
-Untuk mencoba fase 1 di aplikasi lokal, buka **Chat → Show tabs → Sources**. Output yang terkait dengan percakapan muncul di Sources dan bisa dibuka sebagai tab pratinjau. Contoh Changes dan Side chat di Prototype mewakili fase berikutnya.
+Untuk mencoba implementasi di aplikasi lokal, buka **Chat → Show tabs → New tab**. **Changes** memakai proyek Git lokal yang terpasang pada percakapan. **Side chat** memakai transkrip sendiri. **Terminal SSH** meminta pemilihan host dan **Connect**. Preview FigCraft tetap memakai data contoh.

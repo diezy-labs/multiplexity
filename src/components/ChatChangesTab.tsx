@@ -32,6 +32,7 @@ export default function ChatChangesTab({ conversation, eligible }: { conversatio
   }
 
   function selectFile(index: number) {
+    if (index === file) return;
     setFile(index);
     selectPage([0]);
   }
@@ -55,6 +56,7 @@ export default function ChatChangesTab({ conversation, eligible }: { conversatio
 
   const revision = snapshot?.revision;
   const offset = pages[pages.length - 1];
+  const nextOffset = diff?.nextOffset;
   useEffect(() => {
     if (!conversation || !eligible || !revision || file === undefined) return;
     const controller = new AbortController();
@@ -76,7 +78,8 @@ export default function ChatChangesTab({ conversation, eligible }: { conversatio
     </p>
     <div className="flex flex-wrap gap-2">
       {(['unstaged', 'staged'] as const).map(value =>
-        <Button size="sm" aria-pressed={scope === value} onClick={() => refresh(value)} key={value}>{value === 'staged' ? 'Staged' : 'Unstaged'}</Button>)}
+        <Button size="sm" variant={scope === value ? 'primary' : 'secondary'}
+          aria-pressed={scope === value} onClick={() => refresh(value)} key={value}>{value === 'staged' ? 'Staged' : 'Unstaged'}</Button>)}
       <Button size="sm" onClick={() => refresh()}>Refresh</Button>
     </div>
     {failure && <p role="alert">{failure}</p>}
@@ -99,14 +102,22 @@ export default function ChatChangesTab({ conversation, eligible }: { conversatio
       {diffFailure && <p role="alert">{diffFailure}</p>}
       {!diff && !diffFailure && <p role="status">Loading diff…</p>}
       {diff && <>
-        <pre aria-label="File diff" className="chat-file-diff">{diff.patch}</pre>
+        <pre tabIndex={0} aria-label="File diff" className="chat-file-diff">
+          {diff.patch.split(/(?<=\n)/).map((line, index) => <span key={index} className={lineColor(line)}>{line}</span>)}
+        </pre>
         <div className="flex flex-wrap gap-2">
           {pages.length > 1 && <Button size="sm" onClick={() => selectPage(pages.slice(0, -1))}>Previous page</Button>}
-          {diff.nextOffset !== null && <Button size="sm" onClick={() => selectPage([...pages, diff.nextOffset!])}>Next page</Button>}
+          {typeof nextOffset === 'number' && <Button size="sm" onClick={() => selectPage([...pages, nextOffset])}>Next page</Button>}
         </div>
       </>}
     </>}
   </>;
+}
+
+function lineColor(line: string): string | undefined {
+  if (line.startsWith('+++ ') || line.startsWith('--- ') || line.startsWith('@@')) return 'text-[var(--ui-text-muted)]';
+  if (line.startsWith('+')) return 'text-[var(--ui-success-fg)]';
+  if (line.startsWith('-')) return 'text-[var(--ui-danger-fg)]';
 }
 
 async function read<T>(url: string, signal: AbortSignal): Promise<T> {

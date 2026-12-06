@@ -12,7 +12,7 @@ import ActionIcon from './ActionIcon';
 import { AppIcon, Button, PanelTabs, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type ChatMessage, type LogSource, type ChatAttachment, type Effort, type Permission } from '@/lib/ai/catalog';
 import { CODEX_CHAT_RUNTIME, formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
 import type { RunningService } from '@/lib/services/service-detector';
@@ -25,8 +25,10 @@ import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
 import ChatComposer, { type ComposerRepoConnector } from './ChatComposer';
 import ChatWorkspaceTabs from './ChatWorkspaceTabs';
+import ChatWorkspaceDivider from './ChatWorkspaceDivider';
 import type { SideExcerpt } from './ChatSideTab';
-import { emptyWorkspaceTabs, newWorkspaceTab, openWorkspaceTab, sideWorkspaceTab, type WorkspaceTabsState } from '@/lib/ai/workspace-tabs';
+import { emptyWorkspaceTabs, newWorkspaceTab, openWorkspaceTab, restoreWorkspaceLayout, saveWorkspaceLayout, sideWorkspaceTab,
+  WORKSPACE_WIDTH, type WorkspaceTabsState } from '@/lib/ai/workspace-tabs';
 import type { LibrarySkill } from '@/lib/library';
 import { enabledProvider, providerSettingsEvent, type ProviderSettings } from '@/lib/ai/provider-settings';
 import { composerContext, parseComposerInput, type ComposerMode, type ComposerMenu } from '@/lib/ai/composer';
@@ -70,6 +72,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [openChatMenuId, setOpenChatMenuId] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [workspaceByConversation, setWorkspaceByConversation] = useState<Record<string, WorkspaceTabsState>>({});
+  const [workspaceAccount, setWorkspaceAccount] = useState('');
   const workspaceDrafts = useRef(new Map<string, string>());
   const [sideSelections, setSideSelections] = useState<Record<string, SideExcerpt>>({});
   const [sideRunning, setSideRunning] = useState<string>();
@@ -91,11 +94,31 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const surfaceRef = useRef<ChatSurface>('chat');
   const snapshots = useRef<Partial<Record<ChatSurface, SurfaceSnapshot>>>({});
   const codexPanel = surface === CODEX_CHAT_RUNTIME;
-  const workspaceKey = `${surface}:${conversationId.current ?? ''}`;
-  const workspace = workspaceByConversation[workspaceKey] ?? emptyWorkspaceTabs;
+  const workspaceConversation = conversationId.current;
+  const workspaceKey = `${surface}:${workspaceConversation ?? ''}`;
+  const savedLayout = useMemo(() => workspaceAccount && workspaceConversation
+    ? restoreWorkspaceLayout(workspaceAccount, workspaceConversation, surface) : emptyWorkspaceTabs,
+  [workspaceAccount, workspaceConversation, surface]);
+  const localLayout = workspaceByConversation[workspaceKey];
+  const workspace = localLayout ?? savedLayout;
   const workspaceVisible = !embedded && workspace.view !== 'hidden';
   const [settingsPending, setSettingsPending] = useState(true);
   const [settingsFailed, setSettingsFailed] = useState(false);
+  useEffect(() => {
+    if (embedded) return;
+    const controller = new AbortController();
+    void fetch('/api/auth/session', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        const session = response.ok ? await response.json() : undefined;
+        if (!controller.signal.aborted && typeof session?.user?.id === 'string') setWorkspaceAccount(session.user.id);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [embedded]);
+  useEffect(() => {
+    if (workspaceAccount && workspaceConversation && localLayout) {
+      saveWorkspaceLayout(workspaceAccount, workspaceConversation, surface, localLayout);
+    }
+  }, [workspaceAccount, workspaceConversation, surface, localLayout]);
   const [probeRevision, setProbeRevision] = useState(0);
   const [selection,setSelection]=useState<{key:string;text:string}>();
   const [failureKind,setFailureKind]=useState('');
@@ -307,7 +330,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   function invalidateApproval(){setApproval(false);}
   function updateWorkspace(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
     setWorkspaceByConversation(previous => ({
-      ...previous, [workspaceKey]: change(previous[workspaceKey] ?? emptyWorkspaceTabs),
+      ...previous, [workspaceKey]: change(previous[workspaceKey] ?? savedLayout),
     }));
   }
 
@@ -1001,7 +1024,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         onChange={changeSurface}
       />}
       {!embedded && <div hidden role="tabpanel" id={`${panelId}-${codexPanel ? 'chat' : CODEX_CHAT_RUNTIME}-panel`} />}
-      <div className="chat-tools-layout flex-1 min-h-0" data-view={workspaceVisible ? workspace.view : 'hidden'}>
+      <div className="chat-tools-layout flex-1 min-h-0" data-view={workspaceVisible ? workspace.view : 'hidden'}
+        style={{ '--chat-tools-width': `${workspace.width ?? WORKSPACE_WIDTH.default}%` } as CSSProperties}>
       <div className="chat-tools-conversation flex-1 min-w-0 min-h-0 flex relative"
         role={embedded ? undefined : 'tabpanel'}
         id={embedded ? undefined : `${panelId}-${surface}-panel`}
@@ -1198,6 +1222,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           </aside>
         )}
       </div>
+      {workspaceVisible && workspace.view === 'split' && <ChatWorkspaceDivider controls={workspaceId}
+        width={workspace.width ?? WORKSPACE_WIDTH.default}
+        onResize={width => updateWorkspace(previous => ({ ...previous, width }))} />}
       <div id={workspaceId} className="chat-tools-slot" hidden={!workspaceVisible}>
         {!embedded && workspace.tabs.length > 0 && <ChatWorkspaceTabs key={workspaceKey} state={workspace} visible={workspaceVisible}
           onChange={updateWorkspace} onHide={hideWorkspace} sources={summarySources} artifacts={summaryOutputs}

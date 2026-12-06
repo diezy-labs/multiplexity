@@ -204,7 +204,7 @@ describe('Chat Workspace, Composer & General Components Teardown', () => {
     expect(screen.queryByLabelText('Computing speed')).toBeNull();
     expect(screen.getByLabelText(/^SSH source:/)).toBeTruthy();
     expect(screen.getByLabelText(/^Repository connector:/)).toBeTruthy();
-    fireEvent.click(screen.getByLabelText('AI Provider'));
+    fireEvent.click(screen.getByLabelText(/^AI Provider:/));
     expect(within(screen.getByRole('dialog')).getByText('Connected AI Providers')).toBeTruthy();
     expect(within(screen.getByRole('dialog')).getByText('Select model')).toBeTruthy();
 

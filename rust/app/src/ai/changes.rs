@@ -118,8 +118,14 @@ impl Checkout {
             root,
             filters: Vec::new(),
         };
-        let (status, prefix, clipped) = checkout.git(&["rev-parse", "--show-prefix"], 4096).await?;
-        if status != 0 || clipped || !String::from_utf8_lossy(&prefix).trim().is_empty() {
+        let (status, prefix, clipped) = checkout
+            .git(
+                &["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+                4096,
+            )
+            .await?;
+        let prefix = String::from_utf8_lossy(&prefix);
+        if status != 0 || clipped || !prefix.lines().eq(["true", ""]) {
             return Err(AppError::bad_request("Choose a local Git checkout root."));
         }
         // Diff rendering must not run a checkout's configured clean/process filters.
@@ -387,6 +393,7 @@ mod tests {
         git(&["init", "-q"]);
         std::fs::write(root.join("one.txt"), "base\n").unwrap();
         std::fs::write(root.join("old.txt"), "renamed\n").unwrap();
+        std::fs::write(root.join("zz.bin"), [0, 1, 2]).unwrap();
         git(&["add", "."]);
         git(&[
             "-c",
@@ -401,6 +408,7 @@ mod tests {
         std::fs::write(root.join("one.txt"), "stage content\n").unwrap();
         git(&["add", "one.txt"]);
         std::fs::write(root.join("one.txt"), "worktree content\n").unwrap();
+        std::fs::write(root.join("zz.bin"), [0, 3, 4]).unwrap();
         let status_before = git(&["status", "--porcelain"]);
         state.db.execute("INSERT INTO ai_projects(id,user_id,name,source_type,folder_path) VALUES('proj',?,'Fixture','local',?)",
             &[user["id"].clone(), json!(root)])?;
@@ -424,6 +432,8 @@ mod tests {
         assert_eq!(staged["files"][1]["additions"], 1);
         let plain = value(request(&app, Method::GET, base, &cookie, json!(null)).await).await;
         assert_eq!(plain["files"][0]["path"], "one.txt");
+        assert_eq!(plain["files"][1]["path"], "zz.bin");
+        assert_eq!(plain["files"][1]["patchAvailable"], false);
         let uri = format!(
             "{base}?file=0&revision={}",
             plain["revision"].as_str().expect("revision")
@@ -451,6 +461,23 @@ mod tests {
                 .status(),
             StatusCode::CONFLICT
         );
+        std::fs::write(
+            root.join("one.txt"),
+            (0..4000)
+                .map(|index| format!("fixture row {index:04} content line\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let large = value(request(&app, Method::GET, base, &cookie, json!(null)).await).await;
+        let detail = format!(
+            "{base}?file=0&revision={}",
+            large["revision"].as_str().unwrap()
+        );
+        let first = value(request(&app, Method::GET, &detail, &cookie, json!(null)).await).await;
+        assert!(first["patch"].as_str().unwrap().len() <= PAGE_BYTES);
+        let next = format!("{detail}&offset={}", first["nextOffset"].as_u64().unwrap());
+        let second = value(request(&app, Method::GET, &next, &cookie, json!(null)).await).await;
+        assert_ne!(first["patch"], second["patch"]);
         let denied = directory.path().join("denied");
         std::fs::create_dir(&denied).unwrap();
         assert_eq!(

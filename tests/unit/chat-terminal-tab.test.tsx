@@ -41,6 +41,7 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); harness.events.clear(); });
 
 it('opens only on Connect, waits for PTY readiness, closes on unmount and reconnects only when requested', async () => {
+  await import('@/components/Terminal');
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   Element.prototype.scrollIntoView = vi.fn();
   Element.prototype.hasPointerCapture = vi.fn(() => false);
@@ -50,7 +51,7 @@ it('opens only on Connect, waits for PTY readiness, closes on unmount and reconn
   fireEvent.click(await screen.findByRole('option', { name: 'Staging' }));
   expect(harness.create).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
-  await screen.findByText('Connecting to Staging...');
+  await screen.findByText('Connecting to Staging...', {}, { timeout: 5_000 });
   act(() => harness.events.get('connect')?.());
   expect(harness.create).toHaveBeenCalledWith(expect.objectContaining({ reconnection: false, forceNew: true }));
   expect(harness.emit).toHaveBeenCalledWith('terminal:open', 'host-a', { cols: 80, rows: 24 });
