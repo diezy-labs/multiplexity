@@ -345,7 +345,7 @@ async fn kong_get(
     if param(&q, "entity") == "connection" {
         let default_admin = default_env("MULTIPLEXITY_DEFAULT_KONG_URL");
         return Ok(Json(
-            json!({"adminUrl":row.as_ref().map(|r|string(r,"admin_url").to_owned()).unwrap_or(default_admin),"connected":row.is_some(),"hasToken":row.as_ref().is_some_and(|r|!string(r,"token_encrypted").is_empty())}),
+            json!({"adminUrl":row.as_ref().map(|r|string(r,"admin_url").to_owned()).unwrap_or(default_admin),"connected":row.is_some(),"environment":row.as_ref().map(|r|string(r,"environment").to_owned()).unwrap_or_default(),"hasToken":row.as_ref().is_some_and(|r|!string(r,"token_encrypted").is_empty())}),
         ));
     }
     let row = row.ok_or_else(|| {
@@ -400,8 +400,8 @@ async fn kong_save(
         String::new()
     } else if !entered.is_empty() {
         entered.to_string()
-    } else if let Some(row) = previous.filter(|r| string(r, "admin_url") == url) {
-        token(&state, &row)?
+    } else if let Some(row) = previous.as_ref().filter(|r| string(r, "admin_url") == url) {
+        token(&state, row)?
     } else {
         String::new()
     };
@@ -420,7 +420,11 @@ async fn kong_save(
         return Err(bad("Endpoint is not a Kong Admin API."));
     }
     let encrypted = state.db.encrypt(&secret)?;
-    state.db.execute("INSERT INTO kong_connections(user_id,admin_url,token_encrypted,token_iv,token_auth_tag) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET admin_url=excluded.admin_url,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag", &[json!(user.id),json!(url),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag)])?;
+    let environment = match body.get("environment").and_then(Value::as_str) {
+        Some(value) => value.trim().to_owned(),
+        None => previous.as_ref().map(|r| string(r, "environment").to_owned()).unwrap_or_default(),
+    };
+    state.db.execute("INSERT INTO kong_connections(user_id,admin_url,token_encrypted,token_iv,token_auth_tag,environment) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET admin_url=excluded.admin_url,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,environment=excluded.environment", &[json!(user.id),json!(url),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(environment)])?;
     Ok(Json(json!({"success":true,"version":result["version"]})))
 }
 async fn kong_create(
@@ -445,7 +449,7 @@ async fn kong_delete(
     kong_mutate(s, u, b, Method::DELETE).await
 }
 async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -> ApiResult {
-    let env = string(&body, "environment").trim().to_owned();
+    let env = crate::pilot::policies::stored_env(&state, &user.id, "kong_connections", "");
     let entity = string(&body, "entity").to_owned();
     let target = if method == Method::POST {
         string(&body["data"], "name").trim().to_owned()
@@ -454,7 +458,7 @@ async fn kong_mutate(state: AppState, user: User, body: Value, method: Method) -
     };
     let target_label = if target.is_empty() { entity.clone() } else { target };
     let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
-    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+    if !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
         let _ = crate::pilot::ops::record_receipt(
             &state, &user, None, "kong_mutate", "", "kong_mutate", env_label, &target_label, &entity, env_label,
             "denied", "Target rejected by non-production policy.", "No changes made.",
@@ -522,7 +526,7 @@ pub(crate) async fn kong_mutate_inner(state: AppState, user: User, body: Value, 
     .await
 }
 fn public_cluster(row: &Value) -> Value {
-    json!({"id":row["id"],"label":row["label"],"apiUrl":row["api_url"],"consoleUrl":row["console_url"],"authType":row["auth_type"],"idp":row["idp"],"username":row["username"],"insecureTls":row["insecure_tls"]==1,"hasToken":!string(row,"token_encrypted").is_empty(),"hasCa":!string(row,"ca_pem").is_empty()})
+    json!({"id":row["id"],"label":row["label"],"apiUrl":row["api_url"],"consoleUrl":row["console_url"],"authType":row["auth_type"],"idp":row["idp"],"username":row["username"],"insecureTls":row["insecure_tls"]==1,"hasToken":!string(row,"token_encrypted").is_empty(),"hasCa":!string(row,"ca_pem").is_empty(),"environment":string(row,"environment")})
 }
 async fn ocp_get(
     State(state): State<AppState>,
@@ -978,7 +982,11 @@ async fn ocp_save(
         return Err(bad("Cluster fields exceed maximum length."));
     }
     let encrypted = state.db.encrypt(&secret)?;
-    state.db.execute("INSERT INTO openshift_clusters(id,user_id,label,api_url,console_url,auth_type,idp,username,token_encrypted,token_iv,token_auth_tag,insecure_tls,ca_pem) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,api_url=excluded.api_url,console_url=excluded.console_url,auth_type=excluded.auth_type,idp=excluded.idp,username=excluded.username,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,insecure_tls=excluded.insecure_tls,ca_pem=excluded.ca_pem,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(label),json!(api),json!(console),json!(auth_type),json!(idp),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(if insecure{1}else{0}),json!(ca_pem)])?;
+    let environment = match body.get("environment").and_then(Value::as_str) {
+        Some(value) => value.trim().to_owned(),
+        None => previous.as_ref().map(|r| string(r, "environment").to_owned()).unwrap_or_default(),
+    };
+    state.db.execute("INSERT INTO openshift_clusters(id,user_id,label,api_url,console_url,auth_type,idp,username,token_encrypted,token_iv,token_auth_tag,insecure_tls,ca_pem,environment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET environment=excluded.environment, label=excluded.label,api_url=excluded.api_url,console_url=excluded.console_url,auth_type=excluded.auth_type,idp=excluded.idp,username=excluded.username,token_encrypted=excluded.token_encrypted,token_iv=excluded.token_iv,token_auth_tag=excluded.token_auth_tag,insecure_tls=excluded.insecure_tls,ca_pem=excluded.ca_pem,updated_at=CURRENT_TIMESTAMP",&[json!(id),json!(user.id),json!(label),json!(api),json!(console),json!(auth_type),json!(idp),json!(username),json!(encrypted.ciphertext),json!(encrypted.iv),json!(encrypted.auth_tag),json!(if insecure{1}else{0}),json!(ca_pem),json!(environment)])?;
     let row = connection(&state, &user, "openshift_clusters", Some(&id))?
         .ok_or_else(|| AppError::internal("Failed to save cluster."))?;
     Ok(Json(
@@ -1103,14 +1111,15 @@ async fn ocp_action(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("");
-    let env = string(&body, "environment").trim();
+    let env = crate::pilot::policies::stored_env(&state, &user.id, "openshift_clusters", cluster_id);
+    let env = env.as_str();
     let env_label = if env.is_empty() { "unscoped" } else { env };
     let action = string(&body, "action");
     let op_type = if action == "save-configmap" { "ocp_configmap" } else { "ocp_rollout" };
     let project_raw = string(&body, "project");
     let name_raw = string(&body, "name");
     let kind_raw = if action == "save-configmap" { "ConfigMap" } else { string(&body, "kind") };
-    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, env) {
+    if !crate::pilot::policies::is_env_allowed(&state, &user.id, env) {
         let _ = crate::pilot::ops::record_receipt(
             &state, &user, None, op_type, cluster_id, op_type, project_raw, name_raw, kind_raw, env_label,
             "denied", "Target rejected by non-production policy.", "No changes made.",

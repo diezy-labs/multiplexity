@@ -53,6 +53,37 @@ pub async fn complete(
     .await
 }
 
+const KIRO_READ_TOOLS: [&str; 3] = ["fs_read", "grep", "glob"];
+
+// Read-only and ask modes keep read tools; only allow-all may write.
+fn kiro_tools(allow: bool) -> Vec<&'static str> {
+    if allow {
+        vec!["@builtin"]
+    } else {
+        KIRO_READ_TOOLS.to_vec()
+    }
+}
+
+fn kiro_trust_flag(allow: bool) -> String {
+    if allow {
+        "--trust-all-tools".to_owned()
+    } else {
+        format!("--trust-tools={}", KIRO_READ_TOOLS.join(","))
+    }
+}
+
+fn kiro_prompt(allow: bool) -> String {
+    let base = "Read AGENTS.md, rules.md, steering.md and applicable skills. Never claim an action without execution evidence.";
+    if allow {
+        format!("{base} Save deliverables under artifacts/.")
+    } else {
+        format!(
+            "{base} This session is read-only: you cannot write or run commands. Available tools: {}.",
+            KIRO_READ_TOOLS.join(", ")
+        )
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Allow isolated git worktree execution without rewriting existing CLI contract"
@@ -96,8 +127,6 @@ pub(crate) async fn complete_in_dir(
                         "-c",
                         "approval_policy=\"never\"",
                         "-c",
-                        "features.shell_tool=false",
-                        "-c",
                         "features.apply_patch_tool=false",
                         "-c",
                         "web_search=\"disabled\"",
@@ -138,7 +167,7 @@ pub(crate) async fn complete_in_dir(
                 .map_err(|_| AppError::internal("CLI workspace is unavailable."))?;
             let name = format!("multiplexity-{}", uuid::Uuid::new_v4());
             let file = directory.join(format!("{name}.json"));
-            let policy = json!({"name":name,"description":"Multiplexity shared workspace","tools":if allow {vec!["@builtin"]} else {vec![]},"resources":[],"mcpServers":{},"includeMcpJson":false,"includePowers":false,"hooks":{},"permissions":{"rules":[]},"prompt":"Read AGENTS.md, rules.md, steering.md and applicable skills. Save deliverables under artifacts/. Never claim an action without execution evidence."});
+            let policy = json!({"name":name,"description":"Multiplexity shared workspace","tools":kiro_tools(allow),"resources":[],"mcpServers":{},"includeMcpJson":false,"includePowers":false,"hooks":{},"permissions":{"rules":[]},"prompt":kiro_prompt(allow)});
             tokio::fs::write(&file, policy.to_string())
                 .await
                 .map_err(|_| AppError::internal("Failed to write CLI policy."))?;
@@ -149,16 +178,12 @@ pub(crate) async fn complete_in_dir(
                 "--no-interactive",
                 "--agent",
                 &name,
-                if allow {
-                    "--trust-all-tools"
-                } else {
-                    "--trust-tools="
-                },
                 "--output-format",
                 "text",
             ]
             .map(str::to_owned)
             .to_vec();
+            args.push(kiro_trust_flag(allow));
             if effort != "default" {
                 args.extend(["--effort".to_owned(), effort.to_owned()]);
             }
@@ -297,6 +322,30 @@ pub(crate) async fn complete_in_dir(
                 return Err(AppError::bad_request("CLI did not return a text response."));
             }
             Ok(answer)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allow_all_enables_builtin_tools_and_artifacts_prompt() {
+        assert_eq!(kiro_tools(true), vec!["@builtin"]);
+        assert_eq!(kiro_trust_flag(true), "--trust-all-tools");
+        assert!(kiro_prompt(true).contains("artifacts/"));
+    }
+
+    #[test]
+    fn read_only_and_ask_get_read_tools_without_write_guidance() {
+        for permission in ["read-only", "ask"] {
+            let allow = permission == "allow-all";
+            assert_eq!(kiro_tools(allow), vec!["fs_read", "grep", "glob"]);
+            assert_eq!(kiro_trust_flag(allow), "--trust-tools=fs_read,grep,glob");
+            let prompt = kiro_prompt(allow);
+            assert!(!prompt.contains("artifacts/"));
+            assert!(prompt.contains("read-only") && prompt.contains("fs_read"));
         }
     }
 }

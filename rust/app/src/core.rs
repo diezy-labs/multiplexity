@@ -381,7 +381,7 @@ pub fn workspace_root(state: &AppState, user: &str) -> Result<PathBuf, AppError>
     for (name, text) in [
         (
             "AGENTS.md",
-            "# Shared agent workspace\nRead rules.md, steering.md and skills. Save deliverables under artifacts/.\n",
+            "# Shared agent workspace\nRead rules.md, steering.md and skills. Save deliverables under artifacts/ only when write tools are enabled.\n",
         ),
         (
             "rules.md",
@@ -389,7 +389,7 @@ pub fn workspace_root(state: &AppState, user: &str) -> Result<PathBuf, AppError>
         ),
         (
             "steering.md",
-            "# Steering\nRespond in concise technical English. Distinguish facts, hypotheses and unverified claims.\n",
+            "# Steering\nRespond concisely in the user's language. Distinguish facts, hypotheses and unverified claims.\n",
         ),
     ] {
         match std::fs::OpenOptions::new()

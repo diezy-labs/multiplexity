@@ -77,7 +77,6 @@ export default function FileEditorModal({
         clusterLabel: vmLabel,
         target: filePath,
         kind: filePath.endsWith('.service') ? 'SystemdUnitFile' : 'ConfigFile',
-        environment: 'staging',
         diffPreview: `Before: ${prevLines} lines (${initialContent.length} bytes)\nAfter: ${nextLines} lines (${content.length} bytes)\nAuto-backup: ${createBackup ? 'enabled' : 'disabled'}`,
         payload: { path: filePath, content, createBackup },
       };
@@ -94,7 +93,7 @@ export default function FileEditorModal({
     setError(null);
     setSaveMessage(null);
     try {
-      const res = await executeOpsAction<{ backupPath?: string }>(opsPreview.request);
+      const res = await executeOpsAction<{ backupPath?: string }>(opsPreview.request, opsPreview.preview.previewToken);
       if (!res.success) {
         throw new Error(res.receipt?.summary || 'Failed to save file.');
       }

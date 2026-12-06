@@ -17,7 +17,8 @@ fn validate_restart_target(
     let namespace = body.get("namespace").and_then(Value::as_str).unwrap_or("").trim().to_owned();
     let workload = body.get("workload").and_then(Value::as_str).unwrap_or("").trim().to_owned();
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or("Deployment").trim().to_owned();
-    let env = body.get("environment").and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    let cluster_id = body.get("clusterId").and_then(Value::as_str).unwrap_or("").trim();
+    let env = super::policies::stored_env(state, user_id, "openshift_clusters", cluster_id);
     if namespace.is_empty() || workload.is_empty() {
         return Err(AppError::bad_request("Namespace and workload are required."));
     }
@@ -93,7 +94,7 @@ pub async fn restart_execute(
                     body.get("namespace").and_then(Value::as_str).unwrap_or(""),
                     body.get("workload").and_then(Value::as_str).unwrap_or(""),
                     body.get("kind").and_then(Value::as_str).unwrap_or(""),
-                    body.get("environment").and_then(Value::as_str).unwrap_or(""),
+                    &super::policies::stored_env(&state, &user.id, "openshift_clusters", &cluster_id),
                     "denied",
                     &err.message,
                     "Rejected before remote execution.",
@@ -160,13 +161,44 @@ pub(crate) fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static
     }
 }
 
+const PREVIEW_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+type PreviewKey = (String, String, String, String);
+static PREVIEW_TOKENS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<String, (PreviewKey, std::time::Instant)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn preview_key(user_id: &str, op_type: &str, target: &str, env: &str) -> PreviewKey {
+    (user_id.to_owned(), op_type.to_owned(), target.to_owned(), env.to_owned())
+}
+
+fn issue_preview_token(user_id: &str, op_type: &str, target: &str, env: &str) -> String {
+    let token = Uuid::new_v4().simple().to_string();
+    let mut tokens = PREVIEW_TOKENS.lock().unwrap_or_else(|p| p.into_inner());
+    tokens.retain(|_, (_, issued)| issued.elapsed() < PREVIEW_TTL);
+    tokens.insert(token.clone(), (preview_key(user_id, op_type, target, env), std::time::Instant::now()));
+    token
+}
+
+// Single-use: the token is removed on any lookup, valid or not for this request.
+fn consume_preview_token(token: &str, user_id: &str, op_type: &str, target: &str, env: &str) -> bool {
+    let mut tokens = PREVIEW_TOKENS.lock().unwrap_or_else(|p| p.into_inner());
+    match tokens.remove(token) {
+        Some((key, issued)) => {
+            issued.elapsed() < PREVIEW_TTL && key == preview_key(user_id, op_type, target, env)
+        }
+        None => false,
+    }
+}
+
 pub async fn ops_preview(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let op_type = body.get("opType").and_then(Value::as_str).unwrap_or("");
-    let env = body.get("environment").and_then(Value::as_str).unwrap_or("");
+    let env = super::policies::op_env(&state, &user.id, op_type, &body);
+    let env = env.as_str();
     if !super::policies::is_env_allowed(&state, &user.id, env) {
         return Err(AppError::forbidden(
             "Production environment or environment not allowed in Settings → Policies.",
@@ -181,7 +213,9 @@ pub async fn ops_preview(
     {
         return Err(AppError::bad_request("Invalid operation type or target."));
     }
+    let token = issue_preview_token(&user.id, op_type, target, env);
     Ok(Json(json!({
+        "previewToken": token,
         "preview": {
             "opType": op_type,
             "target": target,
@@ -199,7 +233,8 @@ pub async fn ops_execute(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let op_type = body.get("opType").and_then(Value::as_str).unwrap_or("");
-    let env = body.get("environment").and_then(Value::as_str).unwrap_or("");
+    let env = super::policies::op_env(&state, &user.id, op_type, &body);
+    let env = env.as_str();
     let target = body.get("target").and_then(Value::as_str).unwrap_or("").trim();
     let case_id = body.get("caseId").and_then(Value::as_str);
     let namespace = body.get("namespace").and_then(Value::as_str).unwrap_or("").trim();
@@ -223,6 +258,10 @@ pub async fn ops_execute(
             "No changes made.",
         )?;
         return Ok(Json(json!({ "receiptId": rid, "status": "denied" })));
+    }
+    let supplied = body.get("previewToken").and_then(Value::as_str).unwrap_or("");
+    if !consume_preview_token(supplied, &user.id, op_type, target, env) {
+        return Err(AppError::forbidden("A valid preview is required before execute."));
     }
     let mut payload_result = Value::Null;
     let (status, summary, post_check) = match op_type {
@@ -425,4 +464,31 @@ pub async fn list_activity(
     sql.push_str(" ORDER BY created_at DESC LIMIT 200");
     let receipts = state.db.query(&sql, &params)?;
     Ok(Json(json!({ "receipts": receipts })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_token_is_single_use_and_bound_to_its_request() {
+        let token = issue_preview_token("u1", "vm_service", "app", "staging");
+        assert!(!consume_preview_token(&token, "u2", "vm_service", "app", "staging"));
+        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging"), "burned by the failed try");
+        let token = issue_preview_token("u1", "vm_service", "app", "staging");
+        assert!(consume_preview_token(&token, "u1", "vm_service", "app", "staging"));
+        assert!(!consume_preview_token(&token, "u1", "vm_service", "app", "staging"));
+    }
+
+    #[test]
+    fn expired_preview_token_is_rejected() {
+        let token = issue_preview_token("u1", "ocp_rollout", "api", "dev");
+        let old = std::time::Instant::now().checked_sub(PREVIEW_TTL + std::time::Duration::from_secs(1));
+        if let (Some(old), Ok(mut tokens)) = (old, PREVIEW_TOKENS.lock())
+            && let Some(entry) = tokens.get_mut(&token)
+        {
+            entry.1 = old;
+        }
+        assert!(!consume_preview_token(&token, "u1", "ocp_rollout", "api", "dev"));
+    }
 }

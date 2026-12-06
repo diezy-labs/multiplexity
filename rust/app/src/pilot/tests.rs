@@ -272,7 +272,7 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
 
     let tok = state.db.encrypt("mock-ocp-token")?;
     state.db.execute(
-        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls,environment) VALUES(?,?,?,?,?,?,?,?,?,'staging')",
         &[
             json!("ocp-1"),
             json!(alice.id),
@@ -515,7 +515,7 @@ async fn ssrf_and_direct_receipt_controls_block_metadata_and_audit_mutations() -
     });
     let tok = state.db.encrypt("mock-ocp-token")?;
     state.db.execute(
-        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls,environment) VALUES(?,?,?,?,?,?,?,?,?,'staging')",
         &[
             json!("ocp-err"),
             json!(alice.id),
@@ -554,36 +554,32 @@ async fn ssrf_and_direct_receipt_controls_block_metadata_and_audit_mutations() -
             .route("/services", post(|| async { axum::Json(json!({"id":"svc-1","name":"orders"})) }));
         let _ = axum::serve(listener2, mock).await;
     });
-    let (st_kong_conn, _) = call(
-        &full_router,
-        &alice,
-        Method::PUT,
-        "/api/konga",
-        Some(json!({ "adminUrl": format!("http://{addr2}"), "token": "kong-tok" })),
-    )
-    .await?;
+    let kong_conn = |environment: Option<&str>| {
+        let mut body = json!({ "adminUrl": format!("http://{addr2}"), "token": "kong-tok" });
+        if let Some(value) = environment {
+            body["environment"] = json!(value);
+        }
+        body
+    };
+    let kong_post = |claimed: &str| {
+        json!({ "entity": "services", "environment": claimed, "data": { "name": "orders", "url": "https://orders.local" } })
+    };
+    // Stored env empty (unscoped) is denied, whatever the body claims.
+    let (st_kong_conn, _) = call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(None))).await?;
     assert_eq!(st_kong_conn, StatusCode::OK);
+    let (st_empty, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("staging"))).await?;
+    assert_eq!(st_empty, StatusCode::FORBIDDEN);
 
-    // Direct mutation with blocked production environment rejected (403) and recorded as denied
-    let (st_kong_prod, _) = call(
-        &full_router,
-        &alice,
-        Method::POST,
-        "/api/konga",
-        Some(json!({ "entity": "services", "environment": "production", "data": { "name": "orders", "url": "https://orders.local" } })),
-    )
-    .await?;
-    assert_eq!(st_kong_prod, StatusCode::FORBIDDEN);
+    // Stored prod env is denied even when the body claims staging.
+    for stored in ["production", "PROD-1", "prod"] {
+        call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(Some(stored)))).await?;
+        let (st, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("staging"))).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN, "stored env {stored} must be denied");
+    }
 
-    // Direct mutation on staging succeeds and records OperationReceipt
-    let (st_kong_stg, _) = call(
-        &full_router,
-        &alice,
-        Method::POST,
-        "/api/konga",
-        Some(json!({ "entity": "services", "environment": "staging", "data": { "name": "orders", "url": "https://orders.local" } })),
-    )
-    .await?;
+    // Stored staging env succeeds even when the body claims production.
+    call(&full_router, &alice, Method::PUT, "/api/konga", Some(kong_conn(Some("staging")))).await?;
+    let (st_kong_stg, _) = call(&full_router, &alice, Method::POST, "/api/konga", Some(kong_post("production"))).await?;
     assert_eq!(st_kong_stg, StatusCode::OK);
 
     let (_, act) = call(&full_router, &alice, Method::GET, "/api/activity?target=orders", None).await?;
@@ -1662,6 +1658,95 @@ async fn be_tech_07_mcp_pagination_is_error_stdio_gate_and_allowed_repo_roots() 
     .await?;
     assert_eq!(st_inside, StatusCode::OK);
 
+    server.abort();
+    Ok(())
+}
+
+fn insert_vm(state: &AppState, id: &str, user: &str, environment: &str) -> Result<(), AppError> {
+    state.db.execute(
+        "INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag,environment) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        &[json!(id), json!(user), json!(id), json!("127.0.0.1"), json!(1), json!("u"), json!(""), json!(""), json!(""), json!(environment)],
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stored_env_decides_vm_mutations_and_body_env_is_ignored() -> Result<(), AppError> {
+    let (state, _) = test_app()?;
+    let router = crate::machines::router().merge(super::router()).with_state(state.clone());
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    for (id, env) in [("vm-empty", ""), ("vm-prod", "prod"), ("vm-prod1", "PROD-1"), ("vm-live", "production")] {
+        insert_vm(&state, id, "alice", env)?;
+        let action = json!({ "action": "restart", "serviceName": "app", "environment": "staging" });
+        let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/{id}/services/action"), Some(action)).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN, "service action on stored env {env:?}");
+        let save = json!({ "path": "/etc/app.conf", "content": "x", "environment": "staging" });
+        let (st, _) = call(&router, &alice, Method::POST, &format!("/api/vms/{id}/files/save"), Some(save)).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN, "file save on stored env {env:?}");
+        let preview = json!({ "opType": "vm_service", "vmId": id, "target": "app", "environment": "staging" });
+        let (st, _) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(preview)).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN, "preview on stored env {env:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ops_execute_requires_a_valid_single_use_preview_token() -> Result<(), AppError> {
+    let (state, router) = test_app()?;
+    let alice = User { id: "alice".into(), username: "alice".into() };
+    let bob = User { id: "bob".into(), username: "bob".into() };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| AppError::internal("mock bind failed"))?;
+    let addr = listener.local_addr().map_err(|_| AppError::internal("mock addr failed"))?;
+    let server = tokio::spawn(async move {
+        use axum::{Router as AxRouter, routing::patch};
+        let mock = AxRouter::new().route(
+            "/apis/apps/v1/namespaces/{ns}/deployments/{name}",
+            patch(|| async { (StatusCode::OK, axum::Json(json!({"metadata":{}}))) }),
+        );
+        let _ = axum::serve(listener, mock).await;
+    });
+    let tok = state.db.encrypt("mock-ocp-token")?;
+    state.db.execute(
+        "INSERT INTO openshift_clusters(id,user_id,label,console_url,api_url,token_encrypted,token_iv,token_auth_tag,insecure_tls,environment) VALUES(?,?,?,?,?,?,?,?,?,'staging')",
+        &[json!("ocp-t"), json!("alice"), json!("stg"), json!(format!("http://{addr}")), json!(format!("http://{addr}")), json!(tok.ciphertext), json!(tok.iv), json!(tok.auth_tag), json!(0)],
+    )?;
+    let request = |target: &str| json!({
+        "opType": "ocp_rollout", "clusterId": "ocp-t", "namespace": "orders", "target": target, "kind": "Deployment", "environment": "production"
+    });
+    let with_token = |target: &str, token: &str| {
+        let mut body = request(target);
+        body["previewToken"] = json!(token);
+        body
+    };
+    let preview = async |target: &str| -> Result<String, AppError> {
+        let (st, res) = call(&router, &alice, Method::POST, "/api/ops/preview", Some(request(target))).await?;
+        assert_eq!(st, StatusCode::OK);
+        Ok(res["previewToken"].as_str().unwrap_or("").to_owned())
+    };
+
+    // No token and a made-up token are rejected.
+    for body in [request("api"), with_token("api", "nope")] {
+        let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(body)).await?;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+    // A token for another target is rejected and burned; another user is denied.
+    let token = preview("api").await?;
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(with_token("other", &token))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(with_token("api", &token))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let token = preview("api").await?;
+    let (_, res) = call(&router, &bob, Method::POST, "/api/ops/execute", Some(with_token("api", &token))).await?;
+    assert_eq!(res["status"], "denied", "another user has no stored env for this cluster");
+    // A valid token works once; reuse fails.
+    let token = preview("api").await?;
+    let (st, res) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(with_token("api", &token))).await?;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["receipt"]["status"], "success");
+    let (st, _) = call(&router, &alice, Method::POST, "/api/ops/execute", Some(with_token("api", &token))).await?;
+    assert_eq!(st, StatusCode::FORBIDDEN);
     server.abort();
     Ok(())
 }

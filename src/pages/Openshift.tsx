@@ -24,6 +24,7 @@ interface ClusterSummary {
   username: string;
   insecureTls: boolean;
   hasToken: boolean;
+  environment?: string;
 }
 
 interface K8sMetadata {
@@ -146,6 +147,7 @@ export default function OpenshiftPage() {
   const [password, setPassword] = useState('');
   const [hasToken, setHasToken] = useState(false);
   const [insecureTls, setInsecureTls] = useState(false);
+  const [environment, setEnvironment] = useState('');
   const [params] = useSearchParams();
   const connectFromLibrary = params.get('connect') === '1';
   const connectOnInitialLoad = useRef(connectFromLibrary);
@@ -191,6 +193,7 @@ export default function OpenshiftPage() {
       setToken('');
       setHasToken(false);
       setInsecureTls(false);
+      setEnvironment('');
       return;
     }
     setEditingClusterId(cluster.id);
@@ -204,6 +207,7 @@ export default function OpenshiftPage() {
     setToken('');
     setHasToken(cluster.hasToken);
     setInsecureTls(cluster.insecureTls);
+    setEnvironment(cluster.environment || '');
   }, []);
 
   const loadClusters = useCallback(async () => {
@@ -290,8 +294,8 @@ export default function OpenshiftPage() {
     try {
       const payload =
         authMode === 'credentials'
-          ? { clusterId: editingClusterId, label, apiUrl, consoleUrl, username, password, idp, insecureTls }
-          : { clusterId: editingClusterId, label, apiUrl, consoleUrl, token, insecureTls };
+          ? { clusterId: editingClusterId, label, apiUrl, consoleUrl, username, password, idp, insecureTls, environment }
+          : { clusterId: editingClusterId, label, apiUrl, consoleUrl, token, insecureTls, environment };
       const res = await fetch('/api/openshift', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -386,7 +390,6 @@ export default function OpenshiftPage() {
         namespace: project,
         target: name,
         kind: 'ConfigMap',
-        environment: 'staging',
         diffPreview: Object.entries(payloadData)
           .map(([k, v]) => (v === null ? `- ${k}` : `+ ${k}=${v}`))
           .join('\n') || '(no key changes)',
@@ -409,7 +412,6 @@ export default function OpenshiftPage() {
       namespace: project,
       target: depName,
       kind: depKind,
-      environment: 'staging',
       payload: {},
     };
     void requestOpsPreview(req)
@@ -424,7 +426,7 @@ export default function OpenshiftPage() {
     setCmSaving(true);
     setCmError('');
     try {
-      const res = await executeOpsAction<ResourceItem>(req);
+      const res = await executeOpsAction<ResourceItem>(req, opsPreview.preview.previewToken);
       const status = res.receipt?.status || 'recorded';
       if (!res.success) {
         throw new Error(res.receipt?.summary || `OpenShift action ended with status: ${status}`);
@@ -648,6 +650,17 @@ export default function OpenshiftPage() {
                 { id: 'token', label: 'Bearer Token' },
               ]}
             />
+
+            <label className="block text-sm">
+              Environment
+              <input
+                aria-label="OpenShift environment"
+                className={`${field} mt-1`}
+                value={environment}
+                onChange={event => setEnvironment(event.target.value)}
+                placeholder="e.g. staging (mutations blocked when empty or production)"
+              />
+            </label>
 
             {authMode === 'token' ? (
               <label className="text-sm">
