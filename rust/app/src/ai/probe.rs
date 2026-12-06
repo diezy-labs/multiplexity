@@ -15,16 +15,22 @@ pub(super) struct ProbeResult {
     pub executable: String,
 }
 
-pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeResult, AppError> {
+pub(super) async fn probe_connection(
+    state: &crate::AppState,
+    user: &str,
+    connection: &Connection,
+) -> Result<ProbeResult, AppError> {
     let cancel = CancellationToken::new();
     let provider = connection.provider.as_str();
     let mut version = String::new();
     let mut executable = String::new();
     let models = if settings::is_cli(provider) {
-        let path = settings::find_cli(provider, &connection.cli_path)
+        let path = settings::find_runtime_cli(state, provider, &connection.cli_path)
             .await
             .ok_or_else(|| {
-                AppError::bad_request("CLI not found. Set a binary path or install the official CLI.")
+                AppError::bad_request(
+                    "CLI not found. Set a binary path or install the official CLI.",
+                )
             })?;
         executable = path.to_string_lossy().into_owned();
         version = cli_command(&path, &["--version"], &cancel)
@@ -38,13 +44,20 @@ pub(super) async fn probe_connection(connection: &Connection) -> Result<ProbeRes
             .collect();
         match provider {
             "codex" => {
-                cli_command(&path, &["login", "status"], &cancel)
+                let legacy = cli_command(&path, &["login", "status"], &cancel)
                     .await
-                    .map_err(|_| {
-                        AppError::bad_request(
-                            "Codex login unavailable. Run CLI login and test again.",
-                        )
-                    })?;
+                    .is_ok();
+                if !legacy {
+                    let isolated = super::runtime::enabled(state)
+                        && super::runtime::probe(state, user, provider, &path)
+                            .await
+                            .is_ok_and(|result| result["signedIn"] == true);
+                    if !isolated {
+                        return Err(AppError::bad_request(
+                            "Codex login unavailable. Sign in from AI Provider settings and test again.",
+                        ));
+                    }
+                }
             }
             "kiro" if connection.key.is_empty() => {
                 let status = cli_command(&path, &["whoami"], &cancel).await?;
@@ -195,9 +208,9 @@ async fn api_models(
     cancel: &CancellationToken,
 ) -> Result<Vec<Model>, AppError> {
     let result = api_get(connection, "models", cancel).await?;
-    let data = result["data"].as_array().ok_or_else(|| {
-        AppError::bad_request("Endpoint did not return a valid model catalog.")
-    })?;
+    let data = result["data"]
+        .as_array()
+        .ok_or_else(|| AppError::bad_request("Endpoint did not return a valid model catalog."))?;
     Ok(parse_models(data.iter().cloned()))
 }
 
@@ -222,10 +235,13 @@ fn parse_models(raw: impl IntoIterator<Item = Value>) -> Vec<Model> {
         .collect()
 }
 
-pub(super) async fn models(connection: &Connection) -> Result<Vec<Model>, AppError> {
+pub(super) async fn models(
+    state: &crate::AppState,
+    connection: &Connection,
+) -> Result<Vec<Model>, AppError> {
     let cancel = CancellationToken::new();
     if settings::is_cli(&connection.provider) {
-        let path = settings::find_cli(&connection.provider, &connection.cli_path)
+        let path = settings::find_runtime_cli(state, &connection.provider, &connection.cli_path)
             .await
             .ok_or_else(|| AppError::bad_request("CLI not found."))?;
         cli_models(connection, &path, &cancel).await

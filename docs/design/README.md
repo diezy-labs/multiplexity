@@ -47,3 +47,24 @@ Per [`docs/product/local-first-roadmap.md`](https://github.com/diezy-labs/multip
 1. Do **NOT** add permanent vendor entries to the main left sidebar.
 2. Core primary spine (`DashboardLayout.tsx`): `Terminal SSH`, `Investigate`, `Chat`, `Workspace`, `Library`, pinned enabled Library apps, `Activity`, `Settings`.
 3. `Work Board` (`/board`), `Confluent` (`/confluent`), and `Code Review` (`/code-review`) remain cleanly gated through `Library` activation (`visibleApps`), and enterprise findings (Jira, Bitbucket/GHES, Bamboo, SonarQube, Checkmarx) surface contextually inside `Investigate`.
+
+## Chat agent runtime pilot
+
+The pilot follows **05 · Chat & Composer**, **15 · Chat Popovers & Project** in [the canonical FigCraft file](multiplexity-pages-complete.figcraft), and **05 Tool Switching in Composer** in [the redesign](multiplexity-uiux-redesign.figcraft). The floating context bar, provider popover, message column, and Summary drawer keep their existing placement. Activity cards reuse the existing surface, border, muted text, warning, and brand tokens. There are no new palette values or binary FigCraft edits.
+
+| Area | Implemented change |
+| --- | --- |
+| Context bar | The SSH selector labels the source host. The repo selector labels a connector. Neither changes the agent's working directory. The Codex App Server option shows **Local agent workspace** when enabled. |
+| Permission | **Confirm source sharing** applies to selected logs and evidence. Chat CLI requests that try to bypass the sandbox are rejected. The Codex pilot uses a restricted read-only workspace with shell and patch tools disabled. If a native approval request arrives, the app declines it and shows the decision inline. |
+| Transcript | Expandable plan, tool, change and diff events sit above the response when the runtime provides them. The Summary drawer counts stored activity. Old transcripts retain their existing generic run stages. |
+| Provider settings | **Local agent runtimes** shows the Codex setup command, readiness checks, and managed install state. Antigravity ACP exposes a protocol readiness check. Its agent turns still use the existing Chat path. |
+
+### Run the pilot
+
+1. Use the desktop app. For a local web development instance, run `MULTIPLEXITY_LOCAL_AGENT_RUNTIME=1 npm run dev` on macOS or Linux. In PowerShell, run `$env:MULTIPLEXITY_LOCAL_AGENT_RUNTIME = '1'; npm run dev`. The flag enables local runtime operations on that backend. Leave it unset on a shared web deployment.
+2. Under **Settings → AI Provider → Local agent runtimes**, use your installed Codex CLI or install the pinned managed release. On unsupported installation targets, install the official CLI and point Multiplexity to the executable. Complete the separate Codex sign-in using the command shown in Settings, then select **Check Codex** and configure or enable the Codex provider.
+3. In Chat, select **Codex CLI**, open the provider/model menu, then select **Use Codex App Server (read-only)**. Subsequent turns in the same conversation resume a successful session for the same model and case. Regenerations run separately. A failed or interrupted turn invalidates its native resume pointer rather than replaying uncertain state. Multiplexity keeps the visible transcript.
+
+Managed Codex downloads live under the app data directory by release version. The installer uses the asset size and SHA-256 digest pinned from [the OpenAI release](https://github.com/openai/codex/releases/tag/rust-v0.174.0), verifies the archive before extraction, and performs a handshake before activating the executable. A manually configured executable takes precedence. The Tauri bundle still contains no provider executables. On macOS, Tauri reuses the existing PNG brand mark for its window icon, while the NSIS icon remains the existing ICO. Session files from the pilot live in a separate per-user Codex home. Deleting a Multiplexity conversation removes its visible history and the app's resume reference. Runtime session files follow that Codex home's retention.
+
+Protocol references: [Codex App Server](https://learn.chatgpt.com/docs/app-server), [Antigravity ACP](https://antigravity.google/docs/cli/acp/), and [ACP tool events](https://agentclientprotocol.com/protocol/v1/tool-calls).

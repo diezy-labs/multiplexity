@@ -1,8 +1,10 @@
 mod cli;
 pub mod context;
 pub(crate) mod history;
+mod installer;
 mod probe;
 mod process;
+mod runtime;
 use probe::probe_connection;
 pub(crate) mod provider;
 pub mod settings;
@@ -25,6 +27,7 @@ use settings::text;
 use std::{
     collections::HashMap,
     convert::Infallible,
+    future::Future,
     sync::{Mutex, OnceLock},
     time::Duration,
 };
@@ -41,6 +44,8 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/ai/detect", post(detect))
         .route("/api/ai/probe", post(probe_settings))
+        .route("/api/ai/runtime/probe", post(probe_runtime))
+        .route("/api/ai/runtime/install", post(install_runtime))
         .route("/api/ai/connect", post(connect))
         .route("/api/ai/models", get(models))
         .route(
@@ -222,7 +227,7 @@ async fn delete_settings(
     })?;
     Ok(Json(json!({"success":true})))
 }
-async fn detect(Json(body): Json<Value>) -> ApiResult {
+async fn detect(State(state): State<AppState>, Json(body): Json<Value>) -> ApiResult {
     let provider = text(&body, "provider");
     let path = text(&body, "path");
     if !settings::is_cli(provider)
@@ -233,7 +238,7 @@ async fn detect(Json(body): Json<Value>) -> ApiResult {
     {
         return Err(AppError::bad_request("Invalid provider or path."));
     }
-    let executable = settings::find_cli(provider, path).await;
+    let executable = settings::find_runtime_cli(&state, provider, path).await;
     Ok(Json(
         json!({"available":executable.is_some(),"executable":executable.map(|p|p.to_string_lossy().into_owned()).unwrap_or_default()}),
     ))
@@ -252,9 +257,11 @@ async fn connect(
         .get("cliPath")
         .and_then(Value::as_str)
         .unwrap_or(&connection.cli_path);
-    let executable = settings::find_cli(provider, path).await.ok_or_else(|| {
-        AppError::bad_request("Install the official CLI or save the executable path first.")
-    })?;
+    let executable = settings::find_runtime_cli(&state, provider, path)
+        .await
+        .ok_or_else(|| {
+            AppError::bad_request("Install the official CLI or save the executable path first.")
+        })?;
     #[cfg(windows)]
     {
         let escaped = executable.to_string_lossy().replace('\'', "''");
@@ -287,20 +294,54 @@ async fn connect(
             command.arg("login");
         }
         command.spawn().map_err(|_| {
-            AppError::bad_request("Open a terminal and run the official CLI login command manually.")
+            AppError::bad_request(
+                "Open a terminal and run the official CLI login command manually.",
+            )
         })?;
     }
     Ok(Json(
         json!({"message":"Complete login in the official CLI terminal, then reload models."}),
     ))
 }
+async fn probe_runtime(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let provider = text(&body, "provider");
+    if !runtime::enabled(&state) || !matches!(provider, "codex" | "antigravity") {
+        return Err(AppError::forbidden(
+            "This runtime check is unavailable on this host.",
+        ));
+    }
+    let connection = settings::connection(&state, &user.id, provider)?;
+    let executable = settings::find_runtime_cli(&state, provider, &connection.cli_path)
+        .await
+        .ok_or_else(|| AppError::bad_request("Install or configure the official runtime first."))?;
+    Ok(Json(
+        runtime::probe(&state, &user.id, provider, &executable).await?,
+    ))
+}
+
+async fn install_runtime(State(state): State<AppState>) -> ApiResult {
+    if !runtime::enabled(&state) {
+        return Err(AppError::forbidden(
+            "Managed runtime installation is unavailable on this host.",
+        ));
+    }
+    installer::install(&state).await?;
+    Ok(Json(json!({"version":installer::VERSION})))
+}
+
 async fn probe_settings(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
     Json(body): Json<Value>,
 ) -> ApiResult {
     let draft = settings::draft(&state, &user.id, &body).await?;
-    Ok(Json(json!(probe_connection(&draft).await?)))
+    Ok(Json(json!(
+        probe_connection(&state, &user.id, &draft).await?
+    )))
 }
 
 async fn toggle_settings(
@@ -335,7 +376,7 @@ async fn models(
             "Provider is disabled in AI Providers.",
         ));
     }
-    let mut models = probe::models(&connection).await?;
+    let mut models = probe::models(&state, &connection).await?;
     models.extend(connection.profile.models);
     let mut seen = std::collections::HashSet::new();
     models.retain(|model| {
@@ -900,6 +941,21 @@ async fn chat(
 ) -> Result<Response, AppError> {
     validate_chat(&body)?;
     let connection = settings::connection(&state, &user.id, text(&body, "provider"))?;
+    if body.get("runtime").is_some()
+        && (!runtime::enabled(&state)
+            || text(&body, "runtime") != runtime::CODEX
+            || connection.provider != "codex")
+    {
+        return Err(AppError::bad_request(
+            "The selected agent runtime is unavailable.",
+        ));
+    }
+
+    if settings::is_cli(&connection.provider) && text(&body, "permission") == "allow-all" {
+        return Err(AppError::forbidden(
+            "Chat CLI execution does not allow sandbox bypass.",
+        ));
+    }
     let model = text(&body, "model");
     connection.check_enabled(if model.is_empty() {
         &connection.model
@@ -972,7 +1028,7 @@ async fn chat(
                 &cancel,
                 Some(sender.clone()),
             );
-            let result = tokio::select! {_=cancel.cancelled()=>Err(AppError::bad_request("Request cancelled.")),_=tokio::time::sleep(Duration::from_secs(180))=>{cancel.cancel();Err(AppError::bad_request("Chat timeout."))},result=work=>result};
+            let result = wait_for_chat(work, &cancel).await;
             let event = match result {
                 Ok(mut result) => {
                     result["type"] = json!("done");
@@ -1003,9 +1059,25 @@ async fn chat(
         &cancel,
         None,
     );
-    let result = tokio::select! {_=cancel.cancelled()=>Err(AppError::bad_request("Request cancelled.")),_=tokio::time::sleep(Duration::from_secs(180))=>{cancel.cancel();Err(AppError::bad_request("Chat timeout."))},result=work=>result};
+    let result = wait_for_chat(work, &cancel).await;
     drop(operation);
     Ok(Json(result?).into_response())
+}
+
+async fn wait_for_chat(
+    work: impl Future<Output = Result<Value, AppError>>,
+    cancel: &CancellationToken,
+) -> Result<Value, AppError> {
+    tokio::pin!(work);
+    let error = tokio::select! {
+        result = &mut work => return result,
+        _ = cancel.cancelled() => "Request cancelled.",
+        _ = tokio::time::sleep(Duration::from_secs(180)) => "Chat timeout.",
+    };
+    cancel.cancel();
+    // Let native adapters interrupt the turn before dropping the transport.
+    let _ = tokio::time::timeout(Duration::from_millis(700), work).await;
+    Err(AppError::bad_request(error))
 }
 
 async fn execute_chat(
@@ -1120,16 +1192,50 @@ async fn execute_chat(
     messages.push(json!({"role":"user","content":message}));
     stage("connecting");
     process::emit(&observer, json!({"type":"status","stage":"connecting"})).await;
-    let answer = provider::complete(
-        state,
-        user,
-        body,
-        messages,
-        &supplied,
-        cancel,
-        observer.clone(),
-    )
-    .await?;
+    let mut agent_activity = Vec::new();
+    let mut native_session = None;
+    let answer = if text(body, "runtime") == runtime::CODEX {
+        let conversation = text(current, "id");
+        let connection = settings::connection(state, user, "codex")?;
+        let model = body["model"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&connection.model);
+        let previous = if body.get("regenerateFrom").is_none() {
+            history::take_native_thread(state, user, conversation, model, case_id)?
+        } else {
+            None
+        };
+        let turn = runtime::run_codex(runtime::Request {
+            state,
+            user,
+            body,
+            message: &message,
+            context: &supplied,
+            previous_thread: previous.as_deref(),
+            cancel,
+            observer: &observer,
+        })
+        .await?;
+        agent_activity = turn.activity;
+        if body.get("regenerateFrom").is_none() {
+            native_session = Some(json!({
+                "threadId":turn.thread_id,"model":model,"caseId":case_id
+            }));
+        }
+        turn.message
+    } else {
+        provider::complete(
+            state,
+            user,
+            body,
+            messages,
+            &supplied,
+            cancel,
+            observer.clone(),
+        )
+        .await?
+    };
     if cancel.is_cancelled() {
         return Err(AppError::bad_request("Request cancelled."));
     }
@@ -1159,6 +1265,13 @@ async fn execute_chat(
         })
         .collect();
     let mut metadata = json!({"contextSources":sources,"steps":steps,"diagnostic":diagnostic,"includeResources":body["includeResources"]==true,"sources":evidence,"artifact":artifact,"provider":body["provider"],"model":body["model"],"effort":body["effort"],"permission":body["permission"],"skill":text(body,"skill"),"attachments":body["attachments"].as_array().into_iter().flatten().map(|file|json!({"name":file["name"],"mediaType":file["mediaType"].as_str().unwrap_or("text/plain")})).collect::<Vec<_>>()});
+    if text(body, "runtime") == runtime::CODEX {
+        metadata["runtime"] = json!(runtime::CODEX);
+        metadata["activity"] = json!(agent_activity);
+        if let Some(session) = native_session {
+            metadata["nativeSession"] = session;
+        }
+    }
     if body.get("variantOf").is_some() {
         metadata["variantOf"] = body["variantOf"].clone();
     }
@@ -1169,7 +1282,10 @@ async fn execute_chat(
         transaction.execute("UPDATE ai_conversations SET title=CASE WHEN title IN ('New chat','Chat baru') THEN ? ELSE title END,updated_at=? WHERE id=? AND user_id=?",rusqlite::params![message.chars().take(80).collect::<String>(),chrono::Utc::now().to_rfc3339(),text(current,"id"),user]).map_err(|_|AppError::internal("Conversation cannot be saved"))?;
         transaction.commit().map_err(|_|AppError::internal("Chat transaction failed"))?;Ok(())
     })?;
-    let mut result = json!({"message":answer,"artifact":artifact,"conversationId":current["id"],"sources":evidence,"steps":steps,"metadata":metadata});
+    metadata
+        .as_object_mut()
+        .map(|map| map.remove("nativeSession"));
+    let mut result = json!({"message":answer,"artifact":artifact,"conversationId":current["id"],"sources":evidence,"steps":steps,"metadata":metadata,"activity":agent_activity,"runtime":body["runtime"]});
     if body.get("variantOf").is_some() {
         result["variantOf"] = body["variantOf"].clone();
     }

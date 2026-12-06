@@ -16,6 +16,14 @@ export interface RuntimeConfig {
 export interface ProviderSettings {
   provider: ProviderId;
   connections: Connection[];
+  agentRuntime?: {
+    codexHome: string;
+    codexExecutable: string | null;
+    managedCodex: boolean;
+    managedCodexVersion: string;
+    managedCodexInstalled: boolean;
+    windows: boolean;
+  };
 }
 
 export interface ProbeResult {

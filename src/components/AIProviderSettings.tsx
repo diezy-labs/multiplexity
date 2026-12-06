@@ -68,6 +68,42 @@ export default function AIProviderSettings() {
     }
   }
 
+  async function checkAgentRuntime(provider: 'codex' | 'antigravity') {
+    setPending(true);
+    setError('');
+    setNotice('');
+    try {
+      const info = await providerWrite<{signedIn?: boolean; protocolVersion?: number; loadSession?: boolean; version?: string}>(
+        '/api/ai/runtime/probe', {provider}
+      );
+      setNotice(provider === 'codex'
+        ? info.signedIn ? 'Codex App Server is ready.' : 'Codex responds. Sign in with the command shown below.'
+        : `Antigravity ${info.version ?? ''} reported ACP v${info.protocolVersion ?? '?'} and ${info.loadSession ? 'supports' : 'does not advertise'} session load.`);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Agent runtime check failed.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function installAgentRuntime() {
+    setPending(true);
+    setError('');
+    setNotice('Downloading and verifying the official Codex release…');
+    try {
+      const result = await providerWrite<{version:string}>('/api/ai/runtime/install', {});
+      await refresh(`Codex ${result.version} installed. Sign in and configure the provider before opening Chat.`);
+    } catch (failure) {
+      setNotice('');
+      setError(failure instanceof Error ? failure.message : 'Codex installation failed.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const agentRuntime = settings?.agentRuntime;
+  const loginCommand = agentRuntime?.codexExecutable ? codexLoginCommand(agentRuntime) : undefined;
+
   return <section className="ai-provider-settings" aria-label="AI Provider">
     <header className="ai-page-heading">
       <div><h2>AI Provider</h2><p>Manage connections, runtimes, and models for Chat and Code Review.</p></div>
@@ -79,6 +115,23 @@ export default function AIProviderSettings() {
     {notice && <p role="status" className="ai-probe-ok">{notice}</p>}
     {!settings && !error && <p role="status" className="ai-muted">Loading providers…</p>}
     {!settings && error && <button className="ui-button" type="button" onClick={() => { setError(''); void load(); }}>Retry</button>}
+    {agentRuntime && <section className="ai-section" aria-label="Local agent runtimes">
+      <div className="ai-section-heading"><h4>Local agent runtimes</h4></div>
+      <p className="ai-muted">Codex App Server uses a separate Multiplexity sign-in and a read-only Chat workspace.</p>
+      {loginCommand && <details className="ai-muted">
+        <summary className="cursor-pointer">Sign in to Codex App Server</summary>
+        <p>Run in {agentRuntime.windows ? 'PowerShell' : 'your terminal'} and complete the official sign-in.</p>
+        <pre className="overflow-auto whitespace-pre-wrap break-all">{loginCommand}</pre>
+      </details>}
+      <div className="flex flex-wrap gap-2">
+        {agentRuntime.managedCodex && <Button type="button" disabled={pending || agentRuntime.managedCodexInstalled} onClick={() => void installAgentRuntime()}>
+          {agentRuntime.managedCodexInstalled ? 'Managed Codex installed' : `Install Codex ${agentRuntime.managedCodexVersion}`}
+        </Button>}
+        <Button type="button" disabled={pending || !agentRuntime.codexExecutable} onClick={() => void checkAgentRuntime('codex')}>Check Codex</Button>
+        <Button type="button" disabled={pending || !connections.some(item => item.provider === 'antigravity' && item.available)}
+          onClick={() => void checkAgentRuntime('antigravity')}>Check Antigravity ACP</Button>
+      </div>
+    </section>}
     {settings && !saved.length && <div className="ai-empty"><AppIcon name="agent" size={27} /><h3>No providers configured</h3><p>Add a provider to select models in Chat.</p></div>}
     {selected && definition && <div className="ai-provider-layout">
       <aside className="ai-provider-list" aria-label="Saved providers">
@@ -104,6 +157,18 @@ export default function AIProviderSettings() {
     {showWizard && <AISettingsModal connections={connections} makeDefault={!saved.some(item => item.configured && enabledProvider(item))} onClose={() => setShowWizard(false)}
       onSaved={provider => { setShowWizard(false); choose(provider); void refresh('Provider added.'); }} />}
   </section>;
+}
+
+function codexLoginCommand(runtime: NonNullable<ProviderSettings['agentRuntime']>) {
+  const quote = runtime.windows
+    ? (value: string) => "'" + value.replaceAll("'", "''") + "'"
+    : (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const executable = quote(runtime.codexExecutable ?? '');
+  const home = quote(runtime.codexHome);
+  const args = `-c 'cli_auth_credentials_store="file"' login`;
+  return runtime.windows
+    ? `$env:CODEX_HOME = ${home}; & ${executable} ${args}`
+    : `CODEX_HOME=${home} ${executable} ${args}`;
 }
 
 function ProviderDetail({ item, definition, isDefault, onSaved, onRemove }: {

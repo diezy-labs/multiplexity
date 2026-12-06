@@ -455,6 +455,8 @@ export default function InvestigatePage() {
           message: aiPrompt,
           caseId: selectedCase.id,
           evidenceIds: selectedIds,
+          model: '',
+          effort: 'default',
           permission: 'ask',
           approved: true,
           sources: [],
@@ -464,7 +466,7 @@ export default function InvestigatePage() {
       });
       const data = await readChatResponse(res, (event) => {
         if (event.type === 'delta') reveal.append(event.text);
-        else {
+        else if (event.type === 'status') {
           setAiStage(event.stage);
           setAiSteps((prev) =>
             [...prev, { stage: event.stage, at: new Date().toISOString() }].slice(-100),

@@ -227,7 +227,7 @@ pub async fn public(state: &AppState, user_id: &str) -> Result<Value, AppError> 
         .collect::<Result<Vec<_>, _>>()?;
     let executables = futures_util::future::join_all(records.iter().map(|item| async {
         if is_cli(&item.provider) {
-            find_cli(&item.provider, &item.cli_path).await
+            find_runtime_cli(state, &item.provider, &item.cli_path).await
         } else {
             None
         }
@@ -271,12 +271,28 @@ pub async fn public(state: &AppState, user_id: &str) -> Result<Value, AppError> 
     } else {
         "local-development"
     });
+    if super::runtime::enabled(state) {
+        let path = find_runtime_cli(
+            state,
+            "codex",
+            &connection(state, user_id, "codex")?.cli_path,
+        )
+        .await;
+        result["agentRuntime"] = json!({
+            "codexHome":super::runtime::codex_home(state,user_id),
+            "windows":cfg!(windows),
+            "codexExecutable":path,
+            "managedCodex":super::installer::available(),
+            "managedCodexVersion":super::installer::VERSION,
+            "managedCodexInstalled":super::installer::path(state).is_some()
+        });
+    }
     Ok(result)
 }
 
 pub fn validate_endpoint(endpoint: &str) -> Result<(), AppError> {
-    let url = reqwest::Url::parse(endpoint)
-        .map_err(|_| AppError::bad_request("Invalid endpoint."))?;
+    let url =
+        reqwest::Url::parse(endpoint).map_err(|_| AppError::bad_request("Invalid endpoint."))?;
     if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -430,7 +446,7 @@ pub async fn save(state: &AppState, user_id: &str, body: Value) -> Result<Json<V
         profile.disabled_models = disabled;
     }
     if body["verify"] == true {
-        let result = super::probe_connection(&connection).await?;
+        let result = super::probe_connection(state, user_id, &connection).await?;
         connection.profile.verified = true;
         connection.profile.version = result.version;
     }
@@ -468,6 +484,21 @@ pub async fn save(state: &AppState, user_id: &str, body: Value) -> Result<Json<V
         transaction.commit().map_err(failed)
     })?;
     Ok(Json(json!({"success":true})))
+}
+
+pub async fn find_runtime_cli(
+    state: &AppState,
+    provider: &str,
+    configured: &str,
+) -> Option<PathBuf> {
+    if provider == "codex"
+        && configured.is_empty()
+        && super::runtime::enabled(state)
+        && let Some(path) = super::installer::path(state)
+    {
+        return Some(path);
+    }
+    find_cli(provider, configured).await
 }
 
 pub async fn find_cli(provider: &str, configured: &str) -> Option<PathBuf> {

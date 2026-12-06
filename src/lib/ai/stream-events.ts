@@ -1,5 +1,13 @@
 export type ProgressStage = 'sources'|'connecting'|'thinking'|'tool'|'buffered'|'saving';
-export type CompletionEvent = {type:'delta';text:string}|{type:'status';stage:ProgressStage};
+export interface ActivityItem {
+  id: string;
+  kind: 'plan' | 'command' | 'tool' | 'files' | 'diff' | 'approval';
+  title: string;
+  status: 'running' | 'completed' | 'failed' | 'declined' | 'updated';
+  detail?: string;
+}
+
+export type CompletionEvent = {type:'delta';text:string}|{type:'status';stage:ProgressStage}|{type:'activity';activity:ActivityItem};
 export type CompletionObserver = (event:CompletionEvent)=>void;
 
 export class SSEDecoder {
