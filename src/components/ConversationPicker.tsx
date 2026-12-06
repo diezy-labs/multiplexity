@@ -28,7 +28,7 @@ export default function ConversationPicker({
     const response = await fetch('/api/ai/conversations');
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
-    setItems(data.conversations ?? []);
+    setItems((data.conversations as Conversation[] | undefined)?.filter(item => !item.runtime) ?? []);
   }
 
   async function run(action: () => Promise<void>) {

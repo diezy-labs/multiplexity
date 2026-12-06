@@ -91,6 +91,25 @@ impl Store {
                     .map_err(db_error)?;
             }
         }
+        if connection.prepare("SELECT runtime FROM ai_conversations LIMIT 0").is_err() {
+            let migration = connection.unchecked_transaction().map_err(db_error)?;
+            migration.execute_batch(
+                "ALTER TABLE ai_conversations ADD COLUMN runtime TEXT NOT NULL DEFAULT ''
+                    CHECK(runtime IN ('', 'codex-app-server'));
+                 UPDATE ai_conversations AS c SET runtime='codex-app-server'
+                 WHERE EXISTS (
+                    SELECT 1 FROM ai_chat_messages m
+                    WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND m.role='assistant'
+                 ) AND NOT EXISTS (
+                    SELECT 1 FROM ai_chat_messages m
+                    WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND m.role='assistant'
+                    AND CASE WHEN json_valid(m.metadata)
+                             THEN json_extract(m.metadata,'$.runtime') IS NOT 'codex-app-server'
+                             ELSE 1 END
+                 );",
+            ).map_err(db_error)?;
+            migration.commit().map_err(db_error)?;
+        }
         connection.execute_batch("CREATE TABLE IF NOT EXISTS rust_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);CREATE INDEX IF NOT EXISTS rust_session_expiry ON rust_sessions(expires);").map_err(db_error)?;
         connection.execute_batch(
             r#"CREATE TABLE IF NOT EXISTS evidence_cases(
@@ -616,6 +635,34 @@ pub fn recover_key_reference(directory: &Path, source: &Path) -> Result<(), AppE
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_runtime_migration_preserves_generic_and_mixed_history() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        let old_schema = include_str!("schema.sql").replace(
+            "  runtime TEXT NOT NULL DEFAULT '' CHECK(runtime IN ('', 'codex-app-server')),\n", ""
+        );
+        connection.execute_batch(&old_schema).unwrap();
+        connection.execute_batch(
+            r#"INSERT INTO ai_conversations(id,user_id) VALUES
+                ('native','alice'),('mixed','alice'),('blank','alice'),('invalid','alice');
+               INSERT INTO ai_chat_messages(user_id,conversation_id,role,content,metadata) VALUES
+                ('alice','native','assistant','output','{"runtime":"codex-app-server"}'),
+                ('bob','native','assistant','foreign output','{}'),
+                ('alice','mixed','assistant','native output','{"runtime":"codex-app-server"}'),
+                ('alice','mixed','assistant','plain output','{}'),
+                ('alice','invalid','assistant','output','invalid json');"#
+        ).unwrap();
+        let store = super::Store::initialize(connection, [0; 32]).unwrap();
+        let rows = store.query(
+            "SELECT id,runtime FROM ai_conversations WHERE user_id='alice' ORDER BY id", &[]
+        ).unwrap();
+        assert_eq!(rows[0]["runtime"], "");
+        assert_eq!(rows[1]["runtime"], "");
+        assert_eq!(rows[2]["runtime"], "");
+        assert_eq!(rows[3]["id"], "native");
+        assert_eq!(rows[3]["runtime"], "codex-app-server");
+    }
+
     use super::*;
     #[test]
     fn credentials_round_trip_and_reject_tampering() -> Result<(), AppError> {

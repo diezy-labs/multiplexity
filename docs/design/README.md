@@ -65,7 +65,7 @@ Per [`docs/product/local-first-roadmap.md`](https://github.com/diezy-labs/multip
 
 ## Chat agent runtime pilot
 
-The pilot follows **05 · Chat & Composer**, **15 · Chat Popovers & Project** in [the canonical FigCraft file](multiplexity-pages-complete.figcraft), and **05 Tool Switching in Composer** in [the redesign](multiplexity-uiux-redesign.figcraft). The floating context bar, provider popover, message column, and Summary drawer keep their existing placement. Activity cards reuse the existing surface, border, muted text, warning, and brand tokens. There are no new palette values or binary FigCraft edits.
+The pilot follows **05 · Chat & Composer** and **15 · Chat Popovers & Project** in [the canonical FigCraft file](multiplexity-pages-complete.figcraft). The Chat and Codex App Server tabs use the existing message column and composer. Activity cards reuse the existing surface, border, muted text, warning, and brand tokens.
 
 | Area | Implemented change |
 | --- | --- |
@@ -78,8 +78,29 @@ The pilot follows **05 · Chat & Composer**, **15 · Chat Popovers & Project** i
 
 1. Use the desktop app. For a local web development instance, run `MULTIPLEXITY_LOCAL_AGENT_RUNTIME=1 npm run dev` on macOS or Linux. In PowerShell, run `$env:MULTIPLEXITY_LOCAL_AGENT_RUNTIME = '1'; npm run dev`. The flag enables local runtime operations on that backend. Leave it unset on a shared web deployment.
 2. Under **Settings → AI Provider → Local agent runtimes**, use your installed Codex CLI or install the pinned managed release. On unsupported installation targets, install the official CLI and point Multiplexity to the executable. Complete the separate Codex sign-in using the command shown in Settings, then select **Check Codex** and configure or enable the Codex provider.
-3. In Chat, select **Codex CLI**, open the provider/model menu, then select **Use Codex App Server (read-only)**. Subsequent turns in the same conversation resume a successful session for the same model and case. Regenerations run separately. A failed or interrupted turn invalidates its native resume pointer rather than replaying uncertain state. Multiplexity keeps the visible transcript.
+3. In Chat, open the **Codex App Server** tab. Its readiness indicator and workspace and permission labels appear before the first prompt. Subsequent turns in the same conversation resume a successful session for the same model and case. Regenerations run separately. A failed or interrupted turn invalidates its native resume pointer rather than replaying uncertain state. Multiplexity keeps the visible transcript.
 
 Managed Codex downloads live under the app data directory by release version. The installer uses the asset size and SHA-256 digest pinned from [the OpenAI release](https://github.com/openai/codex/releases/tag/rust-v0.174.0), verifies the archive before extraction, and performs a handshake before activating the executable. A manually configured executable takes precedence. The Tauri bundle still contains no provider executables. On macOS, Tauri reuses the existing PNG brand mark for its window icon, while the NSIS icon remains the existing ICO. Session files from the pilot live in a separate per-user Codex home. Deleting a Multiplexity conversation removes its visible history and the app's resume reference. Runtime session files follow that Codex home's retention.
 
 Protocol references: [Codex App Server](https://learn.chatgpt.com/docs/app-server), [Antigravity ACP](https://antigravity.google/docs/cli/acp/), and [ACP tool events](https://agentclientprotocol.com/protocol/v1/tool-calls).
+
+## Agent Chat panel
+
+Open **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). Below the original Chat reference are four editable frames for the default Chat tab, Codex ready, Codex sign-in required, and an active Codex conversation at 1024 px. See the [design task](tasks-design.md#agent-chat-panel) and the [technical phases and acceptance criteria](../technical/agent-chat-panel.md).
+
+## Chat workspace tabs
+
+Find the **Show tabs** frames on **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft). They cover hidden, New tab, multiple tabs, full view, compact navigation, and the tool views. The Chat and Codex App Server runtime tabs stay in the Chat column. See the [design task](tasks-design.md#chat-workspace-tabs) and [technical audit and delivery plan](../technical/chat-workspace-tabs.md).
+
+### Membuka Live Preview Show tabs
+
+Setelah file `.figcraft` diperbarui di disk melalui Git atau CLI, tutup tab **multiplexity-pages-complete** yang sudah terbuka di FigCraft dan buka ulang file dari folder repo `multiplexity`. Pada FigCraft Desktop 0.19.0, tab yang sudah terbuka masih menampilkan dokumen yang sebelumnya dimuat. Jika masih ada edit lokal di tab itu, simpan salinan edit tersebut terlebih dahulu.
+
+1. Pilih **05 · Chat & Composer → Prototype**.
+2. Di **Flow starting points**, pilih ikon **Preview this flow** di samping **Show tabs — Desktop** atau **Show tabs — Compact**. Gunakan **Present this flow** untuk tampilan berukuran penuh.
+3. Untuk Desktop, klik **Show tabs → Changes → New tab → Sources**. Coba berpindah tab, **Expand**, **Back to split**, **Hide tabs**, dan **Show tabs** lagi. Klik **×** pada Sources untuk kembali ke Changes.
+4. Untuk Compact, klik **Show tabs → All 3 tabs**, lalu **Back to Chat**.
+
+Preview mengikuti edit pada dokumen yang sedang terbuka di editor. Flow berisi simulasi klik antarlayar. Status dan alat produksi tetap mengikuti [fase BE/FE](../technical/chat-workspace-tabs.md#3-delivery-phases-and-gates). [Dokumentasi Prototype FigCraft 0.19.0](https://github.com/storytold/figcraft/blob/v0.19.0/docs/mcp.md)
+
+Untuk mencoba implementasi di aplikasi lokal, buka **Chat → Show tabs → New tab**. **Changes** memakai proyek Git lokal yang terpasang pada percakapan. **Side chat** memakai transkrip sendiri. **Terminal SSH** meminta pemilihan host dan **Connect**. Preview FigCraft tetap memakai data contoh.

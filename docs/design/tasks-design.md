@@ -67,3 +67,30 @@
   4. **Work Board Responsive Check ([`Board.tsx`](../../src/pages/Board.tsx)):** Confirm `768px` tablet Kanban column scroll container doesn't clip card action buttons or dropdown popovers.
 - **Acceptance Criteria (Given / When / Then):**
   - **Given** updated tokens & dialog specs are applied, **When** scanned by `@axe-core/playwright` (`QA-TECH-02`), **Then** `0` contrast or target-size critical/serious violations occur across `375px`, `768px`, and `1440px` viewports.
+
+---
+
+## Agent Chat panel
+
+### [X] `DES-TECH-05` `[P1]` — Design the Chat and Codex App Server tabs
+
+- **Owner Role** — Design (UI/UX).
+- **Target Page** — **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft).
+- **Technical Scope & Components** — Four editable frames beneath the original Chat reference. Use the existing palette and shell components. Show the workspace, read-only scope, and readiness before the first prompt.
+- **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file in FigCraft, **When** the designer selects page 05, **Then** the Layers panel lists Chat default, Codex ready, sign-in required, and active at 1024 px.
+- **DoD** — FigCraft CLI renders the updated page. The [technical phases and verification](../technical/agent-chat-panel.md) link to the canonical file.
+- **Evidence** — `e9a374c` and `6b33ae9`. Four editable Agent Chat frames on page 05. [FigCraft and browser verification](../technical/agent-chat-panel.md#verification)
+
+---
+
+## Chat workspace tabs
+
+### [X] `DES-TECH-06` `[P1]` — Design Show tabs for Chat
+
+- **Owner Role** — Design (UI/UX).
+- **Unblocks** — `FE-TECH-07` and `FE-TECH-08`.
+- **Target Page** — **05 · Chat & Composer** in [Multiplexity Complete Pages](multiplexity-pages-complete.figcraft).
+- **Technical Scope & Components** — Model Show/Hide, New tab, selecting and closing tabs, full view, compact overflow, and Sources, Changes, Side chat, Terminal SSH, and Artifact preview. Reuse Multiplexity color and component tokens.
+- **Acceptance Criteria (Given / When / Then)** — **Given** the canonical file, **When** a reviewer opens page 05 and views the lower frames, **Then** they can trace hidden → launcher → multiple tabs → full view → compact and see each planned tool.
+- **DoD** — Ten editable design frames rendered and checked. Two clickable FigCraft flows were opened and exercised in Desktop 0.19.0. See [Live Preview instructions](README.md#membuka-live-preview-show-tabs) and [scope, evidence and delivery gates](../technical/chat-workspace-tabs.md).
+- **Evidence** — `738b799` and `c55e266`. The canonical archive contains 16 pages and both Show tabs flows on page 05. [Prototype verification](../technical/chat-workspace-tabs.md#5-audit-verification)

@@ -844,6 +844,7 @@ done
     request["permission"] = json!("allow-all");
     assert_eq!(send(request.clone(), false).await.0, StatusCode::FORBIDDEN);
     request["permission"] = json!("read-only");
+    let legacy = history::create_in_project(&state, &user().id, "Generic", "", "").unwrap();
     let (status, stream) = send(request.clone(), true).await;
     assert_eq!(status, StatusCode::OK);
     assert!(stream.contains("Read the selected evidence"));
@@ -857,6 +858,12 @@ done
         .expect("completed event");
     assert_eq!(done["message"], "New answer");
     request["conversationId"] = done["conversationId"].clone();
+    let mut generic_request = request.clone();
+    generic_request.as_object_mut().unwrap().remove("runtime");
+    assert_eq!(send(generic_request, false).await.0, StatusCode::BAD_REQUEST);
+    let mut wrong_panel = request.clone();
+    wrong_panel["conversationId"] = legacy["id"].clone();
+    assert_eq!(send(wrong_panel, false).await.0, StatusCode::BAD_REQUEST);
     let (status, response) = send(request, false).await;
     assert_eq!(status, StatusCode::OK, "{response}");
     let response: Value = serde_json::from_str(&response).expect("response JSON");
@@ -865,7 +872,15 @@ done
     let transcript = history::messages(&state, &user().id, conversation).expect("history");
     assert_eq!(transcript[3]["activity"][0]["kind"], "plan");
     assert!(transcript[3].get("nativeSession").is_none());
+    let agent = history::latest(&state, &user().id, Some(runtime::CODEX)).unwrap().unwrap();
+    assert_eq!(agent["id"], conversation);
+    assert_eq!(agent["resume_model"], "fixture");
+    assert!(!agent.to_string().contains("codex-private-thread"));
+    let generic = history::latest(&state, &user().id, Some("")).unwrap().unwrap();
+    assert_eq!(generic["id"], legacy["id"]);
     let fork = history::fork(&state, &user().id, conversation).expect("fork");
+    assert_eq!(fork["runtime"], runtime::CODEX);
+    assert!(fork["resume_model"].is_null());
     assert!(
         history::take_native_thread(&state, &user().id, text(&fork, "id"), "fixture", "")
             .expect("read fork")

@@ -3,37 +3,70 @@ use crate::{AppError, AppState};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+const CONVERSATIONS: &str =
+    "SELECT id,title,archived,project_id,pinned,updated_at,runtime,
+     CASE WHEN runtime='codex-app-server' THEN (
+        SELECT CASE WHEN json_valid(m.metadata) THEN
+                 CASE WHEN length(json_extract(m.metadata,'$.nativeSession.threadId')) > 0
+                       AND json_extract(m.metadata,'$.nativeSession.caseId') = ''
+                      THEN json_extract(m.metadata,'$.nativeSession.model') END
+            END
+        FROM ai_chat_messages m
+        WHERE m.user_id=c.user_id AND m.conversation_id=c.id AND m.role='assistant'
+        ORDER BY m.id DESC LIMIT 1
+     ) END AS resume_model
+     FROM ai_conversations c WHERE user_id=?";
+
 pub fn conversation(
     state: &AppState,
     user: &str,
     id: Option<&str>,
 ) -> Result<Option<Value>, AppError> {
     if let Some(id) = id {
-        state.db.one(
-            "SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? AND id=?",
-            &[json!(user), json!(id)],
-        )
+        state.db.one(&format!("{CONVERSATIONS} AND id=?"), &[json!(user), json!(id)])
     } else {
-        state.db.one("SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? AND archived=0 ORDER BY pinned DESC,updated_at DESC,rowid DESC LIMIT 1",&[json!(user)])
+        latest(state, user, None)
     }
 }
-pub fn create(state: &AppState, user: &str, title: &str) -> Result<Value, AppError> {
-    create_in_project(state, user, title, "")
+
+pub fn latest(
+    state: &AppState,
+    user: &str,
+    runtime: Option<&str>,
+) -> Result<Option<Value>, AppError> {
+    state.db.one(
+        &format!("{CONVERSATIONS} AND archived=0 AND (? IS NULL OR runtime=?)
+                 AND NOT EXISTS (SELECT 1 FROM ai_side_chats s WHERE s.child_id=c.id)
+                 ORDER BY pinned DESC,updated_at DESC,rowid DESC LIMIT 1"),
+        &[json!(user), json!(runtime), json!(runtime)],
+    )
 }
+
+pub fn list(state: &AppState, user: &str) -> Result<Vec<Value>, AppError> {
+    state.db.query(
+        &format!("{CONVERSATIONS} AND NOT EXISTS (SELECT 1 FROM ai_side_chats s WHERE s.child_id=c.id)
+                 ORDER BY pinned DESC,updated_at DESC,rowid DESC"),
+        &[json!(user)],
+    )
+}
+
 pub fn create_in_project(
     state: &AppState,
     user: &str,
     title: &str,
     project_id: &str,
+    runtime: &str,
 ) -> Result<Value, AppError> {
     let id = uuid::Uuid::new_v4().to_string();
     state.db.execute(
-        "INSERT INTO ai_conversations(id,user_id,title,project_id,pinned,updated_at) VALUES(?,?,?,?,0,?)",
+        "INSERT INTO ai_conversations(id,user_id,title,project_id,runtime,pinned,updated_at)
+         VALUES(?,?,?,?,?,0,?)",
         &[
             json!(id),
             json!(user),
             json!(title),
             json!(project_id),
+            json!(runtime),
             json!(chrono::Utc::now().to_rfc3339()),
         ],
     )?;
@@ -46,7 +79,7 @@ pub fn fork(state: &AppState, user: &str, id: &str) -> Result<Value, AppError> {
     let base_title = text(&source, "title");
     let fork_title: String = format!("{base_title} (Fork)").chars().take(120).collect();
     let project_id = text(&source, "project_id");
-    let created = create_in_project(state, user, &fork_title, project_id)?;
+    let created = create_in_project(state, user, &fork_title, project_id, text(&source, "runtime"))?;
     let new_id = text(&created, "id").to_owned();
     let rows = state.db.query(
         "SELECT role,content,created_at,metadata FROM ai_chat_messages WHERE user_id=? AND conversation_id=? ORDER BY id ASC",

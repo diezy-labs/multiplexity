@@ -73,7 +73,7 @@ it('supports keyboard menu navigation and source-free send with ordinary punctua
 it('invalidates approval after provider, model, permission, and mode changes; Retry retains its snapshot',async()=>{
   await mount(true);fireEvent.click(screen.getByLabelText(/permission$/i));fireEvent.click(screen.getByLabelText('Confirm source sharing'));
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Original'}});fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();expect(bodies).toHaveLength(0);
-  fireEvent.click(screen.getByLabelText('AI Provider'));fireEvent.click(within(screen.getByRole('listbox',{name:'Connected AI Providers'})).getByRole('option',{name:/OpenAI/i}));expect(screen.queryByLabelText('Log read permission')).toBeNull();
+  fireEvent.click(screen.getByLabelText(/^AI Provider:/));fireEvent.click(within(screen.getByRole('listbox',{name:'Connected AI Providers'})).getByRole('option',{name:/OpenAI/i}));expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));expect(screen.getByLabelText('Log read permission')).toBeTruthy();
   mode('Service status');expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));fireEvent.click(screen.getByText('Allow'));await waitFor(()=>expect(bodies).toHaveLength(1));expect(bodies[0]).toMatchObject({permission:'ask',approved:true,provider:'openai',diagnostic:'status'});
@@ -89,7 +89,7 @@ it('handles backend approvalRequired and asks again with the failed request snap
 it('keeps the narrow composer context collapsed and rejects unsupported images without clearing text',async()=>{
   await mount(true,true);expect(screen.getByText(/Context · 1 source/).closest('details')?.open).toBe(false);
   fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Keep text'}});
-  fireEvent.click(screen.getByLabelText('AI Provider'));fireEvent.click(within(screen.getByRole('listbox',{name:'Connected AI Providers'})).getByRole('option',{name:/Kiro/i}));
+  fireEvent.click(screen.getByLabelText(/^AI Provider:/));fireEvent.click(within(screen.getByRole('listbox',{name:'Connected AI Providers'})).getByRole('option',{name:/Kiro/i}));
   fireEvent.change(screen.getByLabelText('Attachment file'),{target:{files:[new File(['fixture'],'image.png',{type:'image/png'})]}});
   expect(await screen.findByText('This provider adapter does not support image inputs.')).toBeTruthy();expect((screen.getByLabelText('Chat message') as HTMLTextAreaElement).value).toBe('Keep text');
 });

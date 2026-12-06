@@ -5,15 +5,16 @@ import { useChatReveal } from '@/hooks/useChatReveal';
 import AIRunPanel from './AIRunPanel';
 import ConfirmDialog,{type Confirmation} from './ConfirmDialog';
 import AgentActivity from './AgentActivity';
+import CodexChatPanel, { useCodexReadiness, type CodexReadiness } from './CodexChatPanel';
 import type { ActivityItem, ProgressStage } from '@/lib/ai/stream-events';
 
 import ActionIcon from './ActionIcon';
-import { AppIcon, Button, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
+import { AppIcon, Button, PanelTabs, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type ChatMessage, type LogSource, type ChatAttachment, type Effort, type Permission } from '@/lib/ai/catalog';
-import { formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
+import { CODEX_CHAT_RUNTIME, formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
 import type { RunningService } from '@/lib/services/service-detector';
 import MarkdownOutput from '@/components/MarkdownOutput';
 import ProviderBrandIcon from './ProviderBrandIcon';
@@ -23,13 +24,33 @@ import RunTimeline,{type RunStep} from './RunTimeline';
 import SourceEvidence, {type Evidence} from './SourceEvidence';
 import { providerCapabilities } from '@/lib/ai/capabilities';
 import ChatComposer, { type ComposerRepoConnector } from './ChatComposer';
+import ChatWorkspaceTabs from './ChatWorkspaceTabs';
+import ChatWorkspaceDivider from './ChatWorkspaceDivider';
+import type { SideExcerpt } from './ChatSideTab';
+import { emptyWorkspaceTabs, newWorkspaceTab, openWorkspaceTab, restoreWorkspaceLayout, saveWorkspaceLayout, sideWorkspaceTab,
+  WORKSPACE_WIDTH, type WorkspaceTabsState } from '@/lib/ai/workspace-tabs';
 import type { LibrarySkill } from '@/lib/library';
 import { enabledProvider, providerSettingsEvent, type ProviderSettings } from '@/lib/ai/provider-settings';
 import { composerContext, parseComposerInput, type ComposerMode, type ComposerMenu } from '@/lib/ai/composer';
 
 interface Message extends ChatMessage { activity?:ActivityItem[];runtime?:string;id?:number; sources?:Evidence[]; artifact?:string; provider?:string; model?:string; variantOf?:number;steps?:RunStep[];attachments?:{name:string}[];contextSources?:LogSource[] }
-interface RunRequest {runtime?:'codex-app-server';provider:ProviderId;model:string;effort:Effort;permission:Permission;approved:boolean;message:string;sources:LogSource[];attachments:ChatAttachment[];skill:string;diagnostic:string;includeResources:boolean;conversationId?:string;regenerateFrom?:number;historyVersions?:number[]}
+interface RunRequest {runtime?:typeof CODEX_CHAT_RUNTIME;provider:ProviderId;model:string;effort:Effort;permission:Permission;approved:boolean;message:string;sources:LogSource[];attachments:ChatAttachment[];skill:string;diagnostic:string;includeResources:boolean;conversationId?:string;regenerateFrom?:number;historyVersions?:number[]}
 interface VM { id: string; label: string; host?: string; username?: string }
+type ChatSurface = 'chat' | typeof CODEX_CHAT_RUNTIME;
+interface SurfaceSnapshot {
+  conversation?: string;
+  title: string;
+  messages: Message[];
+  draft: string;
+  sources: LogSource[];
+  attachments: ChatAttachment[];
+  skill: string;
+  mode: ComposerMode;
+  permission: Permission;
+  model: string;
+  effort: Effort;
+}
+
 const smallControl = 'icon-action text-[var(--ui-text-muted)] disabled:opacity-40';
 const field = 'ui-field w-full';
 
@@ -50,6 +71,13 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [openProjectMenuId, setOpenProjectMenuId] = useState('');
   const [openChatMenuId, setOpenChatMenuId] = useState('');
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [workspaceByConversation, setWorkspaceByConversation] = useState<Record<string, WorkspaceTabsState>>({});
+  const [workspaceAccount, setWorkspaceAccount] = useState('');
+  const workspaceDrafts = useRef(new Map<string, string>());
+  const [sideSelections, setSideSelections] = useState<Record<string, SideExcerpt>>({});
+  const [sideRunning, setSideRunning] = useState<string>();
+  const workspaceToggle = useRef<HTMLButtonElement>(null);
+  const workspaceId = useId();
   const [moreOpen, setMoreOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
@@ -61,11 +89,42 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const [steps,setSteps]=useState<RunStep[]>([]);
   const [agentActivities, setAgentActivities] = useState<ActivityItem[]>([]);
   const [agentRuntime, setAgentRuntime] = useState<ProviderSettings['agentRuntime']>();
-  const [nativeCodex, setNativeCodex] = useState(false);
+  const panelId = useId();
+  const [surface, setSurface] = useState<ChatSurface>('chat');
+  const surfaceRef = useRef<ChatSurface>('chat');
+  const snapshots = useRef<Partial<Record<ChatSurface, SurfaceSnapshot>>>({});
+  const codexPanel = surface === CODEX_CHAT_RUNTIME;
+  const workspaceConversation = conversationId.current;
+  const workspaceKey = `${surface}:${workspaceConversation ?? ''}`;
+  const savedLayout = useMemo(() => workspaceAccount && workspaceConversation
+    ? restoreWorkspaceLayout(workspaceAccount, workspaceConversation, surface) : emptyWorkspaceTabs,
+  [workspaceAccount, workspaceConversation, surface]);
+  const localLayout = workspaceByConversation[workspaceKey];
+  const workspace = localLayout ?? savedLayout;
+  const workspaceVisible = !embedded && workspace.view !== 'hidden';
+  const [settingsPending, setSettingsPending] = useState(true);
+  const [settingsFailed, setSettingsFailed] = useState(false);
+  useEffect(() => {
+    if (embedded) return;
+    const controller = new AbortController();
+    void fetch('/api/auth/session', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        const session = response.ok ? await response.json() : undefined;
+        if (!controller.signal.aborted && typeof session?.user?.id === 'string') setWorkspaceAccount(session.user.id);
+      }).catch(() => {});
+    return () => controller.abort();
+  }, [embedded]);
+  useEffect(() => {
+    if (workspaceAccount && workspaceConversation && localLayout) {
+      saveWorkspaceLayout(workspaceAccount, workspaceConversation, surface, localLayout);
+    }
+  }, [workspaceAccount, workspaceConversation, surface, localLayout]);
+  const [probeRevision, setProbeRevision] = useState(0);
   const [selection,setSelection]=useState<{key:string;text:string}>();
   const [failureKind,setFailureKind]=useState('');
   const [confirmation,setConfirmation]=useState<Confirmation>();
-  const [provider, setProvider] = useState<ProviderId>('openai');
+  const [chatProvider, setProvider] = useState<ProviderId>('openai');
+  const provider = codexPanel ? 'codex' : chatProvider;
   const [connections, setConnections] = useState<Connection[]>([]);
   const [model, setModel] = useState('');
   const [models, setModels] = useState<{ id: string; name: string }[]>([]);
@@ -129,21 +188,45 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const modelController = useRef<AbortController | null>(null);
   const [loadingModels,setLoadingModels] = useState(false);
 
+  const codexConnection = connections.find(item => item.provider === 'codex');
+  let codexPrerequisite: CodexReadiness = 'checking';
+  if (!settingsPending) {
+    if (settingsFailed) codexPrerequisite = 'error';
+    else if (!agentRuntime) codexPrerequisite = 'unavailable';
+    else if (!agentRuntime.codexExecutable) codexPrerequisite = 'install';
+    else if (!codexConnection?.configured || !enabledProvider(codexConnection)) codexPrerequisite = 'configure';
+  }
+  const codexReadiness = useCodexReadiness(codexPanel, codexPrerequisite, probeRevision);
+
   const reloadSettings = useCallback(async () => {
-    const response = await fetch('/api/ai/settings');
-    const data: ProviderSettings & { error?: string } = await response.json();
-    if (!response.ok) throw new Error(data.error);
-    const options = data.connections.filter(item => item.configured && enabledProvider(item));
-    const selected = options.find(item => item.provider === data.provider) ?? options[0];
-    modelController.current?.abort();
-    setLoadingModels(false);
-    setConnections(data.connections);
-    setAgentRuntime(data.agentRuntime);
-    setProvider(selected?.provider ?? data.provider);
-    setModel(selected?.model ?? '');
-    setModels(selected?.profile?.models.filter(item => !selected.profile?.disabledModels.includes(item.id)) ?? []);
-    setEffort('default');
-    setApproval(false);
+    setSettingsPending(true);
+    setSettingsFailed(false);
+    try {
+      const response = await fetch('/api/ai/settings');
+      const data: ProviderSettings & { error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const options = data.connections.filter(item => item.configured && enabledProvider(item));
+      const selected = options.find(item => item.provider === data.provider) ?? options[0];
+      const current = surfaceRef.current === CODEX_CHAT_RUNTIME
+        ? options.find(item => item.provider === 'codex')
+        : selected;
+      modelController.current?.abort();
+      setLoadingModels(false);
+      setConnections(data.connections);
+      setAgentRuntime(data.agentRuntime);
+      setProvider(selected?.provider ?? data.provider);
+      setModel(previous => surfaceRef.current === CODEX_CHAT_RUNTIME && previous &&
+        !current?.profile?.disabledModels.includes(previous) ? previous : current?.model ?? '');
+      setModels(current?.profile?.models.filter(item => !current.profile?.disabledModels.includes(item.id)) ?? []);
+      setEffort('default');
+      setApproval(false);
+      setProbeRevision(value => value + 1);
+    } catch (failure) {
+      setSettingsFailed(true);
+      throw failure;
+    } finally {
+      setSettingsPending(false);
+    }
   }, []);
 
   const reloadSidebar = useCallback(async () => {
@@ -203,8 +286,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     const abort = new AbortController();
     const refresh = () => {
       void reloadSidebar();
-      const selected=conversationId.current;
-      void fetch(conversationId.current?`/api/ai/chat?conversation=${encodeURIComponent(conversationId.current)}`:'/api/ai/chat', { signal: abort.signal }).then(async response => {
+      const selected = conversationId.current;
+      if (!selected) return;
+      void fetch(`/api/ai/chat?conversation=${encodeURIComponent(selected)}`, { signal: abort.signal }).then(async response => {
         if (response.ok&&selected===conversationId.current) { const data=await response.json();if(selected!==conversationId.current)return;setMessages(data.messages);setConversationTitle(data.conversation?.title??''); }
       }).catch(() => {});
     };
@@ -244,6 +328,33 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   }, [vmId, sourceKind, menu]);
 
   function invalidateApproval(){setApproval(false);}
+  function updateWorkspace(change: (state: WorkspaceTabsState) => WorkspaceTabsState) {
+    setWorkspaceByConversation(previous => ({
+      ...previous, [workspaceKey]: change(previous[workspaceKey] ?? savedLayout),
+    }));
+  }
+
+  function hideWorkspace() {
+    updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
+    workspaceToggle.current?.focus();
+  }
+
+  function openSideFromSelection(excerpt: SideExcerpt) {
+    setSideSelections(previous => ({ ...previous, [workspaceKey]: excerpt }));
+    setSummaryOpen(false);
+    updateWorkspace(previous => openWorkspaceTab(previous, sideWorkspaceTab));
+  }
+
+  function toggleWorkspace() {
+    if (workspaceVisible) {
+      hideWorkspace();
+      return;
+    }
+    setSummaryOpen(false);
+    updateWorkspace(previous => previous.tabs.length
+      ? { ...previous, view: 'split' }
+      : openWorkspaceTab(previous, newWorkspaceTab));
+  }
   function chooseMode(value:ComposerMode){
     setMode(value);setApproval(false);
     setDraft(previous=>previous.replace(/^!(logs|status|resources)(?:\s+|$)/,''));
@@ -258,7 +369,51 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     else if(/^\/[^\s]*$/.test(value))setMenu('skills');
     else if(/^![^\s]*$/.test(value))setMenu('commands');
   }
+  function changeSurface(next: ChatSurface) {
+    if (next === surface || busy || loading || attaching) return;
+    snapshots.current[surface] = {
+      conversation: conversationId.current, title: conversationTitle, messages, draft,
+      sources, attachments, skill, mode, permission, model, effort,
+    };
+    const saved = snapshots.current[next];
+    const nextProvider = next === CODEX_CHAT_RUNTIME ? 'codex' : chatProvider;
+    const connection = connections.find(item => item.provider === nextProvider);
+    surfaceRef.current = next;
+    setSurface(next);
+    conversationId.current = saved?.conversation;
+    setConversationTitle(saved?.title ?? '');
+    setMessages(saved?.messages ?? []);
+    setDraft(saved?.draft ?? '');
+    setSources(saved?.sources ?? []);
+    setAttachments(saved?.attachments ?? []);
+    setSkill(saved?.skill ?? '');
+    setMode(saved?.mode ?? null);
+    setPermission(saved?.permission ?? 'read-only');
+    setModel(saved?.model ?? connection?.model ?? '');
+    setEffort(saved?.effort ?? 'default');
+    setModels(connection?.profile?.models.filter(item => !connection.profile?.disabledModels.includes(item.id)) ?? []);
+    modelController.current?.abort();
+    setLoadingModels(false);
+    setModelMessage('');
+    setApproval(false);
+    setFailureKind('');
+    setFailedRequest(undefined);
+    setError('');
+    setComposerStatus('');
+    setVersionIndex({});
+    setSelection(undefined);
+    setMenu(null);
+    setMoreOpen(false);
+    setRenaming(false);
+    setOpenChatMenuId('');
+    setRenamingSidebarId('');
+    setSummaryOpen(false);
+    setProbeRevision(value => value + 1);
+    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = 0;
+  }
+
   function selectProvider(value: ProviderId) {
+    if (codexPanel) return;
     invalidateApproval();
     const selected = connections.find(item => item.provider === value);
     modelController.current?.abort();
@@ -317,28 +472,57 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     finally {if(!abort.signal.aborted) setLoadingModels(false);}
   }
 
-  async function selectConversation(id:string) {
+  async function selectConversation(id: string) {
+    const target = surfaceRef.current;
     setLoading(true);
-    try { const response=await fetch('/api/ai/chat?conversation='+encodeURIComponent(id));const data=await response.json();
-    if(!response.ok)throw new Error(data.error);
-    conversationId.current=id;setConversationTitle(data.conversation?.title??'');setMessages(data.messages);setDraft('');setSources([]);setAttachments([]);setSkill('');setMode(null);setApproval(false);setError('');setFailedRequest(undefined);setMenu(null);setSelection(undefined);setMoreOpen(false);setRenaming(false);
-    }finally{setLoading(false);}
+    try {
+      const response = await fetch('/api/ai/chat?conversation=' + encodeURIComponent(id));
+      const data = await response.json() as { conversation?: Conversation; messages: Message[]; error?: string };
+      if (!response.ok) throw new Error(data.error);
+      const runtime = target === CODEX_CHAT_RUNTIME ? CODEX_CHAT_RUNTIME : '';
+      if ((data.conversation?.runtime ?? '') !== runtime) throw new Error('This conversation belongs to a different Chat panel.');
+      if (!embedded) {
+        if (draft) workspaceDrafts.current.set(workspaceKey, draft);
+        else workspaceDrafts.current.delete(workspaceKey);
+      }
+      conversationId.current = id;
+      setConversationTitle(data.conversation?.title ?? '');
+      setMessages(data.messages);
+      const resumeModel = data.conversation?.resume_model;
+      if (target === CODEX_CHAT_RUNTIME) {
+        setModel(typeof resumeModel === 'string' && !codexConnection?.profile?.disabledModels.includes(resumeModel)
+          ? resumeModel || codexConnection?.model || ''
+          : codexConnection?.model ?? '');
+        setEffort('default');
+      }
+      setDraft(embedded ? '' : workspaceDrafts.current.get(`${target}:${id}`) ?? '');
+      setSources([]);setAttachments([]);setSkill('');setMode(null);setApproval(false);setError('');setFailedRequest(undefined);setMenu(null);setSelection(undefined);setMoreOpen(false);setRenaming(false);setVersionIndex({});
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openConversation(id: string) {
+    void selectConversation(id).catch(failure => {
+      setError(failure instanceof Error ? failure.message : 'Unable to load conversation.');
+    });
   }
 
   async function createNewChat(projectId = selectedProjectId) {
-    if (busy) return;
+    if (busy || loading || (codexPanel && codexReadiness !== 'ready')) return;
+    const target = surfaceRef.current;
     try {
       const response = await fetch('/api/ai/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(projectId ? { projectId } : {}),
+        body: JSON.stringify({ projectId: projectId || undefined, runtime: codexPanel ? CODEX_CHAT_RUNTIME : undefined }),
       });
       const data = await response.json();
       if (!response.ok || !data.conversation) throw new Error(data.error || 'Unable to create chat.');
-      await selectConversation(data.conversation.id);
+      if (surfaceRef.current === target) await selectConversation(data.conversation.id);
       await reloadSidebar();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create chat.');
+      if (surfaceRef.current === target) setError(err instanceof Error ? err.message : 'Unable to create chat.');
     }
   }
 
@@ -396,7 +580,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if (!response.ok) throw new Error(data.error || 'Unable to delete conversation.');
     setMoreOpen(false);
     setOpenChatMenuId('');
-    const nextList = conversations.filter(item => item.id !== id);
+    const nextList = conversations.filter(item => item.id !== id && !item.archived && (item.runtime || 'chat') === surface);
     await reloadSidebar();
     if (id === conversationId.current) {
       if (nextList[0]) await selectConversation(nextList[0].id);
@@ -430,7 +614,15 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     setMoreOpen(false);
   }
   async function runChat(body:RunRequest) {
-    if(busy)return;
+    if (busy) return;
+    if (sideRunning === workspaceKey) {
+      setError('A side chat response is running. Send when it finishes.');
+      return;
+    }
+    if (body.runtime && codexReadiness !== 'ready') {
+      setError('Check Codex readiness before sending.');
+      return;
+    }
     const selected = connections.find(item => item.provider === body.provider);
     if (!selected?.configured || !enabledProvider(selected)) { setError('Enable a provider in Settings → AI Provider.'); return; }
     if (selected.profile?.disabledModels.includes(body.model)) { setError('Select an enabled model.'); return; }
@@ -458,7 +650,18 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       });
       receivedResult.current=true;
       if(data.variantOf)setVersionIndex(previous=>{const next={...previous};delete next[data.variantOf!];return next;});
-      if(data.conversationId)conversationId.current=data.conversationId;
+      if (data.conversationId) {
+        if (!conversationId.current && !body.conversationId) {
+          const nextKey = `${surface}:${data.conversationId}`;
+          setWorkspaceByConversation(previous => {
+            if (!previous[workspaceKey] || previous[nextKey]) return previous;
+            const next = { ...previous, [nextKey]: previous[workspaceKey] };
+            delete next[workspaceKey];
+            return next;
+          });
+        }
+        conversationId.current = data.conversationId;
+      }
       await reveal.finish(data.message);
       if(activeController.signal.aborted)throw new DOMException('Stopped.','AbortError');
       setMessages(previous=>[...previous,{created_at:new Date().toISOString(),role:'assistant',content:data.message,sources:data.sources,artifact:data.artifact,provider:body.provider,model:body.model,variantOf:data.variantOf,steps:data.steps,activity:data.activity,runtime:data.runtime}]);
@@ -485,14 +688,14 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(!regenerateFrom&&currentMode&&!activeSources.length){setError('Select an SSH host source first.');setMenu('source');return;}
     if(attachments.some(file=>file.mediaType)&&!providerCapabilities(provider,model).images){setError('This provider adapter does not support image inputs.');return;}
     const text=parsed.draft.trim()||(parsed.mode||parsed.skill?input.trim():'')||(attachments.some(file=>file.mediaType)?'Analyze attached image.':'Analyze attached file.');
-    const body:RunRequest={runtime:provider==='codex'&&agentRuntime?.codexExecutable&&nativeCodex?'codex-app-server':undefined,provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
+    const body:RunRequest={runtime:codexPanel ? CODEX_CHAT_RUNTIME : undefined,provider,model,effort:supportsEffort(provider,model)?effort:'default',permission,approved,message:text,sources:activeSources,attachments:[...attachments],skill:parsed.skill||skill,diagnostic:context.diagnostic,includeResources:context.includeResources,conversationId:conversationId.current,regenerateFrom,historyVersions:visibleMessages.filter(message=>message.role==='assistant').map(root=>{const variants=[root,...messages.filter(item=>root.id!==undefined&&item.variantOf===root.id)];return variants[Math.min(versionIndex[root.id!]??variants.length-1,variants.length-1)].id;}).filter((id):id is number=>id!==undefined)};
     if(permission==='ask'&&activeSources.length&&!approved){setFailedRequest(body);setApproval(true);return;}
     await runChat(body);
   }
 
   async function clear() {
-
-    const response = await fetch(conversationId.current?`/api/ai/chat?conversation=${encodeURIComponent(conversationId.current)}`:'/api/ai/chat', { method: 'DELETE' });
+    if (!conversationId.current) return;
+    const response = await fetch(`/api/ai/chat?conversation=${encodeURIComponent(conversationId.current)}`, { method: 'DELETE' });
       if (response.ok) { setMessages([]); setError(''); window.dispatchEvent(new Event('chat-updated')); } else setError('Unable to clear history.');
   }
   async function showArtifacts() {
@@ -512,7 +715,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     if(stopping)return;
     if(receivedResult.current){reveal.reset();return;}
     setStopping(true);
-    try { const response=await fetch('/api/ai/chat/cancel', { method: 'POST',signal:AbortSignal.timeout(5000) });if(!response.ok)throw new Error('Cancel failed'); }
+    const id = conversationId.current;
+    const url = '/api/ai/chat/cancel' + (id ? '?conversation=' + encodeURIComponent(id) : '');
+    try { const response=await fetch(url, { method: 'POST',signal:AbortSignal.timeout(5000) });if(!response.ok)throw new Error('Cancel failed'); }
     catch { setError('Stop request could not be confirmed.'); }
     finally { controller.current?.abort();reveal.reset(); }
   }
@@ -520,14 +725,17 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const visibleMessages=messages.filter(message=>!message.variantOf||!messages.some(root=>root.id===message.variantOf));
   const activeConversation = conversations.find(item => item.id === conversationId.current);
   const activeProject = projects.find(p => p.id === (activeConversation?.project_id || selectedProjectId)) ?? null;
+  const checkout = activeProject?.source_type === 'local' && activeProject.id === activeConversation?.project_id
+    ? activeProject.folder_path : undefined;
   const searchLower = sidebarSearch.trim().toLowerCase();
   const filteredConversations = useMemo(
     () => conversations.filter(c => {
+      if ((c.runtime || 'chat') !== surface) return false;
       if (!showArchived && c.archived) return false;
       if (searchLower && !c.title.toLowerCase().includes(searchLower)) return false;
       return true;
     }),
-    [conversations, showArchived, searchLower],
+    [conversations, showArchived, searchLower, surface],
   );
   const recentConversations = filteredConversations.filter(c => !selectedProjectId || c.project_id === selectedProjectId);
 
@@ -549,22 +757,31 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
   const summarySources = useMemo(() => {
     const seen = new Set<string>();
     const list: { label: string; meta: string }[] = [];
+    const add = (label: string, meta: string) => {
+      const key = `${meta}:${label}`;
+      if (!seen.has(key)) { seen.add(key); list.push({ label, meta }); }
+    };
     for (const msg of messages) {
       for (const s of msg.sources ?? []) {
-        const key = `${s.kind ?? ''}:${s.label}`;
-        if (!seen.has(key)) { seen.add(key); list.push({ label: s.label, meta: s.kind ?? 'evidence' }); }
+        add(s.label, `Shared · ${s.kind ?? 'evidence'}`);
       }
       for (const a of msg.attachments ?? []) {
-        const key = `file:${a.name}`;
-        if (!seen.has(key)) { seen.add(key); list.push({ label: a.name, meta: 'attachment' }); }
+        add(a.name, 'Shared · attachment');
       }
     }
     for (const s of sources) {
-      const key = `${s.kind}:${s.label}`;
-      if (!seen.has(key)) { seen.add(key); list.push({ label: s.label, meta: s.kind }); }
+      add(s.label, `Draft · ${s.kind}`);
     }
+    for (const a of attachments) add(a.name, 'Draft · attachment');
     return list;
-  }, [messages, sources]);
+  }, [messages, sources, attachments]);
+
+  const resumable = codexPanel && !messages.length
+    ? conversations.find(item => item.runtime === CODEX_CHAT_RUNTIME && !item.archived && item.id !== conversationId.current
+      && (!selectedProjectId || item.project_id === selectedProjectId)
+      && typeof item.resume_model === 'string' && (item.resume_model !== '' || !codexConnection?.model)
+      && !codexConnection?.profile?.disabledModels.includes(item.resume_model))
+    : undefined;
 
   const chatMain = (
     <div className="h-full min-h-0 flex flex-1 flex-col text-[var(--ui-text)]" data-testid="chat-page">
@@ -637,7 +854,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               type="button"
               aria-label="Summary"
               aria-pressed={summaryOpen}
-              onClick={() => setSummaryOpen(v => !v)}
+              onClick={() => {
+                if (workspaceVisible) updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
+                setSummaryOpen(value => !value);
+              }}
               className={`${smallControl} ${summaryOpen ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] border border-[var(--ui-border)] rounded-lg' : ''}`}
             >
               <ActionIcon name="summary" />
@@ -785,15 +1005,41 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               </div>
             )}
           </div>
+          {!embedded && <Button size="sm" ref={workspaceToggle} disabled={loading}
+            aria-expanded={workspaceVisible} aria-controls={workspaceId} onClick={toggleWorkspace}>
+            {workspaceVisible ? 'Hide tabs' : 'Show tabs'}
+          </Button>}
         </div>
       </PageActions>
 
-      <div className="flex-1 min-h-0 flex relative">
-        <div className="flex-1 min-w-0 flex flex-col">
+      {!embedded && <PanelTabs
+        ariaLabel="Chat panels"
+        idPrefix={panelId}
+        className="chat-surface-tabs"
+        value={surface}
+        tabs={[
+          { id: 'chat', label: 'Chat', disabled: codexPanel && (busy || loading || attaching) },
+          { id: CODEX_CHAT_RUNTIME, label: 'Codex App Server', disabled: !codexPanel && (busy || loading || attaching) },
+        ]}
+        onChange={changeSurface}
+      />}
+      {!embedded && <div hidden role="tabpanel" id={`${panelId}-${codexPanel ? 'chat' : CODEX_CHAT_RUNTIME}-panel`} />}
+      <div className="chat-tools-layout flex-1 min-h-0" data-view={workspaceVisible ? workspace.view : 'hidden'}
+        style={{ '--chat-tools-width': `${workspace.width ?? WORKSPACE_WIDTH.default}%` } as CSSProperties}>
+      <div className="chat-tools-conversation flex-1 min-w-0 min-h-0 flex relative"
+        role={embedded ? undefined : 'tabpanel'}
+        id={embedded ? undefined : `${panelId}-${surface}-panel`}
+        aria-labelledby={embedded ? undefined : `${panelId}-${surface}`}>
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
-            <div className="max-w-3xl mx-auto py-6 space-y-6">{conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
+            <div className="max-w-3xl mx-auto py-6 space-y-6">
+              {codexPanel && <CodexChatPanel readiness={codexReadiness}
+                empty={!loading && !messages.length} resumable={resumable}
+                onRetry={() => void reloadSettings().catch(() => {})}
+                onContinue={item => openConversation(item.id)} />}
+              {conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
               {loading && <Skeleton variant="card" label="Loading…" className="rounded-2xl" />}
-              {!loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
+              {!codexPanel && !loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
               {visibleMessages.map((root,index) => {
                 const variants=[root,...messages.filter(item=>item.variantOf===root.id&&root.id!==undefined)];
                 const selected=versionIndex[root.id??index]??variants.length-1;
@@ -869,6 +1115,10 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                       {selectedText&&(
                         <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}>Explain selection</button>
                       )}
+                      {!embedded && selectedText && message.id && <Button size="sm"
+                        onClick={() => openSideFromSelection({ messageId: message.id!, text: selectedText })}>
+                        Ask in side chat
+                      </Button>}
                     </div>
                     <RunTimeline steps={message.steps??[]}/>
                     {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
@@ -883,9 +1133,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           <div className={`shrink-0 pb-4 ${embedded ? 'px-2' : 'px-4 md:px-8'}`}><div className="max-w-3xl mx-auto relative">
       {error&&<div role="alert" className="mb-2 text-xs text-[var(--ui-danger-fg)]">{failureKind&&failedRequest&&<strong>{failureKind}: </strong>}{error}{failedRequest&&<button type="button" disabled={busy} className="ui-button ml-2" onClick={()=>{if(failedRequest.permission==='ask'&&failedRequest.sources.length)setApproval(true);else void runChat(failedRequest);}}>Retry</button>}</div>}
       {approval && <div role="alertdialog" aria-label="Log read permission" className="mb-2 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3 text-sm flex flex-wrap items-center gap-3"><span className="flex-1">Read and send {failedRequest?.sources.length??sources.length} sources to {PROVIDERS.find(item => item.id === (failedRequest?.provider??provider))?.name}?</span><Button variant="primary" size="sm" onClick={() => {if(failedRequest)void runChat({...failedRequest,approved:true});else void send(true);}}>Allow</Button><Button size="sm" onClick={() => setApproval(false)}>Cancel</Button></div>}
-      <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
+      {(!codexPanel || codexReadiness === 'ready' || busy) && <ChatComposer embedded={embedded} draft={draft} mode={mode} menu={menu} sources={sources} attachments={attachments} skill={skill}
         provider={provider} model={model} models={models} connections={connections} effort={effort} permission={permission} activeProject={activeProject}
-        nativeCodex={provider==='codex'&&agentRuntime?.codexExecutable ? nativeCodex : undefined} onNativeCodex={setNativeCodex}
+        codexPanel={codexPanel}
         vms={vms} selectedWorkVmId={selectedWorkVmId} onSelectWorkVmId={id => { setSelectedWorkVmId(id); setVmId(id); setTarget(''); }}
         repoConnectors={repoConnectors} selectedRepoConnectorId={selectedRepoConnectorId} onSelectRepoConnectorId={setSelectedRepoConnectorId}
         busy={busy} loading={loading} attaching={attaching} stopping={stopping} loadingModels={loadingModels} modelMessage={modelMessage} status={composerStatus} inputRef={inputRef}
@@ -905,7 +1155,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           </div>}
           {menu==='skills'&&!skills.length&&<p className="p-2 text-sm">{skillCatalogError ? 'Unable to load skill catalog.' : 'No enabled skills.'}</p>}
           {menu==='skills'&&skills.map(item=><button type="button" key={item.id} onClick={()=>{setSkill(item.id);setApproval(false);setDraft(value=>value.replace(/(^|\s)\/[^\s]*$/,'$1'));setMenu(null);inputRef.current?.focus();}} className="composer-menu-item" aria-pressed={skill===item.id}><span className="min-w-0 break-all">/{item.id}</span>{skill===item.id&&<AppIcon name="check" size={14} />}</button>)}
-        </>}/>
+        </>}/>}
           </div></div>
         </div>
 
@@ -972,6 +1222,22 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           </aside>
         )}
       </div>
+      {workspaceVisible && workspace.view === 'split' && <ChatWorkspaceDivider controls={workspaceId}
+        width={workspace.width ?? WORKSPACE_WIDTH.default}
+        onResize={width => updateWorkspace(previous => ({ ...previous, width }))} />}
+      <div id={workspaceId} className="chat-tools-slot" hidden={!workspaceVisible}>
+        {!embedded && workspace.tabs.length > 0 && <ChatWorkspaceTabs key={workspaceKey} state={workspace} visible={workspaceVisible}
+          onChange={updateWorkspace} onHide={hideWorkspace} sources={summarySources} artifacts={summaryOutputs}
+          conversation={conversationId.current} checkout={checkout}
+          parentBusy={busy} provider={provider} model={model}
+          providerReady={!!connections.find(item => item.provider === provider && item.configured && enabledProvider(item))
+            && (!codexPanel || codexReadiness === 'ready')}
+          sideSelection={sideSelections[workspaceKey]} hosts={vms}
+          onSideBusy={running => setSideRunning(previous => running ? workspaceKey : previous === workspaceKey ? undefined : previous)}
+          canAddSource={!busy && !loading && !attaching && (!codexPanel || codexReadiness === 'ready')}
+          onAddSource={() => { hideWorkspace(); setMenu('source'); }} />}
+      </div>
+      </div>
     </div>
   );
 
@@ -1023,7 +1289,8 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         <button
           type="button"
           data-selected={isActive ? 'true' : undefined}
-          onClick={() => void selectConversation(conv.id)}
+          disabled={busy || loading}
+          onClick={() => openConversation(conv.id)}
           className={`flex flex-1 min-w-0 items-center gap-2 py-1.5 text-left text-[var(--ui-text)] ${
             indented ? 'pl-6 pr-1 text-xs' : 'px-2.5 text-sm'
           } ${isActive ? 'font-semibold' : ''}`}
@@ -1157,7 +1424,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
               <button
                 type="button"
                 onClick={() => void createNewChat()}
-                disabled={busy}
+                disabled={busy || loading || (codexPanel && codexReadiness !== 'ready')}
                 className="secondary-nav-item font-medium"
               >
                 <AppIcon name="chat-add" size={15} />

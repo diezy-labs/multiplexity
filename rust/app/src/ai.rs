@@ -1,3 +1,4 @@
+mod changes;
 mod cli;
 pub mod context;
 pub(crate) mod history;
@@ -5,6 +6,7 @@ mod installer;
 mod probe;
 mod process;
 mod runtime;
+mod side_chat;
 use probe::probe_connection;
 pub(crate) mod provider;
 pub mod settings;
@@ -64,6 +66,8 @@ pub fn router() -> Router<AppState> {
                 .delete(delete_conversation),
         )
         .route("/api/ai/conversations/fork", post(fork_conversation))
+        .route("/api/ai/conversations/{id}/changes", get(changes::get_changes))
+        .route("/api/ai/conversations/{id}/side-chat", get(side_chat::get).post(side_chat::create))
         .route(
             "/api/ai/chat",
             get(chat_history).post(chat).delete(clear_history),
@@ -72,7 +76,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/ai/analyze", post(analyze))
 }
 
-type Operations = Mutex<HashMap<String, (String, CancellationToken)>>;
+struct ActiveOperation {
+    id: String,
+    cancel: CancellationToken,
+    conversation: Option<String>,
+    side: bool,
+}
+type Operations = Mutex<HashMap<String, ActiveOperation>>;
 static OPERATIONS: OnceLock<Operations> = OnceLock::new();
 fn operations() -> &'static Operations {
     OPERATIONS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -93,6 +103,9 @@ pub(crate) struct Operation {
 }
 impl Operation {
     pub(crate) fn begin(state: &AppState, user: &str) -> Result<Self, AppError> {
+        Self::begin_for(state, user, None, false)
+    }
+    fn begin_for(state: &AppState, user: &str, conversation: Option<&str>, side: bool) -> Result<Self, AppError> {
         let mut map = operations()
             .lock()
             .map_err(|_| AppError::internal("Operation lock unavailable"))?;
@@ -111,16 +124,17 @@ impl Operation {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let cancel = CancellationToken::new();
-        map.insert(key.clone(), (id.clone(), cancel.clone()));
+        map.insert(key.clone(), ActiveOperation { id: id.clone(), cancel: cancel.clone(),
+            conversation: conversation.map(str::to_owned), side });
         Ok(Self { key, id, cancel })
     }
 }
 pub(crate) fn cancel_scope(state: &AppState, scope: &str) -> bool {
     let key = operation_key(state, scope);
     if let Ok(map) = operations().lock()
-        && let Some((_, token)) = map.get(&key)
+        && let Some(operation) = map.get(&key)
     {
-        token.cancel();
+        operation.cancel.cancel();
         return true;
     }
     false
@@ -136,7 +150,7 @@ impl Drop for Operation {
     fn drop(&mut self) {
         self.cancel.cancel();
         if let Ok(mut map) = operations().lock()
-            && map.get(&self.key).is_some_and(|(id, _)| *id == self.id)
+            && map.get(&self.key).is_some_and(|operation| operation.id == self.id)
         {
             map.remove(&self.key);
         }
@@ -150,8 +164,8 @@ impl Drop for CancelOnDrop {
 }
 pub fn shutdown() {
     if let Ok(map) = operations().lock() {
-        for (_, token) in map.values() {
-            token.cancel();
+        for operation in map.values() {
+            operation.cancel.cancel();
         }
     }
 }
@@ -665,7 +679,7 @@ async fn conversations(
     Extension(user): Extension<User>,
 ) -> ApiResult {
     Ok(Json(
-        json!({"conversations":state.db.query("SELECT id,title,archived,project_id,pinned,updated_at FROM ai_conversations WHERE user_id=? ORDER BY pinned DESC,updated_at DESC,rowid DESC",&[json!(user.id)])?}),
+        json!({"conversations":history::list(&state, &user.id)?}),
     ))
 }
 async fn create_conversation(
@@ -674,6 +688,11 @@ async fn create_conversation(
     body: Option<Json<Value>>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     let payload = body.map(|b| b.0).unwrap_or_else(|| json!({}));
+    let runtime = match payload.get("runtime") {
+        None => "",
+        Some(value) if value == runtime::CODEX && runtime::enabled(&state) => runtime::CODEX,
+        _ => return Err(AppError::bad_request("The selected agent runtime is unavailable.")),
+    };
     let title = payload["title"]
         .as_str()
         .map(str::trim)
@@ -693,7 +712,7 @@ async fn create_conversation(
     }
     Ok((
         StatusCode::CREATED,
-        Json(json!({"conversation":history::create_in_project(&state,&user.id,title,project_id)?})),
+        Json(json!({"conversation":history::create_in_project(&state,&user.id,title,project_id,runtime)?})),
     ))
 }
 async fn update_conversation(
@@ -790,14 +809,26 @@ async fn delete_conversation(
         .ok_or_else(|| AppError::bad_request("Missing conversation id."))?;
     history::conversation(&state, &user.id, Some(id))?
         .ok_or_else(|| AppError::not_found("Conversation not found."))?;
-    state.db.execute(
-        "DELETE FROM ai_chat_messages WHERE user_id=? AND conversation_id=?",
-        &[json!(user.id), json!(id)],
-    )?;
-    state.db.execute(
-        "DELETE FROM ai_conversations WHERE user_id=? AND id=?",
-        &[json!(user.id), json!(id)],
-    )?;
+    state.db.with_connection(|connection| {
+        let transaction = connection.transaction().map_err(|_| AppError::internal("Cannot delete conversation."))?;
+        let arguments = rusqlite::params![user.id,id];
+        transaction.execute(
+            "DELETE FROM ai_chat_messages WHERE user_id=?1 AND
+             (conversation_id=?2 OR conversation_id IN (SELECT child_id FROM ai_side_chats WHERE user_id=?1 AND parent_id=?2))",
+            arguments,
+        ).map_err(|_| AppError::internal("Cannot delete conversation history."))?;
+        transaction.execute(
+            "DELETE FROM ai_conversations WHERE user_id=?1 AND
+             id IN (SELECT child_id FROM ai_side_chats WHERE user_id=?1 AND parent_id=?2)",
+            arguments,
+        ).map_err(|_| AppError::internal("Cannot delete side chat."))?;
+        transaction.execute(
+            "DELETE FROM ai_conversations WHERE user_id=?1 AND id=?2",
+            arguments,
+        ).map_err(|_| AppError::internal("Cannot delete conversation."))?;
+        transaction.commit().map_err(|_| AppError::internal("Cannot save conversation deletion."))?;
+        Ok(())
+    })?;
     Ok(Json(json!({ "success": true })))
 }
 async fn fork_conversation(
@@ -820,7 +851,16 @@ async fn chat_history(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult {
     let id = query.get("conversation").map(String::as_str);
-    let item = history::conversation(&state, &user.id, id)?;
+    let item = if id.is_some() {
+        history::conversation(&state, &user.id, id)?
+    } else {
+        let runtime = match query.get("runtime").map(String::as_str) {
+            None | Some("chat") => Some(""),
+            Some(runtime::CODEX) => Some(runtime::CODEX),
+            _ => return Err(AppError::bad_request("Invalid Chat panel.")),
+        };
+        history::latest(&state, &user.id, runtime)?
+    };
     if id.is_some() && item.is_none() {
         return Err(AppError::not_found("Conversation not found."));
     }
@@ -842,11 +882,11 @@ async fn clear_history(
             "Stop the active response first.",
         ));
     }
-    if let Some(item) = history::conversation(
-        &state,
-        &user.id,
-        query.get("conversation").map(String::as_str),
-    )? {
+    let item = match query.get("conversation").map(String::as_str) {
+        Some(id) => history::conversation(&state, &user.id, Some(id))?,
+        None => history::latest(&state, &user.id, Some(""))?,
+    };
+    if let Some(item) = item {
         state.db.execute(
             "DELETE FROM ai_chat_messages WHERE user_id=? AND conversation_id=?",
             &[json!(user.id), item["id"].clone()],
@@ -854,15 +894,21 @@ async fn clear_history(
     }
     Ok(Json(json!({"success":true})))
 }
-async fn cancel_chat(State(state): State<AppState>, Extension(user): Extension<User>) -> ApiResult {
-    if let Some((_, cancel)) = operations()
+async fn cancel_chat(
+    State(state): State<AppState>, Extension(user): Extension<User>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let target = query.get("conversation");
+    let map = operations()
         .lock()
-        .map_err(|_| AppError::internal("Operation lock unavailable"))?
-        .get(&operation_key(&state, &user.id))
-    {
-        cancel.cancel();
+        .map_err(|_| AppError::internal("Operation lock unavailable"))?;
+    let active = map.get(&operation_key(&state, &user.id)).filter(|operation| {
+        target.map_or(!operation.side, |id| operation.conversation.as_ref() == Some(id))
+    });
+    if let Some(operation) = active {
+        operation.cancel.cancel();
     }
-    Ok(Json(json!({"success":true})))
+    Ok(Json(json!({"success":true,"cancelled":active.is_some()})))
 }
 
 fn validate_chat(body: &Value) -> Result<(), AppError> {
@@ -963,15 +1009,23 @@ async fn chat(
         model
     })?;
     crate::library::skills::selected_prompt(&state, &user.id, text(&body, "skill"))?;
-    let selected = history::conversation(&state, &user.id, body["conversationId"].as_str())?;
-    if body.get("conversationId").is_some() && selected.as_ref().is_none_or(|v| v["archived"] != 0)
-    {
+    let requested_runtime = text(&body, "runtime");
+    let conversation_id = body["conversationId"].as_str();
+    let selected = match conversation_id {
+        Some(id) => history::conversation(&state, &user.id, Some(id))?,
+        None if requested_runtime.is_empty() => history::latest(&state, &user.id, Some(""))?,
+        None => None,
+    };
+    if conversation_id.is_some() && selected.as_ref().is_none_or(|v| v["archived"] != 0) {
         return Err(AppError::not_found("Conversation is unavailable."));
     }
     let current = if let Some(selected) = selected {
+        if text(&selected, "runtime") != requested_runtime {
+            return Err(AppError::bad_request("This conversation belongs to a different Chat panel."));
+        }
         selected
     } else {
-        history::create(
+        history::create_in_project(
             &state,
             &user.id,
             &crate::pilot::policies::redact_for_user(
@@ -982,6 +1036,8 @@ async fn chat(
             .chars()
             .take(80)
             .collect::<String>(),
+            "",
+            requested_runtime,
         )?
     };
     let mut regenerated_history = None;
@@ -1009,7 +1065,9 @@ async fn chat(
     {
         return Ok((StatusCode::PRECONDITION_REQUIRED,Json(json!({"approvalRequired":true,"error":"Allow reading and sending the selected log sources?"}))).into_response());
     }
-    let operation = Operation::begin(&state, &user.id)?;
+    let current_id = text(&current, "id");
+    let is_side = side_chat::guard_child(&state, &user.id, current_id)?;
+    let operation = Operation::begin_for(&state, &user.id, Some(current_id), is_side)?;
     let streaming = headers
         .get("accept")
         .and_then(|v| v.to_str().ok())

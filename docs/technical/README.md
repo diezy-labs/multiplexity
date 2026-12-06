@@ -16,15 +16,17 @@
 ### Folder `docs/technical/` (BE / FE / QA & Architecture)
 - **[`frd.md`](frd.md)** — Functional Requirements Document (Goals `G1`–`G4`, Pilot KPIs, `FR-*` trace matrix, NFRs).
 - **[`architecture-c4.md`](architecture-c4.md)** — C4 Diagrams (L1/L2/L3), Dynamic Flows, ADRs (`ADR-001`..`004`), and STRIDE Threat Model.
-- **[`api-contract.md`](api-contract.md)** — Executable REST / SSE / Socket.IO API Contract covering implemented endpoints and contract-first deltas for open slices (`#21`–`#24`, `BE-TECH-01`..`07`).
-- **[`database-design.md`](database-design.md)** — SQLite WAL ERD, AES-256-GCM encryption boundaries, and expand-and-contract migration plan (`ai_connections`, `pilot_connectors.config_json`, PostgreSQL schemas).
-- **[`tasks-backend.md`](tasks-backend.md)** — Backend tasks (`BE-TECH-01`..`07`).
-- **[`tasks-frontend.md`](tasks-frontend.md)** — Frontend tasks (`FE-TECH-01`..`06`).
-- **[`tasks-qa.md`](tasks-qa.md)** — QA tasks (`QA-TECH-01`..`06`).
+- **[`api-contract.md`](api-contract.md)** — REST, SSE, and Socket.IO inventory, [implemented Chat workspace contracts](api-contract.md#chat-workspace-tools), and planned API changes for open backlog slices.
+- **[`database-design.md`](database-design.md)** — SQLite WAL ERD, Side chat ownership, AES-256-GCM encryption boundaries, and migration plans.
+- **[`tasks-backend.md`](tasks-backend.md)** — Backend tasks (`BE-TECH-01`..`09`).
+- **[`tasks-frontend.md`](tasks-frontend.md)** — Frontend tasks (`FE-TECH-01`..`09`).
+- **[`tasks-qa.md`](tasks-qa.md)** — QA tasks (`QA-TECH-01`..`07`).
+- **[`agent-chat-panel.md`](agent-chat-panel.md)** — Chat and Codex panel delivery phases, runtime binding, acceptance criteria, and verification.
+- **[`chat-workspace-tabs.md`](chat-workspace-tabs.md)** — Show tabs UX, Codex audit, tool contracts, and phased BE/FE delivery gates.
 
 ### Folder `docs/design/` (UI/UX & Figcraft Parity)
 - **[`../design/README.md`](../design/README.md)** — Design Token Architecture & 16-page Figcraft-to-Code Parity Matrix.
-- **[`../design/tasks-design.md`](../design/tasks-design.md)** — UI/UX Design tasks (`DES-TECH-01`..`04`).
+- **[`../design/tasks-design.md`](../design/tasks-design.md)** — UI/UX Design tasks (`DES-TECH-01`..`06`).
 
 ---
 

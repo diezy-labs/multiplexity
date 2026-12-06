@@ -239,7 +239,13 @@ fn launch(
     }
     tokio::task::spawn_blocking(move || {
         let result = (|| -> Result<(), crate::AppError> {
+            if !socket.connected() {
+                return Ok(());
+            }
             let session = connect(&state, &user.id, &id)?;
+            if !socket.connected() {
+                return Ok(());
+            }
             let mut channel = session
                 .channel_session()
                 .map_err(|_| crate::AppError::internal("SSH channel failed"))?;
@@ -254,6 +260,7 @@ fn launch(
                 channel
                     .shell()
                     .map_err(|_| crate::AppError::internal("SSH shell failed"))?;
+                let _ = socket.emit("terminal:ready", &());
             }
             session.set_blocking(false);
             let mut buffer = [0u8; 16384];
