@@ -2,6 +2,7 @@
 
 > **Owner Role:** UI/UX Designer & Design System Lead  
 > **Scope:** `DES-TECH-01`, `DES-TECH-02`, `DES-TECH-03`, `DES-TECH-04`  
+> **Status of this document:** a changelog of the `0.3.0` design handoff. Items marked **Fixed in `<sha>`** are already in `main`; sections 1.A-1.C and 3.B are implemented by PR #17 (`4943c3a`) and are the single source of truth where `README.md` once differed (X4, X5).  
 > **Updated Design Artifact:** [`docs/design/multiplexity-pages-complete.figcraft`](multiplexity-pages-complete.figcraft)  
 > **Contract References:** [`docs/technical/api-contract.md`](../technical/api-contract.md), [`docs/technical/frd.md`](../technical/frd.md), [`docs/technical/tasks-frontend.md`](../technical/tasks-frontend.md)
 
@@ -138,11 +139,11 @@ Measured relative luminance contrast ratios against the actual surface palette i
 
 | Token / Pair | Current Hex | Measured Ratio | Status | Recommended Token Update | New Ratio |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Light `--ui-text-muted` on `--ui-surface-elevated` (`#f5f4ed`) | `#73726c` | `4.38:1` | **FAIL (<4.5)** | `#5f5e59` | **`5.89:1` PASS** |
-| Light `--ui-text-muted` on `--ui-surface-subtle` (`#f0eee6`) | `#73726c` | `4.15:1` | **FAIL (<4.5)** | `#5f5e59` | **`5.59:1` PASS** |
+| Light `--ui-text-muted` on `--ui-surface-elevated` (`#f5f4ed`) | `#73726c` | `4.38:1` | **Fixed in `10555d1`** (`globals.css` now `#5f5e59`) | `#5f5e59` | **`5.89:1` PASS** |
+| Light `--ui-text-muted` on `--ui-surface-subtle` (`#f0eee6`) | `#73726c` | `4.15:1` | **Fixed in `10555d1`** | `#5f5e59` | **`5.59:1` PASS** |
 | Light `--ui-brand-fg` on `--ui-brand` | `#faf9f5` on `#c6613f` | `3.85:1` | **FAIL (<4.5)** | `#ffffff` on `#b5502f` | **`5.06:1` PASS** |
 | Light `--ui-brand` text on `--ui-canvas` (`#faf9f5`) | `#c6613f` | `3.85:1` | **FAIL (<4.5)** | `#b5502f` | **`4.80:1` PASS** |
-| Light/Dark `--ui-info-fg` (referenced at lines 279, 456) | **Undefined** | N/A | **MISSING** | Light `#1d4ed8` (`6.36:1`), Dark `#93c5fd` (`8.41:1`) | **PASS** |
+| Light/Dark `--ui-info-fg` (referenced at lines 279, 456) | **Undefined** | N/A | **Fixed in `10555d1`** (defined at `globals.css:88,127`) | Light `#1d4ed8` (`6.36:1`), Dark `#93c5fd` (`8.41:1`) | **PASS** |
 | Dark `--ui-text-muted` on `--ui-surface-elevated` (`#30302e`) | `#9c9a92` | `4.69:1` | PASS (tight) | Optional `#a8a69e` for extra margin | **`5.42:1` PASS** |
 | Dark `--ui-warning-fg` on `--ui-warning-soft` (`#483a0f`) | `#d1a041` | `4.67:1` | PASS (tight) | Optional `#e5b85c` | **`6.11:1` PASS** |
 
@@ -150,8 +151,8 @@ Measured relative luminance contrast ratios against the actual surface palette i
 
 | Selector (`globals.css`) | Current Hit Size | Status | Recommended CSS Fix |
 | :--- | :--- | :--- | :--- |
-| `.chat-msg-icon-btn` (line 548) | `22px x 22px` | **FAIL (<24px)** | Set `min-width: 24px; min-height: 24px; width: 28px; height: 28px;` |
-| `.ui-chip-close` (line 284) | `16px x 16px` | **FAIL (<24px)** | Expand hit target to `min-width: 24px; min-height: 24px;` (or `position: relative` with `::after { inset: -4px }` and `>= 4px` chip gap) |
+| `.chat-msg-icon-btn` (line 548) | `22px x 22px` | **Fixed in `10555d1`** (now `28px`, `globals.css:593`) | Set `min-width: 24px; min-height: 24px; width: 28px; height: 28px;` |
+| `.ui-chip-close` (line 284) | `16px x 16px` | **Fixed in `10555d1`** (`24px` hit target) | Expand hit target to `min-width: 24px; min-height: 24px;` (or `position: relative` with `::after { inset: -4px }` and `>= 4px` chip gap) |
 | `.ui-checkbox-sm` / `.ui-radio-sm` (lines 407, 409) | `16px x 16px` | **CONDITIONAL** | Safe ONLY inside `.ui-check-label` (`min-block-size: 28px`); enforce lint/review rule requiring `<label className="ui-check-label">` wrapper |
 | `.icon-action` (`32x32`), `.ui-icon-btn-sm` (`28x28`), `.ui-icon-btn-md` (`32x32`) | `>= 28x28` | **PASS** | No change required |
 
@@ -161,7 +162,7 @@ Measured relative luminance contrast ratios against the actual surface palette i
    - Inherits native `<dialog>` `showModal()`, Escape key dismiss, focus restoration, `aria-labelledby`, and backdrop click (`closedby="any"` + fallback).
    - Keep `PanelTabs` (`Pretty | Raw`) and `Button` (`Copy`) in a compact sub-toolbar row directly below the `Dialog` header.
 2. **Fix Undefined Surface Variable & Light-Mode Syntax Contrast (`PrettifyModal.tsx:122, 160-185`):**
-   - Replace undefined `bg-[var(--ui-surface-muted)]` with `bg-[var(--ui-surface-subtle)]`.
+   - Replace undefined `bg-[var(--ui-surface-muted)]` with `bg-[var(--ui-surface-subtle)]` (**fixed in `10555d1`**; `--ui-surface-muted` has no remaining use in `src/`).
    - Replace low-contrast `*-400` Tailwind classes (`1.53:1`–`2.64:1` in Light mode!) in `JsonHighlight` with dual-theme AA classes:
      - JSON Keys: `text-cyan-800 dark:text-cyan-300` (`6.26:1` light / `11.48:1` dark)
      - String Values: `text-green-800 dark:text-green-300` (`6.14:1` light / `11.85:1` dark)
@@ -174,7 +175,7 @@ Measured relative luminance contrast ratios against the actual surface palette i
 - **Tree Sidebar Constraint:** Must maintain single-axis vertical scroll (`overflow-x: hidden; overflow-y: auto`) with no nested horizontal scrollbars inside the `280px` sidebar (`DbTree`).
 - **Schema Picker & Grouping:**
   - When `GET /api/databases/{id}/schema/{database}` returns `{ tables: [{ schema, name }, ...] }` (excluding `pg_catalog` and `information_schema`), render a compact `<Select size="sm">` schema filter at the top of the expanded database node (`All schemas (N)` / `public` / `billing` / `audit`) OR collapsible schema group labels (`SCHEMA: billing (2)`), truncating long names with `truncate` + `title`.
-  - Selecting a table emits `(dbName, tableName, schemaName)` so `onPreviewTable` generates schema-qualified SQL (`SELECT * FROM "billing"."invoices" LIMIT 100;`) when `schema !== 'public'` (or always qualified for PostgreSQL).
+  - Selecting a table emits `(dbName, tableName, schemaName)` so `onPreviewTable` generates schema-qualified SQL (`SELECT * FROM "billing"."invoices" LIMIT 100;`) when `schema !== 'public'`. **Rule (X11):** qualify only when `schema !== 'public'`, which matches `DatabaseTreeView.tsx` and `Databases.tsx`; the earlier "always qualify" alternative is dropped.
 
 ### E. Work Board `768px` Tablet Responsive Ergonomics (`Board.tsx`)
 - On [`src/pages/Board.tsx`](../../src/pages/Board.tsx#L272), `section` currently sets `h-full overflow-hidden` alongside `grid lg:grid-cols-[1fr_360px]`. At `768px` (`< lg`), stacking the Kanban row above the detail panel inside `h-full overflow-hidden` compresses column height and risks clipping card footer actions (`Run`, `Move ->`).

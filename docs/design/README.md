@@ -3,8 +3,8 @@
 > **Owner Role:** UI/UX Designer & Design System Lead  
 > **Handoff & A11y Audit Spec:** [`docs/design/handoff-specs-0.3.0.md`](handoff-specs-0.3.0.md)  
 > **Design Artifacts Audited:**  
-> - [`docs/design/multiplexity-pages-complete.figcraft`](multiplexity-pages-complete.figcraft) (`16` pages — updated for `DES-TECH-01..04`)  
-> - [`docs/design/multiplexity-uiux-redesign.figcraft`](multiplexity-uiux-redesign.figcraft) (`13` pages)  
+> - [`docs/design/multiplexity-pages-complete.figcraft`](multiplexity-pages-complete.figcraft) (`16` pages, `64` top-level frames, synced with `main` at `423abd5`)  
+> - [`docs/design/multiplexity-uiux-redesign.figcraft`](multiplexity-uiux-redesign.figcraft) (`13` pages, `74` frames)  
 > **Codebase Tokens & Primitives:** [`src/styles/globals.css`](../../src/styles/globals.css), [`src/components/ui/`](../../src/components/ui/index.ts), [`src/client/DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx)
 
 ## Membuka desain di FigCraft
@@ -37,23 +37,50 @@ Multiplexity enforces semantic CSS custom properties across Light and Dark modes
 
 ## 2. Figcraft-to-Codebase Screen Parity Matrix
 
-### A. `multiplexity-pages-complete.figcraft` (16 Canonical Pages)
+### A. `multiplexity-pages-complete.figcraft` (16 Canonical Pages, 64 top-level frames)
 
-| Figcraft Page | Target Route / File | Code Parity Status | Concrete Gap / Design Action |
-| :--- | :--- | :--- | :--- |
-| `01 · Tokens & Unified Top Bar` | [`globals.css`](../../src/styles/globals.css), [`DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx) | Aligned | Zero undefined `--ui-*` tokens (`--ui-info-soft` added), `.icon-action { flex-shrink: 0 }` mobile guard (`DES-TECH-04`) |
-| `02 · Login (/login)` | [`src/pages/Login.tsx`](../../src/pages/Login.tsx) | Aligned | Show/Hide password toggle + single-line local setup hint & `(i)` tooltip above password field (`QA-TECH-02`) |
-| `03 · Terminal SSH (Main)` | [`src/pages/VirtualMachines.tsx`](../../src/pages/VirtualMachines.tsx) | Aligned | SSH key/passphrase toggle, `--ui-brand` active split pane, `24×24px` drag handles (`DES-TECH-04`) |
-| `04 · Investigate` | [`src/pages/Investigate.tsx`](../../src/pages/Investigate.tsx) | Implemented | Structured Checkmarx, Jira, and SCM evidence cards are available. Verify the enterprise trace in the pilot. |
-| `05 · Chat & Composer` + `15 · Chat Popovers & Project` | [`ChatWorkspace.tsx`](../../src/components/ChatWorkspace.tsx), [`CodexChatPanel.tsx`](../../src/components/CodexChatPanel.tsx), [`ChatComposer.tsx`](../../src/components/ChatComposer.tsx), [`ChatProjectModal.tsx`](../../src/components/ChatProjectModal.tsx) | Aligned | Icon-only `Show tabs`/`Hide tabs` button with tooltip, active-chat-only sidebar selection & deduplicated `Recents`, mutually exclusive resizing `Summary` / `Snippets` inset drawer, & Codex Sessions + runtime thread import |
-| `06 · Workspace & Artifacts` | [`src/pages/Workspace.tsx`](../../src/pages/Workspace.tsx) | Aligned | `Changes` (`Patch Local Checkout` static `<Card>` without outer `:hover`/`:focus-within`), `Artifacts`, and `Toolbox` tabs covered |
-| `07..09 · Library Directory, Detail, Skills` | [`src/pages/Library.tsx`](../../src/pages/Library.tsx) | Implemented | MCP discovery, concise read-only confirmation banner, and HITL JSON parameter modal |
-| `10 · Activity` | [`src/pages/Activity.tsx`](../../src/pages/Activity.tsx) | Aligned | Status (`success`/`denied`/`timeout`/`unknown`), environment badges, zero auto-retry button |
-| `11 · Databases` | [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx) | Implemented | PostgreSQL schema selection, keyboard-scrollable `QueryResults` (`tabIndex=0`), concise PK Picker & EN mutation confirm |
-| `12 · Konga & Confluent` | [`Konga.tsx`](../../src/pages/Konga.tsx), [`Confluent.tsx`](../../src/pages/Confluent.tsx) | Aligned | Konga borderless `<li>` row-only hover, ghost top-bar controls & `<Pagination>` + Confluent single `Metadata Only` header badge |
-| `13 · OpenShift & Code Review` | [`Openshift.tsx`](../../src/pages/Openshift.tsx), [`CodeReview.tsx`](../../src/pages/CodeReview.tsx) | Aligned | OpenShift borderless `<li>` row-only hover, borderless Events segmented filters, `<Pagination>`, OpsPreviewDialog & CodeReview deep links |
-| `14 · Settings (Side Menu)` | [`src/pages/Settings.tsx`](../../src/pages/Settings.tsx), [`IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx) | Implemented | Vertical side menu matching Library + Checkmarx/Confluent/Schema Registry & MCP HTTP settings |
-| `16 · Work Board & Modals` | [`Board.tsx`](../../src/pages/Board.tsx), [`BoardRolesModal.tsx`](../../src/components/BoardRolesModal.tsx), [`BoardSettingsModals.tsx`](../../src/components/BoardSettingsModals.tsx) | Aligned | Light/Dark `--ui-danger-soft` banners, `<Checkbox size="sm">`, `≥11px` labels & concise inspector empty copy (`DES-TECH-04`) |
+| Figcraft Page | Target Route / File | Code Parity Status | Concrete Gap / Design Action | Known Deviations (design vs code) |
+| :--- | :--- | :--- | :--- | :--- |
+| `01 · Tokens & Unified Top Bar` | [`globals.css`](../../src/styles/globals.css), [`DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx) | Aligned | Zero undefined `--ui-*` tokens (`--ui-info-soft` added), `.icon-action { flex-shrink: 0 }` mobile guard (`DES-TECH-04`) | None known. Variables are hex copies of `globals.css`; they are not bound to nodes. |
+| `02 · Login (/login)` | [`src/pages/Login.tsx`](../../src/pages/Login.tsx) | Aligned | Show/Hide password toggle + single-line local setup hint & `(i)` tooltip above password field (`QA-TECH-02`) | None known. |
+| `03 · Terminal SSH (Main)` | [`src/pages/VirtualMachines.tsx`](../../src/pages/VirtualMachines.tsx) | Aligned | SSH key/passphrase toggle, `--ui-brand` active split pane, `24×24px` drag handles (`DES-TECH-04`) | None known. |
+| `04 · Investigate` | [`src/pages/Investigate.tsx`](../../src/pages/Investigate.tsx) | Implemented | Structured Checkmarx, Jira, and SCM evidence cards are available. Verify the enterprise trace in the pilot. | Frames added for lockfile pill states and the restart preview (cluster first, re-preview, no cluster). The Checkmarx card shows the real enum value; all four states are in the pill frame. Policy-denied restart shows as a status message, see page 13. |
+| `05 · Chat & Composer` + `15 · Chat Popovers & Project` | [`ChatWorkspace.tsx`](../../src/components/ChatWorkspace.tsx), [`CodexChatPanel.tsx`](../../src/components/CodexChatPanel.tsx), [`ChatComposer.tsx`](../../src/components/ChatComposer.tsx), [`ChatProjectModal.tsx`](../../src/components/ChatProjectModal.tsx) | Aligned | Icon-only `Show tabs`/`Hide tabs` button with tooltip, active-chat-only sidebar selection & deduplicated `Recents`, mutually exclusive resizing `Summary` / `Snippets` inset drawer, & Codex Sessions + runtime thread import | Frames added: composer clears on send, embedded top bar (quiet ghost buttons), workspace tab button states. Older Chat frames still show the full-page top bar; the embedded variant hides Summary, Clear history and More. Page 15 changes: permission menu has two options (D13), Conversations Project tab, `ConfirmDialog` and `ConnectionBanner` frames. |
+| `06 · Workspace & Artifacts` | [`src/pages/Workspace.tsx`](../../src/pages/Workspace.tsx) | Aligned | `Changes` (`Patch Local Checkout` static `<Card>` without outer `:hover`/`:focus-within`), `Artifacts`, and `Toolbox` tabs covered | None known. |
+| `07..09 · Library Directory, Detail, Skills` | [`src/pages/Library.tsx`](../../src/pages/Library.tsx) | Implemented | MCP discovery, read-only confirmation banner with the handoff 1.A sentence, and HITL JSON parameter modal | Banner sentence follows handoff 1.A (X5). Library row shows the same `Inspect / Run Tool` label as code. |
+| `10 · Activity` | [`src/pages/Activity.tsx`](../../src/pages/Activity.tsx) | Aligned | Status (`success`/`denied`/`timeout`/`unknown`), environment badges, zero auto-retry button | Receipt rows show label and namespace; env relabel and `db_write` receipts have no sample row. |
+| `11 · Databases` | [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx) | Implemented | PostgreSQL schema selection, keyboard-scrollable `QueryResults` (`tabIndex=0`), concise PK Picker & EN mutation confirm | Frames added: connection form with Environment and `Allow writes & DDL` (read-only by default, B7) and the Query Guard states. |
+| `12 · Konga & Confluent` | [`Konga.tsx`](../../src/pages/Konga.tsx), [`Confluent.tsx`](../../src/pages/Confluent.tsx) | Aligned | Konga borderless `<li>` row-only hover, ghost top-bar controls & `<Pagination>` + Confluent `Metadata Only` note banner with mode and `Read-Only` badges | Header follows handoff 3.B.1 (X4): `role=note` banner, mode badge and `Read-Only` badge. Group state tone table is in a note, not a separate frame. |
+| `13 · OpenShift & Code Review` | [`Openshift.tsx`](../../src/pages/Openshift.tsx), [`CodeReview.tsx`](../../src/pages/CodeReview.tsx) | Aligned | OpenShift borderless `<li>` row-only hover, borderless Events segmented filters, `<Pagination>`, OpsPreviewDialog & CodeReview deep links | Frames added: 403 policy-denied preview, empty Environment (B12), pod exec denied. The embedded `OpsPreviewDialog` sample keeps `Policy: Allowed`; its Blocked branch is defence in depth (D15). |
+| `14 · Settings (Side Menu)` | [`src/pages/Settings.tsx`](../../src/pages/Settings.tsx), [`IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx) | Implemented | Vertical side menu matching Library + Checkmarx/Confluent/Schema Registry & MCP HTTP settings | None known. |
+| `16 · Work Board & Modals` | [`Board.tsx`](../../src/pages/Board.tsx), [`BoardRolesModal.tsx`](../../src/components/BoardRolesModal.tsx), [`BoardSettingsModals.tsx`](../../src/components/BoardSettingsModals.tsx) | Aligned | Light/Dark `--ui-danger-soft` banners, `<Checkbox size="sm">`, `≥11px` labels & concise inspector empty copy (`DES-TECH-04`) | Frames added: Allow All rejected for a CLI provider (warning before save, API error after, B9). Board keeps three permission modes; Chat keeps two. |
+
+**Status words.** *Aligned*: the frame matches the code, and the Known Deviations column lists only design-side notes. *Implemented*: the code ships the feature and the frame shows it, but at least one named deviation remains. Where this README and `handoff-specs-0.3.0.md` disagreed (X4 Confluent header, X5 MCP banner), the handoff spec is authoritative, as PR #17 (`4943c3a`) implemented it.
+
+**Frames added in this sync** (all drawn from the strings in `main` at `423abd5`): `04` lockfile pill states, restart preview x3. `05` composer clears on send, embedded side chat top bar, workspace tab button states. `11` DB connection form x2, Query Guard states. `13` policy denied (403), empty Environment, pod exec denied. `15` Conversations Project tab x2, permission menu, offline `ConnectionBanner`, `ConfirmDialog` danger and default. `16` Board roles with Allow All on a CLI provider x2. Edited in place: `15` permission popover (two options, no Allow All) and z-order so the popovers show, `08` MCP runner copy and result badges, `12` Confluent banner, lag text and empty Schema Registry link, `04` lockfile and revision text.
+
+### Permission modes (one table, X6)
+
+| Surface | Options | Notes |
+| :--- | :--- | :--- |
+| Chat composer (`ChatComposer.tsx`) | `Read only`, `Confirm source sharing` | Maps to `read-only` and `ask`. No Allow All. A restored `allow-all` is coerced to `read-only` (B10). CLI requests that try to bypass the sandbox are rejected. |
+| Board role (`BoardRolesModal.tsx`) | `Read-Only`, `Ask Approval`, `Allow All` | `Allow All` is valid for API providers. With a CLI provider it shows a warning, then the API rejects save and run (B9). |
+| API (`read-only` / `ask` / `allow-all`) | same three values | One helper, `settings::reject_cli_allow_all`, covers Chat, Board run and Board role save. |
+
+### Edge states by page (X7)
+
+| Page | States drawn |
+| :--- | :--- |
+| `13` | Policy denied 403 with receipt id; empty or unscoped Environment; pod exec denied |
+| `04` | Restart: preview ready, cluster changed (new preview), no cluster connected; lockfile pill: matched, version_mismatch, not_found, none |
+| `11` | Read-only by default; writes enabled on a non-production Environment; stored read-only guard |
+| `15` | Offline `ConnectionBanner`; `ConfirmDialog` danger and default |
+| `08`, `12` | MCP executing, truncated, 428/400 re-probe hint; Confluent partial error and empty Schema Registry |
+| Not drawn | Loading skeletons on pilot pages; error and retry on Investigate and Activity |
+
+### How these files were edited
+
+Both files were edited in FigCraft Desktop 0.19.0 through its loopback control channel (`--control`), then saved with the app's own save command. No script rewrote the archive. Saving normalised the file: the layer parent lists that `figcraft-cli info` reported as inconsistent (100 notes before) now report none, and the file is smaller. Renders: `figcraft-cli render <file> --page "<name>" out.png`.
 
 ---
 
