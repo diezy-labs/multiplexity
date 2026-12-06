@@ -12,6 +12,7 @@ import {
   type Check, type FileChange, type LineRange, type Page, type ProfileData, type Pull, type PullData,
   type PullRef, type ReviewActivity, type ReviewComment, type ReviewContext, type Reviewer, type ScmProvider,
 } from '@/lib/code-review/model';
+import { openExternalUrl } from '@/lib/ops-preview';
 import { useReviewPages, useReviewResource } from '@/lib/code-review/resources';
 import '@/styles/code-review.css';
 
@@ -229,9 +230,16 @@ function PullReview({ reference, fixture, provider, desktopOpen, tab, setTab }: 
           <button type="button" className="icon-action" aria-label="Reload PR" disabled={detail.loading} onClick={refreshReview}>
             <AppIcon name="reload" size={16} />
           </button>
-          {pull.remoteUrl && (desktopOpen
-            ? <button type="button" className="ui-button" disabled={opening} onClick={() => void openRemote()}>Open in {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <AppIcon name="arrow-up-right" size={14} /></button>
-            : <a className="ui-button" href={pull.remoteUrl} target="_blank" rel="noopener noreferrer">Open in {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <AppIcon name="arrow-up-right" size={14} /></a>)}
+          {pull.remoteUrl && (
+            <button
+              type="button"
+              className="ui-button"
+              disabled={opening}
+              onClick={() => void (desktopOpen ? openRemote() : openExternalUrl(pull.remoteUrl ?? ''))}
+            >
+              Open in {provider === 'ghes' ? 'GitHub' : 'Bitbucket'} <AppIcon name="arrow-up-right" size={14} />
+            </button>
+          )}
         </div>
       </div>
       <h2 className="review-title">{pull.title || 'Pull request #' + pull.number}</h2>

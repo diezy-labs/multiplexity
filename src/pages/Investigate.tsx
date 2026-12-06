@@ -64,7 +64,7 @@ interface CheckmarxFinding {
   packageName?: string;
   installedVersion?: string;
   fixedVersion?: string;
-  lockfileMatch?: string;
+  lockfileMatch?: LockfileMatch | null;
   lockfilePath?: string;
   file?: string;
   line?: number;
@@ -108,15 +108,24 @@ function severityTone(severity?: string): 'danger' | 'warning' | 'neutral' {
   return 'neutral';
 }
 
-function lockfileBadgeInfo(match?: string, lockfilePath?: string): { label: string; tone: 'success' | 'warning' | 'neutral' } {
-  const m = (match || '').toLowerCase();
-  if (m === 'matched') {
-    return { label: lockfilePath ? `Matched (${lockfilePath})` : 'Matched', tone: 'success' };
+/** Same enum as the API (`lockfileMatch`); null or absent means no local repo is linked. */
+export type LockfileMatch = 'matched' | 'version_mismatch' | 'not_found';
+
+export function lockfileBadgeInfo(
+  match?: LockfileMatch | null,
+  lockfilePath?: string | null,
+): { label: string; tone: 'success' | 'warning' | 'neutral'; icon: 'check-circle' | 'warning' | 'info' } {
+  const where = lockfilePath ? ` (${lockfilePath})` : '';
+  switch (match) {
+    case 'matched':
+      return { label: `Matched${where}`, tone: 'success', icon: 'check-circle' };
+    case 'version_mismatch':
+      return { label: `Version mismatch${where}`, tone: 'warning', icon: 'warning' };
+    case 'not_found':
+      return { label: `Not in lockfile${where}`, tone: 'warning', icon: 'warning' };
+    default:
+      return { label: 'No Local Repo Linked', tone: 'neutral', icon: 'info' };
   }
-  if (m === 'mismatch' || m === 'not_found') {
-    return { label: 'Mismatch', tone: 'warning' };
-  }
-  return { label: 'No Repo', tone: 'neutral' };
 }
 
 function buildCodeReviewLink(meta: Record<string, unknown>, sourceUrl: string, caseId: string): string {
@@ -234,7 +243,9 @@ export default function InvestigatePage() {
   const [jiraAc, setJiraAc] = useState('');
   const [jiraConnectorId, setJiraConnectorId] = useState('');
 
+  const [restartOpen, setRestartOpen] = useState(false);
   const [restartPreview, setRestartPreview] = useState<{
+    clusterId: string;
     cluster: string;
     namespace: string;
     workload: string;
@@ -243,6 +254,7 @@ export default function InvestigatePage() {
     isProd: boolean;
     policyAllowed: boolean;
     impact: string;
+    previewToken: string;
   } | null>(null);
 
   const loadList = useCallback(async () => {
@@ -672,27 +684,36 @@ export default function InvestigatePage() {
     }
   }
 
-  async function openRestartPreview() {
+  // The token is bound to the cluster, so changing the cluster asks the API for a new preview.
+  async function openRestartPreview(clusterId: string = restartClusterId) {
     if (!selectedCase) return;
+    setRestartOpen(true);
+    if (!clusterId) {
+      setRestartPreview(null);
+      return;
+    }
     setBusy(true);
     setStatusMessage('');
     try {
-      const activeCluster = clusters.find((c) => c.id === restartClusterId) ?? clusters[0];
+      const activeCluster = clusters.find((c) => c.id === clusterId);
       const res = await fetch(`/api/cases/${encodeURIComponent(selectedCase.id)}/restart/preview`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          clusterId,
           clusterLabel: activeCluster?.label || '',
           namespace: selectedCase.namespace_name || 'default',
           workload: selectedCase.workload_name || selectedCase.service_name || 'app',
-          environment: selectedCase.environment,
           kind: 'Deployment',
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Target denied.');
-      setRestartPreview(data.preview);
+      setRestartClusterId(clusterId);
+      setRestartPreview({ ...data.preview, previewToken: data.previewToken });
     } catch (err) {
+      setRestartPreview(null);
+      setRestartOpen(false);
       setStatusMessage(err instanceof Error ? err.message : 'Restart preview denied.');
     } finally {
       setBusy(false);
@@ -700,20 +721,19 @@ export default function InvestigatePage() {
   }
 
   async function executeRestart() {
-    if (!selectedCase || !restartPreview || !restartClusterId) return;
+    if (!selectedCase || !restartPreview) return;
     setBusy(true);
     try {
-      const activeCluster = clusters.find((c) => c.id === restartClusterId);
       const res = await fetch(`/api/cases/${encodeURIComponent(selectedCase.id)}/restart/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          clusterId: restartClusterId,
-          clusterLabel: activeCluster?.label || restartPreview.cluster,
+          clusterId: restartPreview.clusterId,
+          clusterLabel: restartPreview.cluster,
           namespace: restartPreview.namespace,
           workload: restartPreview.workload,
           kind: restartPreview.kind,
-          environment: restartPreview.environment,
+          previewToken: restartPreview.previewToken,
         }),
       });
       const data = await res.json();
@@ -721,6 +741,7 @@ export default function InvestigatePage() {
       const outcome = String(data.receipt?.status || 'recorded');
       setRestartOutcome(outcome);
       setRestartPreview(null);
+      setRestartOpen(false);
       setStatusMessage(`Receipt recorded (${outcome}).`);
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Restart failed.');
@@ -746,6 +767,11 @@ export default function InvestigatePage() {
     } catch {
       // Ignore storage quota errors
     }
+  }
+
+  function closeRestart() {
+    setRestartOpen(false);
+    setRestartPreview(null);
   }
 
   const restartBlocked = restartPreview ? restartPreview.isProd || !restartPreview.policyAllowed : false;
@@ -1005,8 +1031,8 @@ export default function InvestigatePage() {
                         />
                         <div className="flex flex-wrap items-center gap-2">
                           {hasMismatch && (
-                            <Badge tone="warning" iconName="warning">
-                              Revision mismatch ({itemCommit.slice(0, 8)} vs {selectedCase.revision.slice(0, 8)})
+                            <Badge tone="warning" iconName="warning" title="Revision mismatch">
+                              PR {itemCommit.slice(0, 7)} ≠ Case {selectedCase.revision.slice(0, 7)}
                             </Badge>
                           )}
                           <span className="text-[var(--ui-text-muted)]">{item.source_time}</span>
@@ -1058,7 +1084,7 @@ export default function InvestigatePage() {
                                       )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1.5">
-                                      <Badge tone={lockBadge.tone} dot>{lockBadge.label}</Badge>
+                                      <Badge tone={lockBadge.tone} iconName={lockBadge.icon}>{lockBadge.label}</Badge>
                                       {f.sarifMatchItemId && (
                                         <button
                                           type="button"
@@ -1290,9 +1316,10 @@ export default function InvestigatePage() {
         </Dialog>
       )}
 
-      {restartPreview && (
-        <Dialog title="Confirm Non-Production Restart" onClose={() => setRestartPreview(null)}>
+      {restartOpen && (
+        <Dialog title="Confirm Non-Production Restart" onClose={closeRestart}>
           <div className="space-y-3 text-xs">
+            {restartPreview && (
             <div className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] p-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-semibold"><AppIcon name="warning" size={14} /> Preview</span>
@@ -1308,10 +1335,11 @@ export default function InvestigatePage() {
               <div>{restartPreview.namespace} / {restartPreview.kind}/{restartPreview.workload}</div>
               <div className="opacity-90">{restartPreview.impact}</div>
             </div>
+            )}
             {clusters.length > 0 ? (
               <label className="block">
                 Target OpenShift Cluster
-                <Select value={restartClusterId} onChange={(e) => setRestartClusterId(e.target.value)} aria-label="Target OpenShift Cluster" className="mt-1">
+                <Select value={restartClusterId} onChange={(e) => void openRestartPreview(e.target.value)} disabled={busy} aria-label="Target OpenShift Cluster" className="mt-1">
                   {clusters.map((c) => (
                     <option key={c.id} value={c.id}>{c.label}</option>
                   ))}
@@ -1323,13 +1351,13 @@ export default function InvestigatePage() {
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setRestartPreview(null)}>Cancel</Button>
+              <Button type="button" onClick={closeRestart}>Cancel</Button>
               <Button
                 type="button"
                 variant="primary"
                 leadingIcon={<AppIcon name="branch" size={13} />}
                 onClick={() => void executeRestart()}
-                disabled={busy || !restartClusterId || restartBlocked}
+                disabled={busy || !restartPreview || restartBlocked}
               >
                 Execute &amp; Record Receipt
               </Button>

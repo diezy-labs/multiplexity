@@ -8,6 +8,10 @@ export interface ConnectionItem {
   port: number;
   username: string;
   status: ConnectionStatus;
+  /** Stored on the connection by the API; absent means read-only. */
+  readOnly?: boolean;
+  environment?: string;
+  sslMode?: string;
 }
 
 export interface StatusIndicator {

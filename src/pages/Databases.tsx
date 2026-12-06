@@ -22,7 +22,7 @@ import {
 import type { QueryHistoryEntry } from '@/components/db/QueryHistory';
 import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, PanelTabs } from '@/components/ui';
-import type { ConnectionFormData } from '@/components/db/ConnectionForm';
+import type { ConnectionFormData, ConnectionFormInitialData } from '@/components/db/ConnectionForm';
 
 const SQLEditor = lazy(() => import('@/components/db/SQLEditor'));
 
@@ -42,12 +42,27 @@ export default function DatabaseManagementPage() {
     [connections, activeConnectionId],
   );
   const [isLoadingConnections, setIsLoadingConnections] = useState(false);
+  const storedReadOnly = activeConnection?.readOnly ?? true;
 
   // Connection form state
   const [params] = useSearchParams();
   const connectFromLibrary = params.get('connect') === '1';
   const [showConnectionForm, setShowConnectionForm] = useState(connectFromLibrary);
   const [editConnectionId, setEditConnectionId] = useState<string | null>(null);
+  const editingConnection = useMemo(() => {
+    const c = connections.find((item) => item.id === editConnectionId);
+    return c
+      ? {
+          dbType: c.dbType as ConnectionFormInitialData['dbType'],
+          host: c.host,
+          port: c.port,
+          username: c.username,
+          sslMode: c.sslMode ?? '',
+          readOnly: c.readOnly ?? true,
+          environment: c.environment ?? '',
+        }
+      : undefined;
+  }, [connections, editConnectionId]);
 
   // Database tree state — grouped by connection ID
   const [connectionDatabases, setConnectionDatabases] = useState<Record<string, string[]>>({});
@@ -185,6 +200,9 @@ export default function DatabaseManagementPage() {
         port: c.port,
         username: c.username,
         status: c.status || 'disconnected',
+        readOnly: c.readOnly ?? true,
+        environment: c.environment ?? '',
+        sslMode: c.sslMode ?? '',
       }));
       setConnections(loadedConnections);
       // Fetch actual statuses for all connections after loading the list
@@ -304,6 +322,8 @@ export default function DatabaseManagementPage() {
         port: data.port,
         username: data.username,
         sslMode: data.sslMode ?? '',
+        readOnly: data.readOnly ?? true,
+        environment: data.environment ?? '',
       };
       // Only include password if provided (edit mode allows blank to keep current)
       if (data.password) {
@@ -485,7 +505,7 @@ export default function DatabaseManagementPage() {
       const res = await fetch(`/api/databases/${connId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql, database: dbName }),
+        body: JSON.stringify({ sql, database: dbName, readOnly: true }),
       });
 
       if (!res.ok) {
@@ -530,7 +550,7 @@ export default function DatabaseManagementPage() {
       const res = await fetch(`/api/databases/${connId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql, database: dbName }),
+        body: JSON.stringify({ sql, database: dbName, readOnly: true }),
       });
 
       if (!res.ok) {
@@ -578,7 +598,7 @@ export default function DatabaseManagementPage() {
       const res = await fetch(`/api/databases/${connId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql, database: dbName }),
+        body: JSON.stringify({ sql, database: dbName, readOnly: true }),
       });
 
       if (!res.ok) {
@@ -680,7 +700,7 @@ export default function DatabaseManagementPage() {
       const res = await fetch(`/api/databases/${activeConnectionId}/query`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: queryToRun, readOnly }),
+        body: JSON.stringify({ sql: queryToRun, readOnly: readOnly || storedReadOnly }),
       });
 
       if (!res.ok) {
@@ -703,7 +723,7 @@ export default function DatabaseManagementPage() {
       // Auto-refresh history after each execution
       fetchHistory();
     }
-  }, [activeConnectionId, fetchHistory, queryTabCounter, readOnly]);
+  }, [activeConnectionId, fetchHistory, queryTabCounter, readOnly, storedReadOnly]);
 
   const handleRunQuery = useCallback(async (selectedText?: string) => {
     // If selectedText is empty string, it means nothing was selected — show warning
@@ -917,12 +937,17 @@ export default function DatabaseManagementPage() {
               <input
                 type="checkbox"
                 className="ui-checkbox ui-checkbox-sm"
-                checked={readOnly}
+                checked={readOnly || storedReadOnly}
+                disabled={storedReadOnly}
                 onChange={(e) => setReadOnly(e.target.checked)}
               />
               <span className="font-medium">Read-Only Query Guard</span>
               <span className="text-[var(--ui-text-muted)]">
-                {readOnly ? '(Writes & DDL blocked at DB session)' : '(Writes enabled)'}
+                {storedReadOnly
+                  ? '(Connection is read-only; edit it to allow writes on a non-production environment)'
+                  : readOnly
+                    ? '(Writes & DDL blocked at DB session)'
+                    : '(Writes enabled, recorded in Activity)'}
               </span>
             </label>
           </div>
@@ -1005,6 +1030,7 @@ export default function DatabaseManagementPage() {
               </button>
             </div>
             <ConnectionForm
+              initialData={editingConnection}
               onSubmit={handleConnectionFormSubmit}
               onCancel={handleConnectionFormCancel}
             />

@@ -455,7 +455,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     expect(await screen.findByText(/lodash@4\.17\.20/i)).toBeTruthy();
     expect(screen.getByText('4.17.21')).toBeTruthy();
     expect(screen.getByText('Matched (package-lock.json)')).toBeTruthy();
-    expect(screen.getByText(/Revision mismatch \(def5678 vs abc1234\)/i)).toBeTruthy();
+    expect(screen.getByText('PR def5678 ≠ Case abc1234')).toBeTruthy();
 
     const codeReviewLink = screen.getByRole('link', { name: 'Open in Code Review' });
     expect(codeReviewLink.getAttribute('href')).toContain('/code-review');

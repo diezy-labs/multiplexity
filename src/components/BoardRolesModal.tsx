@@ -13,6 +13,13 @@ interface Props {
   onUpdated: () => Promise<void>;
 }
 
+const CLI_ALLOW_ALL_MESSAGE =
+  'CLI providers cannot run with Allow All (sandbox bypass). Set the permission to Read-Only or Ask Approval; runs fail until you do.';
+
+function isCliAllowAll(provider: ProviderId, permission: Permission): boolean {
+  return PROVIDERS.some(p => p.id === provider && p.mode === 'cli') && permission === 'allow-all';
+}
+
 export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }: Props) {
   const [tab, setTab] = useState<'roles' | 'profiles'>('roles');
   const [creatingNew, setCreatingNew] = useState(roles.length === 0);
@@ -149,6 +156,12 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
           ]}
         />
 
+        {tab === 'roles' && isCliAllowAll(roleProvider, rolePerm) && !error && (
+          <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] px-3 py-2 text-xs">
+            {CLI_ALLOW_ALL_MESSAGE}
+          </div>
+        )}
+
         {error && (
           <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] px-3 py-2 text-xs text-[var(--ui-danger-fg)]">
             {error}
@@ -173,6 +186,9 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                   <div className="mt-0.5 truncate text-[11px] text-[var(--ui-text-muted)]">
                     {role.provider} {role.modelOverride ? `· ${role.modelOverride}` : ''}
                   </div>
+                  {isCliAllowAll(role.provider, role.permission) && (
+                    <div className="mt-0.5 text-[11px] text-[var(--ui-warning-fg)]">Fails: Allow All on a CLI provider</div>
+                  )}
                 </button>
               ))}
               <Button

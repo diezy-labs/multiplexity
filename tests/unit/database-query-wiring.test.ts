@@ -24,7 +24,7 @@ describe('DatabaseManagementPage - Query execution wiring (task 13.2)', () => {
     it('should POST to /api/databases/[id]/query with SQL body', () => {
       expect(pageContent).toContain('`/api/databases/${activeConnectionId}/query`');
       expect(pageContent).toContain("method: 'POST'");
-      expect(pageContent).toContain('body: JSON.stringify({ sql: queryToRun, readOnly })');
+      expect(pageContent).toContain('body: JSON.stringify({ sql: queryToRun, readOnly: readOnly || storedReadOnly })');
     });
 
     it('should not execute if SQL is empty', () => {
