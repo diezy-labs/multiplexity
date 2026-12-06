@@ -557,7 +557,7 @@ export default function ServicesModal({
     action: 'restart' | 'stop' | 'start';
     preview: OpsPreviewResponse['preview'];
   } | null>(null);
-  const [actionMessage, setActionMessage] = useState<{ text: string; success: boolean } | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ text: string; success: boolean; uncertain?: boolean } | null>(null);
 
   const openServiceActionPreview = async (serviceName: string, action: 'restart' | 'stop' | 'start') => {
     setActionMessage(null);
@@ -633,7 +633,13 @@ export default function ServicesModal({
         setActionMessage({ text: `Successfully ran ${action} on ${serviceName} (${status})`, success: true });
         setTimeout(() => fetchServices(), 1500);
       } else {
-        setActionMessage({ text: res.receipt?.summary || `Failed to ${action} service`, success: false });
+        // timeout/unknown mean the target state is not confirmed, so warn instead of claiming failure.
+        const uncertain = status === 'timeout' || status === 'unknown';
+        setActionMessage({
+          text: res.receipt?.summary || (uncertain ? `Could not confirm ${action} on ${serviceName}; check the service state` : `Failed to ${action} service`),
+          success: false,
+          uncertain,
+        });
       }
     } catch (err: unknown) {
       setActionMessage({ text: err instanceof Error ? err.message : 'System error occurred', success: false });
@@ -734,7 +740,9 @@ export default function ServicesModal({
             className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
               actionMessage.success
                 ? 'bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] border-[color-mix(in_srgb,var(--ui-success)_35%,transparent)]'
-                : 'bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)]'
+                : actionMessage.uncertain
+                  ? 'bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] border-[color-mix(in_srgb,var(--ui-warning)_35%,transparent)]'
+                  : 'bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)]'
             }`}
           >
             <span>{actionMessage.text}</span>

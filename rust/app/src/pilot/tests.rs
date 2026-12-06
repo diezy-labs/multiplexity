@@ -344,6 +344,7 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
         .await?;
         assert_eq!(st, StatusCode::OK);
         assert_eq!(res["receipt"]["status"], expected_status);
+        assert_eq!(res["success"], json!(expected_status == "success"));
         assert_eq!(res["receipt"]["cluster_label"], "staging-ocp", "label comes from storage");
         assert_eq!(res["receipt"]["environment"], "staging");
         assert_eq!(res["receipt"]["namespace_name"], "orders-stg");
@@ -356,6 +357,17 @@ async fn ticket7_and_12_restart_policy_and_activity_isolation() -> Result<(), Ap
 
     let (_, bob_act) = call(&router, &bob, Method::GET, "/api/activity", None).await?;
     assert_eq!(bob_act["receipts"].as_array().map(|a| a.len()), Some(0));
+
+    // ?id returns exactly the caller's receipt; another account or unknown id gets nothing.
+    let rid = act["receipts"][0]["id"].as_str().unwrap_or_default().to_owned();
+    assert!(!rid.is_empty());
+    let (_, one) = call(&router, &alice, Method::GET, &format!("/api/activity?id={rid}"), None).await?;
+    assert_eq!(one["receipts"].as_array().map(|a| a.len()), Some(1));
+    assert_eq!(one["receipts"][0]["id"], json!(rid));
+    let (_, other) = call(&router, &bob, Method::GET, &format!("/api/activity?id={rid}"), None).await?;
+    assert_eq!(other["receipts"].as_array().map(|a| a.len()), Some(0));
+    let (_, none) = call(&router, &alice, Method::GET, "/api/activity?id=missing", None).await?;
+    assert_eq!(none["receipts"].as_array().map(|a| a.len()), Some(0));
 
     // A denied restart stores client-sent fields capped, so Activity cannot be flooded with long values.
     state.db.execute("UPDATE openshift_clusters SET environment='prod' WHERE id='ocp-1'", &[])?;

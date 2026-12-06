@@ -33,8 +33,10 @@ export {
   Snackbar,
   SnackbarProvider,
   useSnackbar,
+  type SnackbarEvictInfo,
   type SnackbarItem,
   type SnackbarOptions,
+  type SnackbarProviderProps,
   type SnackbarTone,
 } from './Snackbar';
 export { Switch, type SwitchProps } from './Switch';

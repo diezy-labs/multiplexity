@@ -114,8 +114,9 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     );
     fireEvent.change(screen.getByLabelText('Argument service'), { target: { value: 'checkout' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Execute/i }));
-    expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('alert').textContent).toContain('428 Precondition Required');
+    // The snackbar provider keeps its own empty role=alert live region, so match by content.
+    const alert428 = await screen.findByText(/428 Precondition Required/);
+    expect(alert428.closest('[role="alert"]')).toBeTruthy();
 
     callStatus = 200;
     fireEvent.click(screen.getByRole('button', { name: /Confirm & Execute/i }));
@@ -531,6 +532,6 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
 
     await waitFor(() => expect(putBody).not.toBeNull());
     expect(putBody!.allowedRepoRoots).toEqual(['C:\\repos', 'D:\\worktrees']);
-    expect((await screen.findByRole('alert')).textContent).toContain('Invalid repo root path');
+    expect((await screen.findByText(/Invalid repo root path/)).closest('[role="alert"]')).toBeTruthy();
   });
 });

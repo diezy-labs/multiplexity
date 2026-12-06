@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { McpIconName } from '@/lib/icons/mcp-icons';
 import { AppIcon } from './AppIcon';
 import { IconButton } from './IconButton';
@@ -9,18 +9,45 @@ export interface SnackbarOptions {
   message: string;
   tone?: SnackbarTone;
   icon?: McpIconName;
+  /** 0 = stays until dismissed. */
   durationMs?: number;
   action?: { label: string; onClick: () => void };
+  /** Lets a consumer match a toast to an Operation Receipt. */
+  receiptId?: string;
+  /** true ignores durationMs. Defaults to true for tone 'danger' or when an action is set. */
+  persistent?: boolean;
 }
 
 export interface SnackbarItem extends SnackbarOptions {
   id: number;
 }
 
+export interface SnackbarEvictInfo {
+  id: number;
+  message: string;
+  tone: SnackbarTone;
+  receiptId?: string;
+  reason: 'overflow' | 'timeout' | 'dismiss';
+}
+
+export interface SnackbarProviderProps {
+  children: ReactNode;
+  /** Most toasts shown at once; older ones are evicted. */
+  maxVisible?: number;
+  defaultDurationMs?: number;
+  /** Called for 'overflow' and 'timeout' evictions only, not for user dismissals. */
+  onEvict?: (info: SnackbarEvictInfo) => void;
+}
+
 interface SnackbarContextValue {
   notify: (options: SnackbarOptions) => number;
   dismiss: (id: number) => void;
+  /** Toasts evicted by overflow since the stack was last empty. */
+  overflowCount: number;
 }
+
+const DEFAULT_MAX_VISIBLE = 3;
+const DEFAULT_DURATION_MS = 4500;
 
 const DEFAULT_ICON: Record<SnackbarTone, McpIconName> = {
   neutral: 'info',
@@ -33,35 +60,40 @@ const DEFAULT_ICON: Record<SnackbarTone, McpIconName> = {
 const SnackbarContext = createContext<SnackbarContextValue>({
   notify: () => 0,
   dismiss: () => {},
+  overflowCount: 0,
 });
+
+function isPersistent(item: SnackbarOptions): boolean {
+  return item.persistent ?? (item.tone === 'danger' || !!item.action);
+}
 
 /** Global hook to emit non-blocking snackbars from any client page or panel. */
 export function useSnackbar() {
   return useContext(SnackbarContext);
 }
 
-/** Single accessible snackbar toast capsule matching FigCraft Page 11 spec. */
+/** Visual snackbar toast capsule. Screen readers hear it through the provider's persistent live regions. */
 export function Snackbar({
   item,
   onDismiss,
+  defaultDurationMs = DEFAULT_DURATION_MS,
 }: {
   item: SnackbarItem;
-  onDismiss: (id: number) => void;
+  onDismiss: (id: number, reason: SnackbarEvictInfo['reason']) => void;
+  defaultDurationMs?: number;
 }) {
   const tone = item.tone ?? 'neutral';
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
-    const duration = item.durationMs ?? 4500;
-    if (duration <= 0 || paused) return;
-    const timer = window.setTimeout(() => onDismiss(item.id), duration);
+    const duration = item.durationMs ?? defaultDurationMs;
+    if (isPersistent(item) || duration <= 0 || paused) return;
+    const timer = window.setTimeout(() => onDismiss(item.id, 'timeout'), duration);
     return () => window.clearTimeout(timer);
-  }, [item.id, item.durationMs, paused, onDismiss]);
+  }, [item, defaultDurationMs, paused, onDismiss]);
 
   return (
     <div
-      role={tone === 'danger' ? 'alert' : 'status'}
-      aria-live={tone === 'danger' ? 'assertive' : 'polite'}
       data-tone={tone}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
@@ -79,7 +111,7 @@ export function Snackbar({
           className="ui-snackbar-action"
           onClick={() => {
             item.action?.onClick();
-            onDismiss(item.id);
+            onDismiss(item.id, 'dismiss');
           }}
         >
           {item.action.label}
@@ -90,7 +122,7 @@ export function Snackbar({
         size="sm"
         variant="ghost"
         ariaLabel="Dismiss notification"
-        onClick={() => onDismiss(item.id)}
+        onClick={() => onDismiss(item.id, 'dismiss')}
       />
     </div>
   );
@@ -99,26 +131,71 @@ export function Snackbar({
 let nextToastId = 1;
 
 /** Root provider mounting a persistent bottom-right snackbar notification region. */
-export function SnackbarProvider({ children }: { children: ReactNode }) {
+export function SnackbarProvider({
+  children,
+  maxVisible = DEFAULT_MAX_VISIBLE,
+  defaultDurationMs = DEFAULT_DURATION_MS,
+  onEvict,
+}: SnackbarProviderProps) {
   const [items, setItems] = useState<SnackbarItem[]>([]);
+  const [overflowCount, setOverflowCount] = useState(0);
+  const [announce, setAnnounce] = useState<{ id: number; text: string; alert: boolean } | null>(null);
+  const itemsRef = useRef<SnackbarItem[]>([]);
+  const onEvictRef = useRef(onEvict);
+  useEffect(() => {
+    onEvictRef.current = onEvict;
+  }, [onEvict]);
 
-  const dismiss = useCallback((id: number) => {
-    setItems((prev) => prev.filter((item) => item.id !== id));
+  const commit = useCallback((next: SnackbarItem[]) => {
+    itemsRef.current = next;
+    setItems(next);
+    if (next.length === 0) setOverflowCount(0);
   }, []);
 
-  const notify = useCallback((options: SnackbarOptions) => {
-    const id = nextToastId++;
-    setItems((prev) => [...prev.slice(-2), { ...options, id }]);
-    return id;
-  }, []);
+  const remove = useCallback(
+    (id: number, reason: SnackbarEvictInfo['reason']) => {
+      const gone = itemsRef.current.find((item) => item.id === id);
+      if (!gone) return;
+      commit(itemsRef.current.filter((item) => item.id !== id));
+      setAnnounce((prev) => (prev?.id === id ? null : prev));
+      if (reason !== 'dismiss') {
+        onEvictRef.current?.({ id, message: gone.message, tone: gone.tone ?? 'neutral', receiptId: gone.receiptId, reason });
+      }
+    },
+    [commit],
+  );
+
+  const dismiss = useCallback((id: number) => remove(id, 'dismiss'), [remove]);
+
+  const notify = useCallback(
+    (options: SnackbarOptions) => {
+      const id = nextToastId++;
+      const limit = Math.max(1, maxVisible);
+      const all = [...itemsRef.current, { ...options, id }];
+      const evicted = all.slice(0, Math.max(0, all.length - limit));
+      commit(all.slice(evicted.length));
+      if (evicted.length) setOverflowCount((n) => n + evicted.length);
+      for (const gone of evicted) {
+        onEvictRef.current?.({ id: gone.id, message: gone.message, tone: gone.tone ?? 'neutral', receiptId: gone.receiptId, reason: 'overflow' });
+      }
+      setAnnounce({ id, text: options.message, alert: options.tone === 'danger' });
+      return id;
+    },
+    [commit, maxVisible],
+  );
+
+  const value = useMemo(() => ({ notify, dismiss, overflowCount }), [notify, dismiss, overflowCount]);
 
   return (
-    <SnackbarContext.Provider value={{ notify, dismiss }}>
+    <SnackbarContext.Provider value={value}>
       {children}
       <div role="region" aria-label="Notifications" className="ui-snackbar-region">
+        <div role="status" className="ui-snackbar-live">{announce && !announce.alert ? announce.text : ''}</div>
+        <div role="alert" className="ui-snackbar-live">{announce?.alert ? announce.text : ''}</div>
         {items.map((item) => (
-          <Snackbar key={item.id} item={item} onDismiss={dismiss} />
+          <Snackbar key={item.id} item={item} onDismiss={remove} defaultDurationMs={defaultDurationMs} />
         ))}
+        {overflowCount > 0 && <span className="ui-snackbar-more">+{overflowCount}</span>}
       </div>
     </SnackbarContext.Provider>
   );

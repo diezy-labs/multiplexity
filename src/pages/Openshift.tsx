@@ -1,5 +1,5 @@
 'use client';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { PageActions } from '@/components/PageHeader';
 import Select from '@/components/Select';
@@ -133,6 +133,7 @@ function podBadge(pod: PodItem): { label: string; tone: BadgeTone } {
 
 export default function OpenshiftPage() {
   const { notify } = useSnackbar();
+  const navigate = useNavigate();
   const [clusters, setClusters] = useState<ClusterSummary[]>([]);
   const [activeClusterId, setActiveClusterId] = useState<string>('');
   const [editingClusterId, setEditingClusterId] = useState<string | undefined>(undefined);
@@ -429,16 +430,24 @@ export default function OpenshiftPage() {
       const res = await executeOpsAction<ResourceItem>(req, opsPreview.preview.previewToken);
       const status = res.receipt?.status || 'recorded';
       if (!res.success) {
-        throw new Error(res.receipt?.summary || `OpenShift action ended with status: ${status}`);
+        const failure = res.receipt?.summary || `OpenShift action ended with status: ${status}`;
+        const receiptId = res.receipt?.id;
+        notify({
+          message: failure,
+          tone: 'danger',
+          receiptId,
+          action: receiptId ? { label: 'View', onClick: () => navigate(`/activity?id=${encodeURIComponent(receiptId)}`) } : undefined,
+        });
+        throw new Error(failure);
       }
       setOpsPreview(null);
       if (req.opType === 'ocp_configmap') {
         if (res.result) setDetailItem(res.result);
         setCmDeletedKeys([]);
-        notify({ message: `ConfigMap saved (${status})`, tone: 'success' });
+        notify({ message: 'ConfigMap saved', tone: 'success' });
         await loadResources(project, 'configmaps', activeClusterId);
       } else {
-        notify({ message: `Rollout restart sent for ${req.target} (${status})`, tone: 'success' });
+        notify({ message: `Rollout restart sent for ${req.target}`, tone: 'success' });
         await loadResources(project, 'deployments', activeClusterId);
       }
     } catch (err) {

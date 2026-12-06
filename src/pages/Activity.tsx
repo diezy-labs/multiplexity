@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, EmptyState, Skeleton, type BadgeTone, type McpIconName } from '@/components/ui';
 
@@ -34,6 +34,9 @@ export default function ActivityPage() {
   const [targetFilter, setTargetFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [loading, setLoading] = useState(true);
+  const [params] = useSearchParams();
+  const linkedId = params.get('id') || '';
+  const [linkedMissing, setLinkedMissing] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,6 +58,30 @@ export default function ActivityPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Deep link /activity?id=: select from the list, else fetch the one receipt.
+  useEffect(() => {
+    if (!linkedId || loading) return;
+    const inList = receipts.find((r) => r.id === linkedId);
+    if (inList) {
+      setLinkedMissing(false);
+      setSelected(inList);
+      document.getElementById(`receipt-${linkedId}`)?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    const abort = new AbortController();
+    void fetch(`/api/activity?id=${encodeURIComponent(linkedId)}`, { signal: abort.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const found = (data?.receipts as OperationReceipt[] | undefined)?.[0];
+        setLinkedMissing(!found);
+        if (found) setSelected(found);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setLinkedMissing(true);
+      });
+    return () => abort.abort();
+  }, [linkedId, loading, receipts]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
@@ -107,7 +134,7 @@ export default function ActivityPage() {
               {receipts.map((r) => {
                 const meta = STATUS_META[r.status] || STATUS_META.unknown;
                 return (
-                  <li key={r.id}>
+                  <li key={r.id} id={`receipt-${r.id}`}>
                     <button
                       type="button"
                       data-selected={selected?.id === r.id ? 'true' : undefined}
@@ -140,7 +167,9 @@ export default function ActivityPage() {
         <Card as="aside" className="p-4 text-xs space-y-2">
           <h3 className="text-sm font-semibold">Receipt Details</h3>
           {!selected ? (
-            <p className="text-[var(--ui-text-muted)]">Select a receipt to view sanitized details.</p>
+            <p className="text-[var(--ui-text-muted)]">
+              {linkedId && linkedMissing ? 'Receipt not found.' : 'Select a receipt to view sanitized details.'}
+            </p>
           ) : (
             <>
               <div><strong>Status:</strong> {STATUS_META[selected.status]?.label || selected.status}</div>
