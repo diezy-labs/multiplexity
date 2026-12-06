@@ -1048,3 +1048,121 @@ done
     assert_eq!(msgs[1]["content"], "All pods in brimo namespace are Ready.");
     assert!(msgs[1].get("nativeSession").is_none());
 }
+
+#[cfg(unix)]
+async fn run_fake_agy(
+    body: &str,
+    timeout_probe: bool,
+) -> (Result<String, AppError>, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().expect("temporary fixture").keep();
+    let script = directory.join("agy");
+    let program = format!(
+        "#!/bin/sh\ncase \"$1\" in --help) echo 'Usage: --settings'; exit 0;; esac\ncat >/dev/null\n{body}\n"
+    );
+    std::fs::write(&script, program).expect("fake agy");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let connection = settings::Connection {
+        provider: "antigravity".into(),
+        model: String::new(),
+        key: String::new(),
+        cli_path: String::new(),
+        endpoint: String::new(),
+        saved: true,
+        profile: Default::default(),
+    };
+    let executable = if timeout_probe {
+        directory.join("missing-agy")
+    } else {
+        script
+    };
+    let result = cli::complete_in_dir(
+        &directory,
+        &connection,
+        &executable,
+        "",
+        "default",
+        "read-only",
+        "hi",
+        &[],
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+    (result, directory)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_errors_name_the_real_cause() {
+    let ok =
+        r#"printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"pong"}}'"#;
+    let (result, dir) = run_fake_agy(ok, false).await;
+    assert_eq!(result.expect("answer"), "pong");
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (result, dir) = run_fake_agy("exit 0", true).await;
+    let message = result.expect_err("not started").message;
+    assert!(message.contains("could not be started") && message.contains("missing-agy"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (result, dir) = run_fake_agy("echo 'warning: x' >&2\nexit 0", false).await;
+    let message = result.expect_err("empty").message;
+    assert!(message.contains("code 0") && message.contains("warning: x"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (result, dir) = run_fake_agy(
+        "echo 'auth failed token=abc123secret, please log in' >&2\nexit 1",
+        false,
+    )
+    .await;
+    let message = result.expect_err("login").message;
+    assert!(message.contains("needs login") && !message.contains("abc123secret"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let (result, dir) = run_fake_agy("echo 'segfault' >&2\nexit 3", false).await;
+    let message = result.expect_err("exit").message;
+    assert!(message.contains("code 3") && message.contains("segfault"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let denied = r#"echo '{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"write_file"}]}}'"#;
+    let (result, dir) = run_fake_agy(denied, false).await;
+    assert!(result.expect_err("policy").message.contains("write_file"));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let failed = r#"echo '{"event":"result","result":{"status":"ERROR","error":"invalid model selection"}}'
+exit 1"#;
+    let (result, dir) = run_fake_agy(failed, false).await;
+    assert!(
+        result
+            .expect_err("model")
+            .message
+            .contains("invalid model selection")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn cli_stream_timeout_is_reported_as_such() {
+    let directory = tempfile::tempdir().expect("temporary fixture");
+    let result = process::run(
+        &PathBuf::from("sleep"),
+        &["5".to_owned()],
+        directory.path(),
+        "",
+        None,
+        &CancellationToken::new(),
+        None,
+        "antigravity",
+        Duration::from_millis(200),
+        false,
+    )
+    .await;
+    assert!(
+        result
+            .expect_err("timeout")
+            .message
+            .contains("stream timeout")
+    );
+}

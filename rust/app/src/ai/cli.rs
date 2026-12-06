@@ -53,6 +53,13 @@ pub async fn complete(
     .await
 }
 
+const AGY_READ_TOOLS: [&str; 5] = [
+    "read_file",
+    "view_file",
+    "list_dir",
+    "grep_search",
+    "find_by_name",
+];
 const KIRO_READ_TOOLS: [&str; 3] = ["fs_read", "grep", "glob"];
 
 // Read-only and ask modes keep read tools; only allow-all may write.
@@ -212,7 +219,12 @@ pub(crate) async fn complete_in_dir(
                 .await
                 .map_err(|_| AppError::internal("CLI workspace is unavailable."))?;
             let file = directory.join(format!("agy-policy-{}.json", uuid::Uuid::new_v4()));
-            let mut policy = json!({"toolPermission":if allow {"always-proceed"} else {"strict"}});
+            // "strict" ignores allow rules and auto-denies reads; request-review plus read-only allow rules keeps writes and commands denied.
+            let mut policy = if allow {
+                json!({"toolPermission":"always-proceed"})
+            } else {
+                json!({"toolPermission":"request-review","permissions":{"allow":AGY_READ_TOOLS}})
+            };
             if !connection.key.is_empty() {
                 policy["modelProvider"] = json!("gemini");
             }
@@ -266,7 +278,7 @@ pub(crate) async fn complete_in_dir(
         json!({"type":"status","stage":if provider=="kiro" {"buffered"} else {"thinking"}}),
     )
     .await;
-    let output = process::run(
+    let finished = process::run_full(
         executable,
         &args,
         &cwd,
@@ -276,9 +288,10 @@ pub(crate) async fn complete_in_dir(
         observer,
         provider,
         Duration::from_secs(120),
-        false,
     )
     .await?;
+    finished.check(provider)?;
+    let output = finished.stdout.clone();
     match provider {
         "codex" => {
             let messages: Vec<String> = output
@@ -297,23 +310,7 @@ pub(crate) async fn complete_in_dir(
             }
             Ok(messages.join("\n\n"))
         }
-        "antigravity" => {
-            let answer = output
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|v| {
-                    text(v, "event") == "result" && text(&v["result"], "status") == "SUCCESS"
-                })
-                .map(|v| text(&v["result"], "response").to_owned())
-                .next_back()
-                .unwrap_or_default();
-            if answer.is_empty() {
-                return Err(AppError::bad_request(
-                    "Antigravity returned no output. Check CLI login and policy.",
-                ));
-            }
-            Ok(answer)
-        }
+        "antigravity" => antigravity_answer(&finished),
         _ => {
             let expression = regex::Regex::new("\u{1b}\\[[0-9;]*m")
                 .map_err(|_| AppError::internal("Output sanitizer failed."))?;
@@ -324,6 +321,49 @@ pub(crate) async fn complete_in_dir(
             Ok(answer)
         }
     }
+}
+
+/// Read the final `result` event; explain empty answers instead of a generic message.
+fn antigravity_answer(finished: &process::Finished) -> Result<String, AppError> {
+    let result = finished
+        .stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| text(v, "event") == "result")
+        .map(|v| v["result"].clone())
+        .next_back();
+    if let Some(result) = &result {
+        let answer = text(result, "response");
+        if text(result, "status") == "SUCCESS" && !answer.is_empty() {
+            return Ok(answer.to_owned());
+        }
+        let denied: Vec<&str> = result["denied_actions"]
+            .as_array()
+            .map(|list| list.iter().map(|d| text(d, "action")).collect())
+            .unwrap_or_default();
+        if !denied.is_empty() {
+            return Err(AppError::bad_request(format!(
+                "Antigravity was blocked by the read-only policy (denied: {}). Use allow-all permission to let it act.",
+                denied.join(", ")
+            )));
+        }
+        let error = text(result, "error");
+        if !error.is_empty() {
+            return Err(AppError::bad_request(process::describe_failure(
+                "antigravity",
+                finished.code,
+                &finished.stdout,
+                &finished.stderr,
+            )));
+        }
+    }
+    Err(AppError::bad_request(format!(
+        "Antigravity exited with code {} and no answer.{}",
+        finished
+            .code
+            .map_or("unknown".to_owned(), |c| c.to_string()),
+        process::stderr_detail(&finished.stderr)
+    )))
 }
 
 #[cfg(test)]

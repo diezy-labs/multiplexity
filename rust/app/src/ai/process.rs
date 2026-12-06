@@ -89,6 +89,128 @@ pub async fn stop_process(child: &mut tokio::process::Child) {
     let _ = child.wait().await;
 }
 
+/// Raw result of a finished CLI process; callers decide how to treat the exit code.
+pub struct Finished {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: Option<i32>,
+}
+
+impl Finished {
+    /// Turn a non-zero exit into a specific, redacted error.
+    pub fn check(&self, provider: &str) -> Result<(), AppError> {
+        if self.code == Some(0) {
+            return Ok(());
+        }
+        Err(AppError::bad_request(describe_failure(
+            provider,
+            self.code,
+            &self.stdout,
+            &self.stderr,
+        )))
+    }
+}
+
+fn label(provider: &str) -> &'static str {
+    match provider {
+        "antigravity" => "Antigravity",
+        "codex" => "Codex",
+        "kiro" => "Kiro",
+        _ => "CLI",
+    }
+}
+
+/// Mask token-like values so stderr can be shown to the user.
+pub fn redact(input: &str) -> String {
+    const PATTERNS: [&str; 3] = [
+        r"(?i)(bearer|basic)\s+[A-Za-z0-9._~+/=-]+",
+        r"(?i)(api[_-]?key|token|secret|password|authorization)(\s*[=:]\s*|\s+)[^\s,;]+",
+        r"\b(AIza|sk-|ghp_|ya29\.|xox[bp]-)[A-Za-z0-9._-]+",
+    ];
+    let mut text = input.to_owned();
+    for pattern in PATTERNS {
+        if let Ok(expression) = regex::Regex::new(pattern) {
+            text = expression.replace_all(&text, "[redacted]").into_owned();
+        }
+    }
+    text
+}
+
+/// Empty string or a newline-prefixed redacted stderr tail for appending to a message.
+pub fn stderr_detail(stderr: &str) -> String {
+    let tail = stderr_tail(stderr);
+    if tail.is_empty() {
+        tail
+    } else {
+        format!("\n{tail}")
+    }
+}
+
+fn stderr_tail(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+    let tail: String = redact(&tail).chars().take(2000).collect();
+    tail
+}
+
+/// Error text carried by the last Antigravity `result` event, if any.
+fn result_error(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|v| text(v, "event") == "result")
+        .map(|v| text(&v["result"], "error").to_owned())
+        .rfind(|e| !e.is_empty())
+}
+
+/// Classify a failed run as login-required, policy-denied or a plain exit failure.
+pub fn describe_failure(provider: &str, code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    let name = label(provider);
+    let detail = result_error(stdout)
+        .map(|e| stderr_tail(&e))
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| stderr_tail(stderr));
+    let lower = detail.to_lowercase();
+    let cause = if [
+        "log in",
+        "login",
+        "sign in",
+        "sign-in",
+        "unauthenticated",
+        "unauthorized",
+        "not authenticated",
+        "expired",
+        "401",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        format!("{name} needs login. Sign in with the official CLI, then retry.")
+    } else if [
+        "permission",
+        "denied",
+        "policy",
+        "blocked",
+        "forbidden",
+        "403",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    {
+        format!("{name} was blocked by a policy or permission.")
+    } else {
+        format!(
+            "{name} exited with code {} and no answer.",
+            code.map_or("unknown".to_owned(), |c| c.to_string())
+        )
+    };
+    if detail.is_empty() {
+        cause
+    } else {
+        format!("{cause}\n{detail}")
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Keep process policy, cancellation and observer explicit at the adapter boundary"
@@ -105,6 +227,32 @@ pub async fn run(
     timeout: Duration,
     capture_help: bool,
 ) -> Result<String, AppError> {
+    let done = run_full(
+        executable, args, cwd, input, credential, cancel, observer, provider, timeout,
+    )
+    .await?;
+    if capture_help {
+        return Ok(done.stdout + &done.stderr);
+    }
+    done.check(provider)?;
+    Ok(done.stdout)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep process policy, cancellation and observer explicit at the adapter boundary"
+)]
+pub async fn run_full(
+    executable: &Path,
+    args: &[String],
+    cwd: &Path,
+    input: &str,
+    credential: Option<(&str, &str)>,
+    cancel: &CancellationToken,
+    observer: Option<Observer>,
+    provider: &str,
+    timeout: Duration,
+) -> Result<Finished, AppError> {
     let mut command = tokio::process::Command::new(executable);
     command
         .args(args)
@@ -124,9 +272,14 @@ pub async fn run(
         use std::os::unix::process::CommandExt;
         command.as_std_mut().process_group(0);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|_| AppError::bad_request("Unable to start CLI process. Check the executable."))?;
+    let mut child = command.spawn().map_err(|error| {
+        AppError::bad_request(format!(
+            "{} could not be started ({}): {}. Check the executable path.",
+            label(provider),
+            error.kind(),
+            executable.display()
+        ))
+    })?;
     let mut tree = ProcessTree {
         pid: child.id(),
         armed: true,
@@ -182,10 +335,9 @@ pub async fn run(
     };
     let result = tokio::select! {
         _=cancel.cancelled()=>Err(AppError::bad_request("Request cancelled.")),
-        _=tokio::time::sleep(timeout)=>Err(AppError::bad_request("CLI timeout.")),
+        _=tokio::time::sleep(timeout)=>Err(AppError::bad_request(format!("{} stream timeout: no result within {}s.", label(provider), timeout.as_secs()))),
         result=async { let (output,errors,_,status)=tokio::join!(read,errors,write,child.wait()); let output=output?;let errors=errors?;let status=status.map_err(|_|AppError::internal("CLI exited without a status code."))?;
-            if !status.success() && !capture_help {return Err(AppError::bad_request(format!("CLI failed (exit {}). Check CLI login, version, model, and permissions.",status.code().unwrap_or(-1))));}
-            Ok(if capture_help {output+&String::from_utf8_lossy(&errors)} else {output})
+            Ok(Finished{stdout:output,stderr:String::from_utf8_lossy(&errors).into_owned(),code:status.code()})
         }=>result
     };
     if result.is_err() {
