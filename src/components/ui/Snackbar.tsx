@@ -139,7 +139,7 @@ export function SnackbarProvider({
 }: SnackbarProviderProps) {
   const [items, setItems] = useState<SnackbarItem[]>([]);
   const [overflowCount, setOverflowCount] = useState(0);
-  const [announce, setAnnounce] = useState<{ id: number; text: string; alert: boolean } | null>(null);
+  const [announce, setAnnounce] = useState<{ id: number; text: string; alert: boolean }[]>([]);
   const itemsRef = useRef<SnackbarItem[]>([]);
   const onEvictRef = useRef(onEvict);
   useEffect(() => {
@@ -157,7 +157,7 @@ export function SnackbarProvider({
       const gone = itemsRef.current.find((item) => item.id === id);
       if (!gone) return;
       commit(itemsRef.current.filter((item) => item.id !== id));
-      setAnnounce((prev) => (prev?.id === id ? null : prev));
+      setAnnounce((prev) => prev.filter((a) => a.id !== id));
       if (reason !== 'dismiss') {
         onEvictRef.current?.({ id, message: gone.message, tone: gone.tone ?? 'neutral', receiptId: gone.receiptId, reason });
       }
@@ -178,7 +178,9 @@ export function SnackbarProvider({
       for (const gone of evicted) {
         onEvictRef.current?.({ id: gone.id, message: gone.message, tone: gone.tone ?? 'neutral', receiptId: gone.receiptId, reason: 'overflow' });
       }
-      setAnnounce({ id, text: options.message, alert: options.tone === 'danger' });
+      // One keyed node per announcement, so identical text and same-tick notifies are each announced.
+      const evictedIds = new Set(evicted.map((gone) => gone.id));
+      setAnnounce((prev) => [...prev.filter((a) => !evictedIds.has(a.id)), { id, text: options.message, alert: options.tone === 'danger' }]);
       return id;
     },
     [commit, maxVisible],
@@ -190,12 +192,21 @@ export function SnackbarProvider({
     <SnackbarContext.Provider value={value}>
       {children}
       <div role="region" aria-label="Notifications" className="ui-snackbar-region">
-        <div role="status" className="ui-snackbar-live">{announce && !announce.alert ? announce.text : ''}</div>
-        <div role="alert" className="ui-snackbar-live">{announce?.alert ? announce.text : ''}</div>
+        <div role="status" className="ui-snackbar-live">
+          {announce.filter((a) => !a.alert).map((a) => <span key={a.id}>{a.text}</span>)}
+        </div>
+        <div role="alert" className="ui-snackbar-live">
+          {announce.filter((a) => a.alert).map((a) => <span key={a.id}>{a.text}</span>)}
+        </div>
         {items.map((item) => (
           <Snackbar key={item.id} item={item} onDismiss={remove} defaultDurationMs={defaultDurationMs} />
         ))}
-        {overflowCount > 0 && <span className="ui-snackbar-more">+{overflowCount}</span>}
+        {overflowCount > 0 && (
+          <span className="ui-snackbar-more">
+            <span aria-hidden="true">+{overflowCount}</span>
+            <span className="ui-snackbar-live">{overflowCount} more {overflowCount === 1 ? 'notification' : 'notifications'}</span>
+          </span>
+        )}
       </div>
     </SnackbarContext.Provider>
   );

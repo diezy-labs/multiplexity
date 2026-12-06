@@ -87,4 +87,25 @@ describe('Snackbar persistence and live regions', () => {
     expect(alert.textContent).toBe('Broken');
     expect(document.querySelectorAll('.ui-snackbar[role], .ui-snackbar[aria-live]').length).toBe(0);
   });
+
+  it('announces identical text and same-tick notifies each time', () => {
+    mount({ maxVisible: 10 });
+    const status = screen.getByRole('status');
+    fire({ message: 'Same', durationMs: 0 });
+    fire({ message: 'Same', durationMs: 0 });
+    act(() => {
+      api.notify({ message: 'A' });
+      api.notify({ message: 'B' });
+    });
+    expect(Array.from(status.querySelectorAll('span')).map((n) => n.textContent)).toEqual(['Same', 'Same', 'A', 'B']);
+  });
+
+  it('gives the +N indicator an accessible name', () => {
+    mount({ maxVisible: 1 });
+    fire({ message: 'one', durationMs: 0 });
+    fire({ message: 'two', durationMs: 0 });
+    expect(screen.getByText('1 more notification')).toBeTruthy();
+    fire({ message: 'three', durationMs: 0 });
+    expect(screen.getByText('2 more notifications')).toBeTruthy();
+  });
 });

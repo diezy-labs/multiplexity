@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, EmptyState, Skeleton, type BadgeTone, type McpIconName } from '@/components/ui';
@@ -37,6 +37,7 @@ export default function ActivityPage() {
   const [params] = useSearchParams();
   const linkedId = params.get('id') || '';
   const [linkedMissing, setLinkedMissing] = useState(false);
+  const handledId = useRef('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,9 +62,10 @@ export default function ActivityPage() {
 
   // Deep link /activity?id=: select from the list, else fetch the one receipt.
   useEffect(() => {
-    if (!linkedId || loading) return;
+    if (!linkedId || loading || handledId.current === linkedId) return;
     const inList = receipts.find((r) => r.id === linkedId);
     if (inList) {
+      handledId.current = linkedId;
       setLinkedMissing(false);
       setSelected(inList);
       document.getElementById(`receipt-${linkedId}`)?.scrollIntoView?.({ block: 'nearest' });
@@ -74,8 +76,9 @@ export default function ActivityPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         const found = (data?.receipts as OperationReceipt[] | undefined)?.[0];
+        handledId.current = linkedId;
         setLinkedMissing(!found);
-        if (found) setSelected(found);
+        setSelected(found ?? null);
       })
       .catch(() => {
         if (!abort.signal.aborted) setLinkedMissing(true);

@@ -434,7 +434,7 @@ export default function OpenshiftPage() {
         const receiptId = res.receipt?.id;
         notify({
           message: failure,
-          tone: 'danger',
+          tone: status === 'timeout' || status === 'unknown' ? 'warning' : 'danger',
           receiptId,
           action: receiptId ? { label: 'View', onClick: () => navigate(`/activity?id=${encodeURIComponent(receiptId)}`) } : undefined,
         });
