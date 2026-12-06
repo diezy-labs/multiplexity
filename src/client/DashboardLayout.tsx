@@ -9,6 +9,7 @@ import { useLibraryApps } from '@/components/LibraryProvider';
 import { LIBRARY_APPS, launchUrl } from '@/lib/library';
 import { signOut } from '@/client/auth';
 import AppearanceProvider from '@/components/AppearanceProvider';
+import { announceRightDrawerOpen, RIGHT_DRAWER_OPEN_EVENT, type RightDrawerSource } from '@/lib/right-drawer';
 import PageHeader, { PageActionsContext, PageTitleExtraContext } from '@/components/PageHeader';
 import BrandMark from '@/components/BrandMark';
 
@@ -42,6 +43,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeDock = isChatPage && dock === 'chat' ? null : dock;
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const [titleExtraTarget, setTitleExtraTarget] = useState<HTMLDivElement | null>(null);
+
+  function toggleDock(next: 'snippets' | 'chat') {
+    const target = activeDock === next ? null : next;
+    setDock(target);
+    if (target) announceRightDrawerOpen(target);
+  }
+
+  useEffect(() => {
+    const onDrawerOpen = (event: Event) => {
+      const source = (event as CustomEvent<{ source?: RightDrawerSource }>).detail?.source;
+      if (source === 'summary' || source === 'workspace') {
+        setDock(null);
+      }
+    };
+    window.addEventListener(RIGHT_DRAWER_OPEN_EVENT, onDrawerOpen);
+    return () => window.removeEventListener(RIGHT_DRAWER_OPEN_EVENT, onDrawerOpen);
+  }, []);
 
   useEffect(() => {
     if (!open && !activeDock) return;
@@ -220,7 +238,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       type="button"
                       aria-label="Open Snippets"
                       aria-pressed={activeDock === 'snippets'}
-                      onClick={() => setDock(dock === 'snippets' ? null : 'snippets')}
+                      onClick={() => toggleDock('snippets')}
                       className={`icon-action ${activeDock === 'snippets' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
                     >
                       <AppIcon name="code" size={18} />
@@ -232,7 +250,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                         type="button"
                         aria-label="Open Docked Chat"
                         aria-pressed={activeDock === 'chat'}
-                        onClick={() => setDock(dock === 'chat' ? null : 'chat')}
+                        onClick={() => toggleDock('chat')}
                         className={`icon-action ${activeDock === 'chat' ? 'bg-[var(--ui-hover)] text-[var(--custom-accent,var(--ui-brand))]' : ''}`}
                       >
                         <AppIcon name="chats" size={16} />
@@ -275,10 +293,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   role="dialog"
                   className="floating-popover-panel dock-reveal-panel"
                 >
-                  <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[var(--ui-border)]">
-                    <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                  <div className="flex items-center justify-between px-3.5 pt-3 pb-2 border-b border-[var(--ui-border)]">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ui-text-muted)]">
                       <AppIcon name="code" size={14} className="text-[var(--ui-brand)]" />
-                      <span>Snippets</span>
+                      <span className="text-[var(--ui-text)]">Snippets</span>
                     </span>
                     <button
                       type="button"
@@ -286,7 +304,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       onClick={() => setDock(null)}
                       className="chat-msg-icon-btn"
                     >
-                      <AppIcon name="x" size={14} />
+                      <AppIcon name="x-small" size={14} />
                     </button>
                   </div>
                   <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">

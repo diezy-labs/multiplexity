@@ -15,6 +15,15 @@ const labels = {
 
 export type CodexReadiness = keyof typeof labels;
 
+export interface CodexRuntimeThread {
+  id: string;
+  title: string;
+  preview: string;
+  cwd?: string;
+  updatedAt?: string | number | null;
+  conversationId?: string | null;
+}
+
 export function useCodexReadiness(active: boolean, prerequisite: CodexReadiness, revision: number) {
   const [probe, setProbe] = useState<{ revision: number; status: CodexReadiness }>();
   useEffect(() => {
@@ -41,12 +50,28 @@ const setup = {
   error: ['Could not check Codex', 'Check that the executable is available, then retry the runtime check.'],
 } as const;
 
-export default function CodexChatPanel({ readiness, empty, resumable, onRetry, onContinue }: {
+export default function CodexChatPanel({
+  readiness,
+  empty,
+  resumable,
+  sessions = [],
+  runtimeThreads = [],
+  threadsLoading = false,
+  importingThreadId = '',
+  onRetry,
+  onContinue,
+  onImportThread,
+}: {
   readiness: CodexReadiness;
   empty: boolean;
   resumable?: Conversation;
+  sessions?: Conversation[];
+  runtimeThreads?: CodexRuntimeThread[];
+  threadsLoading?: boolean;
+  importingThreadId?: string;
   onRetry: () => void;
   onContinue: (conversation: Conversation) => void;
+  onImportThread?: (threadId: string) => void;
 }) {
   const guidance = readiness === 'checking' || readiness === 'ready' ? undefined : setup[readiness];
   const statusTone = readiness === 'ready'
@@ -54,6 +79,9 @@ export default function CodexChatPanel({ readiness, empty, resumable, onRetry, o
     : readiness === 'checking'
       ? 'bg-[var(--ui-surface)] text-[var(--ui-text-muted)]'
       : 'bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)]';
+
+  const savedSessions = sessions.filter(item => !(readiness === 'ready' && resumable?.id === item.id));
+  const unimportedThreads = runtimeThreads.filter(thread => !thread.conversationId);
 
   return <>
     <section aria-label="Codex runtime">
@@ -72,6 +100,7 @@ export default function CodexChatPanel({ readiness, empty, resumable, onRetry, o
         </span>
       </div>
     </section>
+
     {guidance && <section className="rounded-[var(--ui-radius-lg)] border border-[var(--ui-border)] bg-[var(--ui-surface)] p-5">
       <h3 className="font-semibold">{guidance[0]}</h3>
       <p className="mt-2 break-words text-sm text-[var(--ui-text-secondary)]">{guidance[1]}</p>
@@ -80,6 +109,7 @@ export default function CodexChatPanel({ readiness, empty, resumable, onRetry, o
         {readiness !== 'unavailable' && <Button type="button" onClick={onRetry}>Check again</Button>}
       </div>
     </section>}
+
     {empty && readiness === 'ready' && <section className="space-y-4">
       <div>
         <h3 className="text-lg font-semibold">Start a Codex session</h3>
@@ -93,5 +123,73 @@ export default function CodexChatPanel({ readiness, empty, resumable, onRetry, o
         <Button type="button" onClick={() => onContinue(resumable)}>Continue</Button>
       </div>}
     </section>}
+
+    {empty && savedSessions.length > 0 && (
+      <section aria-label="Codex sessions" className="space-y-2.5">
+        <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--ui-text-muted)]">
+          Codex Sessions
+        </h3>
+        <ul className="border-y border-[color-mix(in_srgb,var(--ui-border)_80%,transparent)] divide-y divide-[color-mix(in_srgb,var(--ui-border)_70%,transparent)]">
+          {savedSessions.map(item => (
+            <li
+              key={item.id}
+              className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 rounded-lg hover:bg-[var(--ui-hover)] transition-colors"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{item.title || 'Codex session'}</p>
+                <p className="mt-0.5 text-xs text-[var(--ui-text-muted)]">
+                  {item.resume_model ? `Model: ${item.resume_model}` : 'Saved transcript'}
+                  {item.archived ? ' · Archived' : ''}
+                </p>
+              </div>
+              <Button type="button" size="sm" variant="ghost" onClick={() => onContinue(item)}>
+                {readiness === 'ready' && item.resume_model ? 'Continue' : 'Open'}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+
+    {empty && readiness === 'ready' && (threadsLoading || unimportedThreads.length > 0) && (
+      <section aria-label="Local Codex App Server threads" className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-[var(--ui-text-muted)]">
+            Codex Runtime Threads
+          </h3>
+          {threadsLoading && <span className="text-xs text-[var(--ui-text-muted)]">Scanning…</span>}
+        </div>
+        {unimportedThreads.length > 0 && (
+          <ul className="border-y border-[color-mix(in_srgb,var(--ui-border)_80%,transparent)] divide-y divide-[color-mix(in_srgb,var(--ui-border)_70%,transparent)]">
+            {unimportedThreads.map(thread => (
+              <li
+                key={thread.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 rounded-lg hover:bg-[var(--ui-hover)] transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{thread.title}</p>
+                  {thread.cwd && (
+                    <p className="mt-0.5 truncate text-xs font-mono text-[var(--ui-text-muted)]">
+                      {thread.cwd}
+                    </p>
+                  )}
+                </div>
+                {onImportThread && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={importingThreadId === thread.id}
+                    onClick={() => onImportThread(thread.id)}
+                  >
+                    {importingThreadId === thread.id ? 'Loading…' : 'Load session'}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    )}
   </>;
 }

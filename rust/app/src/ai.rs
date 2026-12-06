@@ -47,6 +47,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/ai/detect", post(detect))
         .route("/api/ai/probe", post(probe_settings))
         .route("/api/ai/runtime/probe", post(probe_runtime))
+        .route("/api/ai/runtime/threads", get(list_runtime_threads))
+        .route("/api/ai/runtime/threads/import", post(import_runtime_thread))
         .route("/api/ai/runtime/install", post(install_runtime))
         .route("/api/ai/connect", post(connect))
         .route("/api/ai/models", get(models))
@@ -357,6 +359,54 @@ async fn probe_runtime(
         .ok_or_else(|| AppError::bad_request("Install or configure the official runtime first."))?;
     Ok(Json(
         runtime::probe(&state, &user.id, provider, &executable).await?,
+    ))
+}
+
+async fn list_runtime_threads(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
+    let provider = query.get("provider").map(String::as_str).unwrap_or("codex");
+    if !runtime::enabled(&state) || provider != "codex" {
+        return Err(AppError::forbidden(
+            "This runtime session listing is unavailable on this host.",
+        ));
+    }
+    let connection = settings::connection(&state, &user.id, provider)?;
+    let executable = settings::find_runtime_cli(&state, provider, &connection.cli_path)
+        .await
+        .ok_or_else(|| AppError::bad_request("Install or configure the official runtime first."))?;
+    Ok(Json(
+        runtime::list_codex_threads(&state, &user.id, &executable).await?,
+    ))
+}
+
+async fn import_runtime_thread(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    let provider = text(&body, "provider");
+    let thread_id = text(&body, "threadId");
+    if !runtime::enabled(&state) || provider != "codex" {
+        return Err(AppError::forbidden(
+            "This runtime session import is unavailable on this host.",
+        ));
+    }
+    if busy(&state, &user.id)? {
+        return Err(AppError::new(
+            StatusCode::CONFLICT,
+            "Wait for the active chat turn to finish.",
+        ));
+    }
+    let connection = settings::connection(&state, &user.id, provider)?;
+    let executable = settings::find_runtime_cli(&state, provider, &connection.cli_path)
+        .await
+        .ok_or_else(|| AppError::bad_request("Install or configure the official runtime first."))?;
+    Ok(Json(
+        runtime::import_codex_thread(&state, &user.id, &executable, thread_id, &connection.model)
+            .await?,
     ))
 }
 

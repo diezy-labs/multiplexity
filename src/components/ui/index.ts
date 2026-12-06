@@ -16,6 +16,7 @@ export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { IconButton, type IconButtonProps, type IconButtonSize, type IconButtonVariant } from './IconButton';
 export { InlineCarousel, type InlineCarouselProps } from './InlineCarousel';
 export { PanelTabs, type PanelTabItem, type PanelTabsProps } from './PanelTabs';
+export { Pagination, type PaginationProps } from './Pagination';
 export {
   SecondaryShell,
   SecondarySidebar,

@@ -7,7 +7,7 @@ import Dialog from '@/components/Dialog';
 import ConfirmDialog, { type Confirmation } from '@/components/ConfirmDialog';
 import OpenshiftLogsModal from '@/components/OpenshiftLogsModal';
 import OpsPreviewDialog from '@/components/OpsPreviewDialog';
-import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs, useSnackbar, type BadgeTone } from '@/components/ui';
+import { AppIcon, Badge, Button, Card, EmptyState, Pagination, PanelTabs, useSnackbar, type BadgeTone } from '@/components/ui';
 import { executeOpsAction, openExternalUrl, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
 
 const OpenshiftTerminalModal = lazy(() => import('@/components/OpenshiftTerminalModal'));
@@ -107,6 +107,7 @@ interface EventItem {
 type ResourceItem = PodItem & DeploymentItem & ConfigMapItem & ServiceItem & RouteItem & EventItem;
 
 const field = 'ui-field w-full';
+const PAGE_SIZE = 10;
 
 const RESOURCE_TABS: { id: ResourceKind; label: string }[] = [
   { id: 'pods', label: 'Pods' },
@@ -155,6 +156,7 @@ export default function OpenshiftPage() {
   const [kind, setKind] = useState<ResourceKind>('pods');
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [eventTypeFilter, setEventTypeFilter] = useState<'all' | 'Warning' | 'Normal'>('all');
   const [savingEventName, setSavingEventName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -516,6 +518,10 @@ export default function OpenshiftPage() {
       .includes(search.toLowerCase());
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedItems = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {confirmation && (
@@ -523,10 +529,11 @@ export default function OpenshiftPage() {
       )}
 
       <PageActions>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {(activeCluster?.consoleUrl || consoleUrl) && (
             <Button
               size="sm"
+              variant="ghost"
               onClick={() => void openExternalUrl(activeCluster?.consoleUrl || consoleUrl)}
             >
               Open Console
@@ -535,6 +542,7 @@ export default function OpenshiftPage() {
           )}
           <Button
             size="sm"
+            variant="ghost"
             leadingIcon={<AppIcon name="add-small" size={13} />}
             onClick={() => {
               populateFormFromCluster(undefined);
@@ -545,6 +553,7 @@ export default function OpenshiftPage() {
           </Button>
           <Button
             size="sm"
+            variant="ghost"
             onClick={() => {
               if (connectionOpen) {
                 setConnectionOpen(false);
@@ -558,6 +567,7 @@ export default function OpenshiftPage() {
           </Button>
           <Button
             size="sm"
+            variant="ghost"
             leadingIcon={<AppIcon name="reload" size={13} className={busy ? 'animate-spin' : ''} />}
             disabled={busy || !connected || !project}
             onClick={() => void loadResources(project, kind, activeClusterId)}
@@ -729,7 +739,10 @@ export default function OpenshiftPage() {
               aria-label="OpenShift Cluster"
               value={activeClusterId}
               disabled={busy}
-              onChange={event => setActiveClusterId(event.target.value)}
+              onChange={event => {
+                setActiveClusterId(event.target.value);
+                setPage(1);
+              }}
               className={field}
             >
               {clusters.map(c => (
@@ -746,7 +759,10 @@ export default function OpenshiftPage() {
             aria-label="OpenShift Project"
             value={project}
             disabled={!connected || !projects.length || busy}
-            onChange={event => setProject(event.target.value)}
+            onChange={event => {
+              setProject(event.target.value);
+              setPage(1);
+            }}
             className={field}
           >
             {!projects.length && <option value="">Select Project</option>}
@@ -766,6 +782,7 @@ export default function OpenshiftPage() {
             onChange={next => {
               setKind(next);
               setSearch('');
+              setPage(1);
             }}
             tabs={RESOURCE_TABS}
           />
@@ -773,17 +790,20 @@ export default function OpenshiftPage() {
 
         <div className="flex flex-wrap items-center gap-2 ml-auto shrink-0">
           {kind === 'events' && (
-            <div className="flex items-center gap-1" role="group" aria-label="Filter OpenShift events by severity">
+            <div className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--ui-surface)] p-0.5" role="group" aria-label="Filter OpenShift events by severity">
               {(['all', 'Warning', 'Normal'] as const).map(filterOption => (
                 <button
                   key={filterOption}
                   type="button"
-                  onClick={() => setEventTypeFilter(filterOption)}
+                  onClick={() => {
+                    setEventTypeFilter(filterOption);
+                    setPage(1);
+                  }}
                   aria-pressed={eventTypeFilter === filterOption}
-                    className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
                     eventTypeFilter === filterOption
-                      ? 'border-[var(--ui-brand)] bg-[var(--ui-hover)] text-[var(--ui-text)]'
-                      : 'border-[var(--ui-border)] bg-transparent text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)]'
+                      ? 'bg-[var(--ui-hover)] text-[var(--ui-text)]'
+                      : 'bg-transparent text-[var(--ui-text-muted)] hover:bg-[var(--ui-hover)] hover:text-[var(--ui-text)]'
                   }`}
                 >
                   {filterOption === 'all' ? 'All' : filterOption}
@@ -794,7 +814,10 @@ export default function OpenshiftPage() {
           <input
             aria-label="Search OpenShift resources"
             value={search}
-            onChange={event => setSearch(event.target.value)}
+            onChange={event => {
+              setSearch(event.target.value);
+              setPage(1);
+            }}
             placeholder="Search…"
             className={`${field} ui-field-sm w-44 xl:w-52 shrink-0`}
           />
@@ -807,126 +830,144 @@ export default function OpenshiftPage() {
         </p>
       ) : null}
 
-      <Card as="section" className="overflow-hidden divide-y divide-[var(--ui-border)]">
-        {filteredItems.map(item => {
-          const name = item.metadata?.name || '';
-          const badge = kind === 'pods' ? podBadge(item) : null;
-          const containers = (item.spec?.containers ?? []).map(c => c.name);
-          const restarts =
-            kind === 'pods'
-              ? (item.status?.containerStatuses ?? []).reduce((sum, c) => sum + (c.restartCount ?? 0), 0)
-              : 0;
-          const routeHref =
-            kind === 'routes' && item.spec?.host
-              ? `${item.spec?.tls ? 'https' : 'http'}://${item.spec.host}${item.spec.path || ''}`
-              : '';
+      <section aria-label="OpenShift resources list">
+        {pagedItems.length > 0 ? (
+          <ul className="border-y border-[color-mix(in_srgb,var(--ui-border)_80%,transparent)] divide-y divide-[color-mix(in_srgb,var(--ui-border)_70%,transparent)]">
+            {pagedItems.map(item => {
+              const name = item.metadata?.name || '';
+              const badge = kind === 'pods' ? podBadge(item) : null;
+              const containers = (item.spec?.containers ?? []).map(c => c.name);
+              const restarts =
+                kind === 'pods'
+                  ? (item.status?.containerStatuses ?? []).reduce((sum, c) => sum + (c.restartCount ?? 0), 0)
+                  : 0;
+              const routeHref =
+                kind === 'routes' && item.spec?.host
+                  ? `${item.spec?.tls ? 'https' : 'http'}://${item.spec.host}${item.spec.path || ''}`
+                  : '';
 
-          return (
-            <div
-              key={`${kind}-${name}`}
-              className="flex flex-wrap gap-3 p-4 items-center hover:bg-[var(--ui-hover)] transition-colors"
-            >
-              <button
-                type="button"
-                onClick={() => openDetail(item)}
-                className="flex-1 min-w-0 text-left focus:outline-none"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-sm font-medium truncate hover:text-[var(--ui-brand)] transition-colors">{name}</h2>
-                  {badge && (
-                    <Badge dot tone={badge.tone}>
-                      {badge.label}
-                    </Badge>
-                  )}
-                  {kind === 'routes' && item.spec?.tls && (
-                    <Badge tone="neutral">
-                      TLS ({item.spec.tls.termination || 'edge'})
-                    </Badge>
-                  )}
-                </div>
-
-                <p className="text-xs text-[var(--ui-text-muted)] font-mono break-all mt-1">
-                  {kind === 'pods' &&
-                    `IP: ${item.status?.podIP || '-'} · Node: ${item.spec?.nodeName || '-'} · Restarts: ${restarts}`}
-                  {kind === 'deployments' &&
-                    `Ready: ${item.status?.readyReplicas ?? 0}/${item.spec?.replicas ?? item.status?.replicas ?? 0} · Strategy: ${item.spec?.strategy?.type || 'RollingUpdate'}`}
-                  {kind === 'configmaps' &&
-                    `${Object.keys(item.data ?? {}).length} keys: ${Object.keys(item.data ?? {}).slice(0, 6).join(', ') || '-'}`}
-                  {kind === 'services' &&
-                    `${item.spec?.type || 'ClusterIP'} · ${item.spec?.clusterIP || '-'} · Ports: ${(item.spec?.ports ?? []).map(p => `${p.port}->${p.targetPort ?? p.port}/${p.protocol ?? 'TCP'}`).join(', ') || '-'}`}
-                  {kind === 'routes' &&
-                    `${routeHref || '-'} → ${item.spec?.to?.name || '-'}`}
-                  {kind === 'events' &&
-                    `[${item.type || 'Normal'}] ${item.reason || '-'} (${item.involvedObject?.kind || ''}/${item.involvedObject?.name || '-'}): ${item.message || '-'}`}
-                </p>
-              </button>
-
-              {kind === 'routes' && routeHref && (
-                <Button
-                  size="sm"
-                  onClick={() => void openExternalUrl(routeHref)}
+              return (
+                <li
+                  key={`${kind}-${name}`}
+                  className="flex flex-wrap gap-3 px-3 py-3.5 items-center hover:bg-[var(--ui-hover)] transition-colors rounded-lg"
                 >
-                  Open
-                  <AppIcon name="arrow-up-right" size={13} />
-                </Button>
-              )}
-              {kind === 'pods' && (
-                <>
+                  <button
+                    type="button"
+                    onClick={() => openDetail(item)}
+                    className="flex-1 min-w-0 text-left focus:outline-none"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h2 className="text-sm font-medium truncate">{name}</h2>
+                      {badge && (
+                        <Badge dot tone={badge.tone}>
+                          {badge.label}
+                        </Badge>
+                      )}
+                      {kind === 'routes' && item.spec?.tls && (
+                        <Badge tone="neutral">
+                          TLS ({item.spec.tls.termination || 'edge'})
+                        </Badge>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-[var(--ui-text-muted)] font-mono break-all mt-1">
+                      {kind === 'pods' &&
+                        `IP: ${item.status?.podIP || '-'} · Node: ${item.spec?.nodeName || '-'} · Restarts: ${restarts}`}
+                      {kind === 'deployments' &&
+                        `Ready: ${item.status?.readyReplicas ?? 0}/${item.spec?.replicas ?? item.status?.replicas ?? 0} · Strategy: ${item.spec?.strategy?.type || 'RollingUpdate'}`}
+                      {kind === 'configmaps' &&
+                        `${Object.keys(item.data ?? {}).length} keys: ${Object.keys(item.data ?? {}).slice(0, 6).join(', ') || '-'}`}
+                      {kind === 'services' &&
+                        `${item.spec?.type || 'ClusterIP'} · ${item.spec?.clusterIP || '-'} · Ports: ${(item.spec?.ports ?? []).map(p => `${p.port}->${p.targetPort ?? p.port}/${p.protocol ?? 'TCP'}`).join(', ') || '-'}`}
+                      {kind === 'routes' &&
+                        `${routeHref || '-'} → ${item.spec?.to?.name || '-'}`}
+                      {kind === 'events' &&
+                        `[${item.type || 'Normal'}] ${item.reason || '-'} (${item.involvedObject?.kind || ''}/${item.involvedObject?.name || '-'}): ${item.message || '-'}`}
+                    </p>
+                  </button>
+
+                  {kind === 'routes' && routeHref && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void openExternalUrl(routeHref)}
+                    >
+                      Open
+                      <AppIcon name="arrow-up-right" size={13} />
+                    </Button>
+                  )}
+                  {kind === 'pods' && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leadingIcon={<AppIcon name="file" size={13} />}
+                        onClick={() => setLogTarget({ pod: name, containers })}
+                      >
+                        Logs
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leadingIcon={<AppIcon name="command-line" size={13} />}
+                        onClick={() => setExecTarget({ pod: name, containers })}
+                      >
+                        Exec
+                      </Button>
+                    </>
+                  )}
+                  {kind === 'deployments' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      leadingIcon={<AppIcon name="reload" size={13} />}
+                      onClick={() => requestRolloutRestart(item)}
+                    >
+                      Restart Rollout
+                    </Button>
+                  )}
+                  {kind === 'events' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={savingEventName === name}
+                      leadingIcon={<AppIcon name="file" size={13} />}
+                      onClick={() => void saveEventToCase(item)}
+                    >
+                      {savingEventName === name ? 'Saving…' : 'Save to Case'}
+                    </Button>
+                  )}
                   <Button
                     size="sm"
+                    variant="ghost"
                     leadingIcon={<AppIcon name="file" size={13} />}
-                    onClick={() => setLogTarget({ pod: name, containers })}
+                    onClick={() => openDetail(item)}
                   >
-                    Logs
+                    {kind === 'configmaps' ? 'Edit / Detail' : 'Detail'}
                   </Button>
-                  <Button
-                    size="sm"
-                    leadingIcon={<AppIcon name="command-line" size={13} />}
-                    onClick={() => setExecTarget({ pod: name, containers })}
-                  >
-                    Exec
-                  </Button>
-                </>
-              )}
-              {kind === 'deployments' && (
-                <Button
-                  size="sm"
-                  leadingIcon={<AppIcon name="reload" size={13} />}
-                  onClick={() => requestRolloutRestart(item)}
-                >
-                  Restart Rollout
-                </Button>
-              )}
-              {kind === 'events' && (
-                <Button
-                  size="sm"
-                  disabled={savingEventName === name}
-                  leadingIcon={<AppIcon name="file" size={13} />}
-                  onClick={() => void saveEventToCase(item)}
-                >
-                  {savingEventName === name ? 'Saving…' : 'Save to Case'}
-                </Button>
-              )}
-              <Button
-                size="sm"
-                leadingIcon={<AppIcon name="file" size={13} />}
-                onClick={() => openDetail(item)}
-              >
-                {kind === 'configmaps' ? 'Edit / Detail' : 'Detail'}
-              </Button>
-            </div>
-          );
-        })}
-
-        {!filteredItems.length && (
-          <EmptyState
-            title={connected ? 'No resources in this project yet.' : 'Connect OpenShift API'}
-            description={connected
-              ? 'Switch projects or resource tabs to inspect cluster workloads.'
-              : 'Connect an OpenShift cluster to view Pods, Deployments, ConfigMaps, Services, and Routes.'}
-          />
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <div className="border-y border-[color-mix(in_srgb,var(--ui-border)_80%,transparent)]">
+            <EmptyState
+              title={connected ? 'No resources in this project yet.' : 'Connect OpenShift API'}
+              description={connected
+                ? 'Switch projects or resource tabs to inspect cluster workloads.'
+                : 'Connect an OpenShift cluster to view Pods, Deployments, ConfigMaps, Services, and Routes.'}
+            />
+          </div>
         )}
-      </Card>
+      </section>
+
+      <Pagination
+        page={safePage}
+        totalItems={filteredItems.length}
+        pageSize={PAGE_SIZE}
+        onPageChange={setPage}
+        itemLabel={kind}
+      />
 
       {logTarget && (
         <OpenshiftLogsModal

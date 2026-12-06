@@ -79,6 +79,9 @@ async function main() {
     MULTIPLEXITY_PUBLIC_ORIGIN: `http://localhost:${port}`,
     MULTIPLEXITY_FRONTEND_DIR: path.join(root, 'dist', 'client'),
     MULTIPLEXITY_DATA_DIR: process.env.MULTIPLEXITY_DATA_DIR || path.join(root, '.local-dev', 'rust'),
+    ...(!production && process.env.MULTIPLEXITY_LOCAL_AGENT_RUNTIME === undefined
+      ? { MULTIPLEXITY_LOCAL_AGENT_RUNTIME: '1' }
+      : {}),
   };
   const backend = launch(binary, [], { env: environment });
   backend.once('error', error => { console.error(error.message); stop(1); });
