@@ -107,7 +107,7 @@ export default function DatabaseTreeView({
                 disabled={isAccessDenied}
               >
                 {!isAccessDenied && (
-                  <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
+                  <span className="text-[11px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                     {getChevron(isExpanded)}
                   </span>
                 )}
@@ -183,7 +183,7 @@ export default function DatabaseTreeView({
                           className="w-full flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--ui-hover)] transition-colors text-left"
                           aria-label={`Table: ${displayName}`}
                         >
-                          <span className="text-[10px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
+                          <span className="text-[11px] text-[var(--ui-text-muted)] w-3 flex-shrink-0">
                             {getChevron(isTableExpanded)}
                           </span>
                           <span className="flex-shrink-0 text-[var(--ui-text-muted)]">
@@ -222,17 +222,17 @@ export default function DatabaseTreeView({
                                   {formatColumnType(col.type)}
                                 </span>
                                 {col.nullable && (
-                                  <span className="text-[var(--ui-text-muted)] text-[10px]">
+                                  <span className="text-[var(--ui-text-muted)] text-[11px]">
                                     NULL
                                   </span>
                                 )}
                                 {!col.nullable && (
-                                  <span className="text-[var(--ui-warning-fg)] text-[10px]">
+                                  <span className="text-[var(--ui-warning-fg)] text-[11px]">
                                     NOT NULL
                                   </span>
                                 )}
                                 {col.defaultValue !== null && (
-                                  <span className="text-[var(--ui-accent)] text-[10px] truncate max-w-[100px]" title={`Default: ${col.defaultValue}`}>
+                                  <span className="text-[var(--ui-accent)] text-[11px] truncate max-w-[100px]" title={`Default: ${col.defaultValue}`}>
                                     ={col.defaultValue}
                                   </span>
                                 )}

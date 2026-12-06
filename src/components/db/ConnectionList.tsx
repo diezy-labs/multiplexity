@@ -79,7 +79,7 @@ export default function ConnectionList({
           <div
             key={connection.id}
             data-testid={`connection-item-${connection.id}`}
-            className="p-3 bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] rounded-xl"
+            className="p-3 bg-[var(--ui-surface-subtle)] border border-[var(--ui-border)] rounded-xl"
           >
             {/* Connection info */}
             <div className="flex items-center justify-between mb-2">
@@ -167,9 +167,7 @@ export default function ConnectionList({
               Delete Connection
             </h3>
             <p className="text-sm text-[var(--ui-text-muted)] mb-4">
-              Are you sure you want to delete this connection? This will remove the connection
-              configuration, stored credentials, and all associated query history. This action
-              cannot be undone.
+              Remove this connection, saved credentials, and query history? This cannot be undone.
             </p>
             <div className="flex gap-3 justify-end">
               <Button

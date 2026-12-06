@@ -780,8 +780,9 @@ export default function InvestigatePage() {
             <span>{statusMessage}</span>
           </div>
           {restartOutcome && (
-            <Link to="/activity" className="font-semibold underline underline-offset-2 text-[var(--ui-brand)]">
-              View receipt in Activity →
+            <Link to="/activity" className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 text-[var(--ui-brand)]">
+              <span>View receipt in Activity</span>
+              <AppIcon name="caret-right-small" size={12} />
             </Link>
           )}
         </div>
@@ -1162,13 +1163,15 @@ export default function InvestigatePage() {
                       )}
                       <div className="flex flex-wrap gap-2">
                         {aiArtifact && (
-                          <Link className="ui-button ui-button-sm" to={`/artifacts?name=${encodeURIComponent(aiArtifact)}`}>
-                            Open Artifact ↗
+                          <Link className="ui-button ui-button-sm inline-flex items-center gap-1" to={`/artifacts?name=${encodeURIComponent(aiArtifact)}`}>
+                            <span>Open Artifact</span>
+                            <AppIcon name="arrow-up-right" size={12} />
                           </Link>
                         )}
                         {(proposal.diff || proposal.path) && (
-                          <Link to={workspaceChangeHref} onClick={stashProposalForWorkspace} className="ui-button ui-button-sm">
-                            Open Patch in Workspace →
+                          <Link to={workspaceChangeHref} onClick={stashProposalForWorkspace} className="ui-button ui-button-sm inline-flex items-center gap-1">
+                            <span>Open Patch in Workspace</span>
+                            <AppIcon name="caret-right-small" size={12} />
                           </Link>
                         )}
                       </div>

@@ -33,19 +33,19 @@ export default function PageHeader({
 }) {
   return (
     <header
-      className="page-header shrink-0 flex items-center justify-between gap-3 px-4 md:px-6 border-b border-[var(--ui-border)] bg-[var(--ui-canvas)]"
+      className="page-header shrink-0 flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 md:px-6 border-b border-[color-mix(in_srgb,var(--ui-border)_58%,transparent)] bg-[var(--ui-canvas)]"
       data-testid="page-header"
     >
-      <div className="flex items-center gap-2 min-w-0">
-        <button type="button" aria-label="Open sidebar" onClick={onMenu} className="lg:hidden icon-action">
+      <div className="flex items-center gap-2 min-w-0 shrink-0 sm:shrink">
+        <button type="button" aria-label="Open sidebar" onClick={onMenu} className="lg:hidden icon-action shrink-0">
           <AppIcon name="sidebar-open" size={18} />
         </button>
         <h1 className="text-[15px] font-semibold tracking-tight truncate">{title}</h1>
         {titleExtraRef && <div ref={titleExtraRef} className="flex items-center gap-1.5 shrink-0" />}
       </div>
-      <div className="flex items-center gap-2 min-w-0">
-        <div ref={actionsRef} className="flex items-center gap-2 min-w-0" />
-        {globalActions && <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-[var(--ui-border)]">{globalActions}</div>}
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <div ref={actionsRef} className="flex items-center gap-1.5 sm:gap-2 min-w-0" />
+        {globalActions && <div className="flex items-center gap-1 shrink-0 pl-1">{globalActions}</div>}
       </div>
     </header>
   );

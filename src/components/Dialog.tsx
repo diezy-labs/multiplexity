@@ -9,20 +9,27 @@ export default function Dialog({
   onClose,
   children,
   className = 'max-w-lg',
+  dismissible = true,
 }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   className?: string;
+  dismissible?: boolean;
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(onClose);
+  const dismissibleRef = useRef(dismissible);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
+
+  useEffect(() => {
+    dismissibleRef.current = dismissible;
+  }, [dismissible]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -33,11 +40,19 @@ export default function Dialog({
       dialog.showModal();
     }
 
+    const handleCancel = (e: Event) => {
+      if (!dismissibleRef.current) e.preventDefault();
+    };
     const handleClose = () => {
+      if (!dismissibleRef.current && typeof dialog.showModal === 'function') {
+        dialog.showModal();
+        return;
+      }
       dialog.returnValue = '';
       closeRef.current();
     };
 
+    dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('close', handleClose);
 
     // Fallback light-dismiss when closedby="any" is unsupported (e.g. Safari)
@@ -52,7 +67,7 @@ export default function Dialog({
         pressedOutside = outside(e);
       };
       const onPointerUp = (e: PointerEvent) => {
-        if (pressedOutside && outside(e)) {
+        if (dismissibleRef.current && pressedOutside && outside(e)) {
           dialog.close();
         }
         pressedOutside = false;
@@ -66,6 +81,7 @@ export default function Dialog({
     }
 
     return () => {
+      dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('close', handleClose);
       cleanupBackdrop?.();
       if (dialog.open && typeof dialog.close === 'function') {
@@ -79,7 +95,7 @@ export default function Dialog({
       ref={dialogRef}
       aria-modal="true"
       aria-labelledby={titleId}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: dismissible ? 'any' : 'none' } as Record<string, string>)}
       className={`ui-dialog m-auto w-[calc(100%-2rem)] ${className} max-h-[90dvh] overflow-y-auto rounded-2xl p-5`}
     >
       <DialogPortalContext.Provider value={portalTarget}>
@@ -92,7 +108,10 @@ export default function Dialog({
             size="sm"
             variant="ghost"
             ariaLabel="Close"
-            onClick={() => dialogRef.current?.close()}
+            disabled={!dismissible}
+            onClick={() => {
+              if (dismissible) dialogRef.current?.close();
+            }}
             className="text-[var(--ui-text-muted)]"
           />
         </div>

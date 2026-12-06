@@ -315,7 +315,7 @@ export default function QueryResults({
       className="flex flex-col border border-[var(--ui-border)] rounded-xl overflow-hidden h-full relative bg-[var(--ui-surface)]"
     >
       {/* Header bar */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-subtle)] border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium">
             Results
@@ -356,7 +356,12 @@ export default function QueryResults({
       )}
 
       {/* Content area */}
-      <div className="flex-1 min-h-[100px] overflow-auto">
+      <div
+        role="region"
+        aria-label="Query result rows"
+        tabIndex={0}
+        className="flex-1 min-h-[100px] overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ui-ring)]"
+      >
         {displayState === 'loading' && (
           <div data-testid="loading-indicator" className="flex items-center justify-center h-[150px]">
             <div className="flex items-center gap-2 text-[var(--ui-text-muted)]">
@@ -401,7 +406,7 @@ export default function QueryResults({
         {/* SELECT results table */}
         {displayState === 'select' && result && (
           <table data-testid="results-table" className="w-full text-sm text-left">
-            <thead className="sticky top-0 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)] z-10">
+            <thead className="sticky top-0 bg-[var(--ui-surface-subtle)] border-b border-[var(--ui-border)] z-10">
               <tr>
                 {result.columns.map((col, idx) => (
                   <th
@@ -466,11 +471,11 @@ export default function QueryResults({
 
       {/* Footer */}
       {displayState === 'select' && result && (
-        <div className="px-3 py-1.5 bg-[var(--ui-surface-muted)] border-t border-[var(--ui-border)] flex items-center justify-between">
+        <div className="px-3 py-1.5 bg-[var(--ui-surface-subtle)] border-t border-[var(--ui-border)] flex items-center justify-between">
           <span data-testid="row-count" className="text-xs text-[var(--ui-text-muted)]">
             {result.rowCount} {result.rowCount === 1 ? 'row' : 'rows'}
           </span>
-          <span className="text-[10px] text-[var(--ui-text-muted)]">
+          <span className="text-[11px] text-[var(--ui-text-muted)]">
             Double-click cell to edit • Right-click row for options
           </span>
         </div>
@@ -517,7 +522,7 @@ export default function QueryResults({
             </div>
             <div className="mb-3 text-sm text-[var(--ui-text-muted)]">
               <p>Are you sure you want to update column <strong className="text-[var(--ui-warning-fg)]">{pendingEdit.col}</strong>?</p>
-              <div className="mt-2 p-2 bg-[var(--ui-surface-muted)] rounded-lg text-xs font-mono">
+              <div className="mt-2 p-2 bg-[var(--ui-surface-subtle)] rounded-lg text-xs font-mono">
                 <div><span className="text-[var(--ui-text-muted)]">From:</span> <span className="text-[var(--ui-danger-fg)]">{pendingEdit.originalValue === null ? 'NULL' : String(pendingEdit.originalValue)}</span></div>
                 <div><span className="text-[var(--ui-text-muted)]">To:</span> <span className="text-[var(--ui-success-fg)]">{pendingEdit.newValue || 'NULL'}</span></div>
               </div>
@@ -541,7 +546,7 @@ export default function QueryResults({
           <div role="dialog" aria-modal="true" className="relative w-full max-w-sm ui-dialog rounded-2xl p-5">
             <h3 className="text-base font-semibold mb-2">Select Primary Key</h3>
             <p className="text-xs text-[var(--ui-text-muted)] mb-3">
-              Choose a column to use as the WHERE condition for UPDATE queries. This is usually the primary key (ID) column.
+              Select the WHERE key column for UPDATE queries (usually primary ID).
             </p>
             <div className="max-h-[200px] overflow-y-auto space-y-1">
               {result.columns.map((col) => (

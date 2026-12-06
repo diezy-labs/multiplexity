@@ -300,7 +300,30 @@ async fn connect(
             .spawn()
             .map_err(|_| AppError::bad_request("Unable to open the CLI login terminal."))?;
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = tokio::process::Command::new("osascript");
+        let exec_str = executable.to_string_lossy().into_owned();
+        if provider == "antigravity" {
+            command.args([
+                "-e",
+                "on run argv\n  tell application \"Terminal\" to do script quoted form of item 1 of argv\n  tell application \"Terminal\" to activate\nend run",
+                &exec_str,
+            ]);
+        } else {
+            command.args([
+                "-e",
+                "on run argv\n  tell application \"Terminal\" to do script (quoted form of item 1 of argv) & \" login\"\n  tell application \"Terminal\" to activate\nend run",
+                &exec_str,
+            ]);
+        }
+        command.spawn().map_err(|_| {
+            AppError::bad_request(
+                "Open a terminal and run the official CLI login command manually.",
+            )
+        })?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let mut command = tokio::process::Command::new("x-terminal-emulator");
         command.arg("-e").arg(&executable);

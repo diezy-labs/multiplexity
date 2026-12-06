@@ -26,7 +26,7 @@ export default function QueryHistory({
       className="flex flex-col border border-[var(--ui-border)] rounded-xl overflow-hidden bg-[var(--ui-surface)]"
     >
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
+      <div className="flex items-center justify-between px-3 py-2 bg-[var(--ui-surface-subtle)] border-b border-[var(--ui-border)]">
         <span className="text-sm font-medium">
           Query History
         </span>

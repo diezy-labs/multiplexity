@@ -1,6 +1,6 @@
 'use client';
 import BrandMark from '@/components/BrandMark';
-import { Button, Card } from '@/components/ui';
+import { AppIcon, Button, Card, Tooltip } from '@/components/ui';
 
 import { useState, useEffect, FormEvent } from 'react';
 import { signIn } from '@/client/auth';
@@ -14,6 +14,7 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [checkingSetup, setCheckingSetup] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     fetch('/api/auth/desktop-setup')
@@ -71,10 +72,19 @@ export default function LoginPage() {
         </h1>
 
         {setupRequired && (
-          <p className="text-sm text-[var(--ui-text-muted)] mb-5">
-            Create a local account for this device. Use a 3–64 character username
-            (letters, numbers, dots, underscores, or hyphens) and a password of at least 12 characters.
-          </p>
+          <div className="mb-4 flex items-center justify-center gap-2 text-xs text-[var(--ui-text-muted)]">
+            <AppIcon name="trust" size={14} className="text-[var(--ui-brand)] shrink-0" />
+            <span id="login-setup-hint">Local device account setup</span>
+            <Tooltip content="Username: 3–64 chars (letters, digits, . _ -) · Passphrase: ≥12 chars" side="bottom">
+              <button
+                type="button"
+                aria-label="Account requirements"
+                className="icon-action !w-6 !h-6 text-[var(--ui-text-muted)]"
+              >
+                <AppIcon name="info" size={13} />
+              </button>
+            </Tooltip>
+          </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -99,25 +109,43 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label
-              htmlFor="password"
-              className="block text-sm font-medium mb-1.5"
-            >
-              Password
-            </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              minLength={setupRequired ? 12 : undefined}
-              autoComplete={setupRequired ? 'new-password' : 'current-password'}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="ui-field w-full"
-              placeholder="Enter password"
-              disabled={isLoading}
-            />
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium"
+              >
+                Password
+              </label>
+              {setupRequired && (
+                <span className="text-xs text-[var(--ui-text-muted)]">≥ 12 chars</span>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                id="password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                minLength={setupRequired ? 12 : undefined}
+                aria-describedby={setupRequired ? 'login-setup-hint' : undefined}
+                autoComplete={setupRequired ? 'new-password' : 'current-password'}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="ui-field w-full pr-10"
+                placeholder="Enter password"
+                disabled={isLoading}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(prev => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                disabled={isLoading}
+                className="icon-action absolute right-1 top-1/2 -translate-y-1/2 text-[var(--ui-text-muted)]"
+              >
+                <AppIcon name={showPassword ? 'eye-slash' : 'eye'} size={16} />
+              </button>
+            </div>
           </div>
 
           {error && (

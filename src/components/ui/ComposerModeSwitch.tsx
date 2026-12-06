@@ -79,7 +79,7 @@ export function ComposerModeChip<T extends string = string>({
         {active?.icon ? <AppIcon name={active.icon} size={13} className="text-[var(--custom-focus,var(--ui-accent))]" /> : <span aria-hidden="true" className="ui-badge-dot" />}
         <span>{label}</span>
         {active?.latencyHint && (
-          <span className="text-[10px] opacity-70" aria-hidden="true">
+          <span className="text-[11px] opacity-70" aria-hidden="true">
             · {active.latencyHint}
           </span>
         )}

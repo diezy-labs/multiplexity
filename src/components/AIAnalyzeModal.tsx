@@ -120,7 +120,7 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
       <div className="space-y-4">
         <label className="block text-sm">
           Log ({logText.length} chars)
-          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] p-3 text-xs">
+          <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--ui-surface-subtle)] border border-[var(--ui-border)] p-3 text-xs">
             {logText.slice(0, 2000)}
             {logText.length > 2000 ? '\n…' : ''}
           </pre>
@@ -151,7 +151,7 @@ export default function AIAnalyzeModal({ isOpen, onClose, logText }: Props) {
         {preview ? (
           <div className="rounded-xl border border-[var(--ui-border)] p-3 space-y-2 text-xs">
             <div className="font-semibold">
-              Redacted Preview → {preview.provider} {preview.model ? `(${preview.model})` : ''}
+              Redacted Preview · {preview.provider} {preview.model ? `(${preview.model})` : ''}
             </div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--ui-hover)] p-2 font-mono">
               {preview.payload}

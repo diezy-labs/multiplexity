@@ -150,7 +150,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
         />
 
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] px-3 py-2 text-xs text-[var(--ui-danger-fg)]">
             {error}
           </div>
         )}
@@ -170,7 +170,7 @@ export default function BoardRolesModal({ roles, profiles, onClose, onUpdated }:
                   }`}
                 >
                   <div className="truncate">{role.name}</div>
-                  <div className="mt-0.5 truncate text-[10px] opacity-75">
+                  <div className="mt-0.5 truncate text-[11px] text-[var(--ui-text-muted)]">
                     {role.provider} {role.modelOverride ? `· ${role.modelOverride}` : ''}
                   </div>
                 </button>

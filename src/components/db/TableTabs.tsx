@@ -58,7 +58,7 @@ export default function TableTabs({
   return (
     <div className="flex flex-col h-full min-h-0" data-testid="table-tabs">
       {/* Tab bar */}
-      <div role="tablist" aria-label="Database table tabs" className="flex items-center border-b border-[var(--ui-border)] overflow-x-auto flex-shrink-0 bg-[var(--ui-surface-muted)] rounded-t-xl">
+      <div role="tablist" aria-label="Database table tabs" className="flex items-center border-b border-[var(--ui-border)] overflow-x-auto flex-shrink-0 bg-[var(--ui-surface-subtle)] rounded-t-xl">
         {tabs.map((tab) => {
           const isActive = tab.id === activeTabId;
           return (

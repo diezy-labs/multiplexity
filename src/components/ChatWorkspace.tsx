@@ -49,6 +49,8 @@ interface SurfaceSnapshot {
   permission: Permission;
   model: string;
   effort: Effort;
+  selectedWorkVmId: string;
+  selectedRepoConnectorId: string;
 }
 
 const smallControl = 'icon-action text-[var(--ui-text-muted)] disabled:opacity-40';
@@ -374,6 +376,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     snapshots.current[surface] = {
       conversation: conversationId.current, title: conversationTitle, messages, draft,
       sources, attachments, skill, mode, permission, model, effort,
+      selectedWorkVmId, selectedRepoConnectorId,
     };
     const saved = snapshots.current[next];
     const nextProvider = next === CODEX_CHAT_RUNTIME ? 'codex' : chatProvider;
@@ -391,6 +394,9 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     setPermission(saved?.permission ?? 'read-only');
     setModel(saved?.model ?? connection?.model ?? '');
     setEffort(saved?.effort ?? 'default');
+    setSelectedWorkVmId(saved?.selectedWorkVmId ?? '');
+    setSelectedRepoConnectorId(saved?.selectedRepoConnectorId ?? '');
+    setVmId(saved?.selectedWorkVmId ?? '');
     setModels(connection?.profile?.models.filter(item => !connection.profile?.disabledModels.includes(item.id)) ?? []);
     modelController.current?.abort();
     setLoadingModels(false);
@@ -824,7 +830,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         <div className="flex flex-wrap items-center gap-1.5">
           {embedded && <ConversationPicker activeId={conversationId.current} disabled={busy||loading} onSelect={selectConversation} />}
           {activeProject && (
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-[var(--ui-border)] px-2 py-0.5 text-xs text-[var(--ui-text-muted)]">
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-[var(--ui-surface-subtle)] px-2.5 py-0.5 text-xs text-[var(--ui-text-muted)]">
               <AppIcon name={activeProject.source_type === 'ssh' ? 'command-line' : 'folder'} size={12} />
               <span className="truncate max-w-[8rem]">{activeProject.name}</span>
             </span>
@@ -858,7 +864,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 if (workspaceVisible) updateWorkspace(previous => ({ ...previous, view: 'hidden' }));
                 setSummaryOpen(value => !value);
               }}
-              className={`${smallControl} ${summaryOpen ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] border border-[var(--ui-border)] rounded-lg' : ''}`}
+              className={`${smallControl} ${summaryOpen ? 'bg-[var(--ui-hover)] text-[var(--ui-text)] rounded-lg' : ''}`}
             >
               <ActionIcon name="summary" />
             </button>
@@ -867,7 +873,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
           <Tooltip content="Clear history" side="bottom">
             <button
               type="button"
-              onClick={() => setConfirmation({ title: 'Clear messages', target: conversationTitle, description: 'Delete all messages in this conversation? Saved artifacts will remain.', action: clear })}
+              onClick={() => setConfirmation({ title: 'Clear messages', target: conversationTitle, description: 'Clear all messages? Saved artifacts remain.', action: clear })}
               disabled={busy || !messages.length}
               aria-label="Clear history"
               className={smallControl}
@@ -941,7 +947,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 </SpaLink>
                 {projects.length > 0 && conversationId.current && (
                   <div className="border-t border-[var(--ui-border)] my-1 pt-1">
-                    <span className="block px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">Move to project</span>
+                    <span className="block px-2 py-1 text-[11px] font-semibold text-[var(--ui-text-muted)]">Move to project</span>
                     {projects.map(proj => (
                       <button
                         key={proj.id}
@@ -1027,10 +1033,11 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
       <div className="chat-tools-layout flex-1 min-h-0" data-view={workspaceVisible ? workspace.view : 'hidden'}
         style={{ '--chat-tools-width': `${workspace.width ?? WORKSPACE_WIDTH.default}%` } as CSSProperties}>
       <div className="chat-tools-conversation flex-1 min-w-0 min-h-0 flex relative"
+        data-summary-open={summaryOpen ? 'true' : 'false'}
         role={embedded ? undefined : 'tabpanel'}
         id={embedded ? undefined : `${panelId}-${surface}-panel`}
         aria-labelledby={embedded ? undefined : `${panelId}-${surface}`}>
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <div className="chat-summary-pusher flex-1 min-w-0 min-h-0 flex flex-col">
           <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
             <div className="max-w-3xl mx-auto py-6 space-y-6">
               {codexPanel && <CodexChatPanel readiness={codexReadiness}
@@ -1039,7 +1046,38 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                 onContinue={item => openConversation(item.id)} />}
               {conversationTitle&&<p className="text-xs text-[var(--ui-text-muted)]">{conversationTitle}</p>}
               {loading && <Skeleton variant="card" label="Loading…" className="rounded-2xl" />}
-              {!codexPanel && !loading && !messages.length && <div className="py-12 text-center"><h2 className="text-xl font-medium">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2><p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p><div className="flex flex-wrap justify-center gap-2 mt-4">{[{label:'Analyze logs',draft:'/diagnose Analyze logs and find the root cause.',mode:'logs'},{label:'Check resources',draft:'!resources ',mode:'resources'},{label:'Summarize incident',draft:'/summarize Summarize findings from selected sources.',mode:'logs'}].filter(item=>!item.draft.startsWith('/') || skills.some(skill=>item.draft.startsWith('/'+skill.id+' '))).map(item=><button type="button" className="ui-button" key={item.label} onClick={()=>{setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/,''));setMode(item.mode as ComposerMode);setSkill(item.label==='Summarize incident'?'summarize':item.mode==='logs'?'diagnose':'');setApproval(false);if(!sources.length)setMenu('source');inputRef.current?.focus();}}>{item.label}</button>)}</div></div>}
+              {!codexPanel && !loading && !messages.length && (
+                <div className="py-12 text-center">
+                  <h2 className="text-xl font-medium tracking-tight">{activeProject ? `What should we work on in ${activeProject.name}?` : 'What would you like to inspect?'}</h2>
+                  <p className="mt-2 text-xs text-[var(--ui-text-muted)]">@ log source · / skill · ! diagnostics</p>
+                  <div className="flex flex-wrap justify-center gap-2 mt-5">
+                    {[
+                      { label: 'Analyze logs', icon: 'search' as const, draft: '/diagnose Analyze logs and find the root cause.', mode: 'logs' },
+                      { label: 'Check resources', icon: 'capacity' as const, draft: '!resources ', mode: 'resources' },
+                      { label: 'Summarize incident', icon: 'file' as const, draft: '/summarize Summarize findings from selected sources.', mode: 'logs' },
+                    ]
+                      .filter(item => !item.draft.startsWith('/') || skills.some(skill => item.draft.startsWith('/' + skill.id + ' ')))
+                      .map(item => (
+                        <button
+                          type="button"
+                          className="ui-button ui-button-sm chat-starter-chip"
+                          key={item.label}
+                          onClick={() => {
+                            setDraft(item.draft.replace(/^!(logs|status|resources)\s*/, '').replace(/^\/(diagnose|summarize)\s*/, ''));
+                            setMode(item.mode as ComposerMode);
+                            setSkill(item.label === 'Summarize incident' ? 'summarize' : item.mode === 'logs' ? 'diagnose' : '');
+                            setApproval(false);
+                            if (!sources.length) setMenu('source');
+                            inputRef.current?.focus();
+                          }}
+                        >
+                          <AppIcon name={item.icon} size={14} className="text-[var(--ui-text-muted)]" />
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
               {visibleMessages.map((root,index) => {
                 const variants=[root,...messages.filter(item=>item.variantOf===root.id&&root.id!==undefined)];
                 const selected=versionIndex[root.id??index]??variants.length-1;
@@ -1106,23 +1144,23 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                       )}
                       {message.id&&(
                         <span className="ui-tip-wrap" data-tooltip="Regenerate response">
-                          <button type="button" className="ui-button" disabled={busy||!!message.attachments?.length} onClick={()=>void send(false,'Regenerate',message.id)}>Regenerate</button>
+                          <button type="button" className="ui-button ui-button-ghost ui-button-sm" disabled={busy||!!message.attachments?.length} onClick={()=>void send(false,'Regenerate',message.id)}><AppIcon name="reload" size={13} /><span>Regenerate</span></button>
                         </span>
                       )}
                       <span className="ui-tip-wrap" data-tooltip="Summarize response">
-                        <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/summarize Summarize the following excerpt:\n'+(selectedText||message.content).slice(0,8000));inputRef.current?.focus();}}>Summarize</button>
+                        <button type="button" className="ui-button ui-button-ghost ui-button-sm" disabled={busy} onClick={()=>{changeDraft('/summarize Summarize the following excerpt:\n'+(selectedText||message.content).slice(0,8000));inputRef.current?.focus();}}><AppIcon name="file" size={13} /><span>Summarize</span></button>
                       </span>
                       {selectedText&&(
-                        <button type="button" className="ui-button" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}>Explain selection</button>
+                        <button type="button" className="ui-button ui-button-ghost ui-button-sm" disabled={busy} onClick={()=>{changeDraft('/explain Explain the following excerpt:\n'+selectedText);setSelection(undefined);inputRef.current?.focus();}}><AppIcon name="info" size={13} /><span>Explain selection</span></button>
                       )}
-                      {!embedded && selectedText && message.id && <Button size="sm"
+                      {!embedded && selectedText && message.id && <Button variant="ghost" size="sm" leadingIcon={<AppIcon name="chats" size={13} />}
                         onClick={() => openSideFromSelection({ messageId: message.id!, text: selectedText })}>
                         Ask in side chat
                       </Button>}
                     </div>
                     <RunTimeline steps={message.steps??[]}/>
                     {!!message.sources?.length&&<SourceEvidence sources={message.sources} />}
-                    {message.artifact&&<SpaLink className="ui-button mt-2" to={'/artifacts?name='+encodeURIComponent(message.artifact)}>Open output <AppIcon name="arrow-up-right" size={13} /></SpaLink>}
+                    {message.artifact&&<SpaLink className="ui-button ui-button-ghost ui-button-sm mt-2" to={'/artifacts?name='+encodeURIComponent(message.artifact)}>Open output <AppIcon name="arrow-up-right" size={13} /></SpaLink>}
                     {message.role==='assistant'&&message.provider&&<p className="text-xs text-[var(--ui-text-muted)] mt-2">{message.runtime==='codex-app-server'?'Codex App Server':message.provider} · {message.model||'Default model'}</p>}
                   </article>
                 );
@@ -1211,7 +1249,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
                     <div key={`${src.label}-${idx}`} className="flex items-center gap-2 text-xs py-0.5 text-[var(--ui-text-muted)]">
                       <AppIcon name="link" size={12} className="flex-none" />
                       <span className="truncate flex-1 text-[var(--ui-text)]">{src.label}</span>
-                      <span className="text-[10px] uppercase">{src.meta}</span>
+                      <span className="text-[11px] uppercase">{src.meta}</span>
                     </div>
                   ))}
                 </div>

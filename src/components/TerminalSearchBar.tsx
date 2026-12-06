@@ -334,7 +334,7 @@ export default function TerminalSearchBar({
                   key={preset.id}
                   onClick={() => handleSelectPreset(preset)}
                   className={`w-full text-left px-3 py-2 hover:bg-[var(--ui-hover)] transition-colors border-b border-[var(--ui-border)] last:border-0 ${
-                    selectedPreset?.id === preset.id ? 'bg-[var(--ui-info-bg)]' : ''
+                    selectedPreset?.id === preset.id ? 'bg-[var(--ui-info-soft)]' : ''
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
@@ -408,15 +408,15 @@ export default function TerminalSearchBar({
                     key={entry.path}
                     onClick={() => handleSelectFile(entry)}
                     className={`w-full text-left px-3 py-1.5 hover:bg-[var(--ui-hover)] transition-colors flex items-center gap-2 border-b border-[var(--ui-border)] last:border-0 ${
-                      selectedFile === entry.path ? 'bg-[var(--ui-info-bg)]' : ''
+                      selectedFile === entry.path ? 'bg-[var(--ui-info-soft)]' : ''
                     }`}
                   >
                     <AppIcon
                       name={entry.isDir ? 'folder' : 'file'}
                       size={15}
-                      className={entry.isDir ? 'text-[var(--ui-warn-fg)] shrink-0' : 'text-[var(--ui-text-muted)] shrink-0'}
+                      className={entry.isDir ? 'text-[var(--ui-warning-fg)] shrink-0' : 'text-[var(--ui-text-muted)] shrink-0'}
                     />
-                    <span className={`text-sm font-mono truncate ${entry.isDir ? 'text-[var(--ui-warn-fg)] font-medium' : 'text-[var(--ui-text)]'}`}>
+                    <span className={`text-sm font-mono truncate ${entry.isDir ? 'text-[var(--ui-warning-fg)] font-medium' : 'text-[var(--ui-text)]'}`}>
                       {entry.name}{entry.isDir ? '/' : ''}
                     </span>
                   </button>

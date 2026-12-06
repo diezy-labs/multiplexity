@@ -125,7 +125,7 @@ export default function FolderBrowserDialog({
 
         <div className="grid gap-3 sm:grid-cols-[150px_minmax(0,1fr)] border border-[var(--ui-border)] rounded-xl overflow-hidden bg-[var(--ui-canvas)]">
           <div className="border-b sm:border-b-0 sm:border-r border-[var(--ui-border)] p-2 space-y-1">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--ui-text-muted)]">
+            <div className="px-2 py-1 text-[11px] font-semibold text-[var(--ui-text-muted)]">
               {sourceType === 'local' ? 'Local Roots' : 'Remote Roots'}
             </div>
             {roots.map(root => (
@@ -176,9 +176,10 @@ export default function FolderBrowserDialog({
                       type="button"
                       aria-label={`Open ${entry.name}`}
                       onClick={() => void loadDir(entry.path)}
-                      className="text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-brand)] px-1.5 py-0.5 rounded transition-colors flex-none"
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--ui-text-muted)] hover:text-[var(--ui-brand)] px-1.5 py-0.5 rounded transition-colors flex-none"
                     >
-                      Open →
+                      <span>Open</span>
+                      <AppIcon name="caret-right-small" size={12} />
                     </button>
                   </div>
                 );

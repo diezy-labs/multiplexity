@@ -52,7 +52,7 @@ function getLevelColor(level: LogEntry['level']): string {
       return 'text-[var(--ui-info-fg)]';
     case 'ALL':
     default:
-      return 'text-[#71717a]';
+      return 'text-[#a1a1aa]';
   }
 }
 
@@ -62,14 +62,14 @@ function getLevelColor(level: LogEntry['level']): string {
 function getLevelBadgeClass(level: LogEntry['level']): string {
   switch (level) {
     case 'ERROR':
-      return 'bg-[var(--ui-danger-bg)] text-[var(--ui-danger-fg)] border-[var(--ui-danger-border)]';
+      return 'bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)]';
     case 'DEBUG':
       return 'bg-white/5 text-[#a1a1aa] border-[#27272a]';
     case 'INFO':
-      return 'bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)] border-[var(--ui-info-border)]';
+      return 'bg-[var(--ui-info-soft)] text-[var(--ui-info-fg)] border-[color-mix(in_srgb,var(--ui-info)_35%,transparent)]';
     case 'ALL':
     default:
-      return 'bg-white/5 text-[#71717a] border-[#27272a]';
+      return 'bg-white/5 text-[#a1a1aa] border-[#27272a]';
   }
 }
 
@@ -260,7 +260,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
   return (
     <div className="flex flex-col h-full bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
+      <div className="flex items-center justify-between px-4 py-3 bg-[var(--ui-surface-subtle)] border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-2">
           <AppIcon name="file" size={18} className="text-[var(--ui-info-fg)]" />
           <h3 className="text-sm font-semibold text-[var(--ui-text)]">
@@ -340,7 +340,7 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
       </div>
 
       {error && (
-        <div className="px-4 py-2 bg-[var(--ui-danger-bg)] border-b border-[var(--ui-danger-border)]">
+        <div className="px-4 py-2 bg-[var(--ui-danger-soft)] border-b border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)]">
           <p className="text-sm text-[var(--ui-danger-fg)]">{error}</p>
         </div>
       )}
@@ -389,12 +389,12 @@ export default function LogViewer({ vmId, vmLabel, onClose }: LogViewerProps) {
                 className={`flex items-start gap-2 py-0.5 px-2 rounded hover:bg-white/5 ${getLevelColor(entry.level)}`}
               >
                 <span
-                  className={`inline-block px-1.5 py-0 text-[10px] font-bold uppercase border rounded shrink-0 mt-0.5 ${getLevelBadgeClass(entry.level)}`}
+                  className={`inline-block px-1.5 py-0 text-[11px] font-bold uppercase border rounded shrink-0 mt-0.5 ${getLevelBadgeClass(entry.level)}`}
                 >
                   {entry.level}
                 </span>
                 {entry.timestamp && (
-                  <span className="text-[#71717a] shrink-0 whitespace-nowrap">
+                  <span className="text-[#a1a1aa] shrink-0 whitespace-nowrap">
                     {entry.timestamp}
                   </span>
                 )}

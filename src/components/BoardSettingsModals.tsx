@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import Dialog from '@/components/Dialog';
 import Select from '@/components/Select';
-import { Badge, Button } from '@/components/ui';
+import { Badge, Button, Checkbox } from '@/components/ui';
 import { boardApi, type BoardCard, type BoardRole, type BoardStage, type BoardSummary } from '@/lib/board';
 
 interface BoardSettingsProps {
@@ -56,7 +56,7 @@ export function BoardSettingsModal({ board, onClose, onUpdated }: BoardSettingsP
     <Dialog title="Board Settings" onClose={onClose}>
       <div className="space-y-3 text-xs">
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-400">
+          <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] px-3 py-2 text-[var(--ui-danger-fg)]">
             {error}
           </div>
         )}
@@ -187,7 +187,7 @@ export function StageSettingsModal({ boardId, stages, cards, roles, onClose, onU
     <Dialog title="Pipeline Stage Settings" onClose={onClose} className="max-w-2xl">
       <div className="space-y-3 text-xs">
         {error && (
-          <div role="alert" className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-400">
+          <div role="alert" className="rounded-lg border border-[color-mix(in_srgb,var(--ui-danger)_40%,transparent)] bg-[var(--ui-danger-soft)] px-3 py-2 text-[var(--ui-danger-fg)]">
             {error}
           </div>
         )}
@@ -240,22 +240,18 @@ export function StageSettingsModal({ boardId, stages, cards, roles, onClose, onU
                 </div>
 
                 <div className="flex flex-wrap gap-4 pt-1">
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={stage.autoTrigger}
-                      onChange={e => updateStage(idx, { autoTrigger: e.target.checked })}
-                    />
-                    <span>Auto-run role on card entry</span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={stage.requiresApproval}
-                      onChange={e => updateStage(idx, { requiresApproval: e.target.checked })}
-                    />
-                    <span>Require approval gate</span>
-                  </label>
+                  <Checkbox
+                    size="sm"
+                    checked={stage.autoTrigger}
+                    onCheckedChange={checked => updateStage(idx, { autoTrigger: checked })}
+                    label="Auto-run role on card entry"
+                  />
+                  <Checkbox
+                    size="sm"
+                    checked={stage.requiresApproval}
+                    onCheckedChange={checked => updateStage(idx, { requiresApproval: checked })}
+                    label="Require approval gate"
+                  />
                 </div>
 
                 <label className="block space-y-1">

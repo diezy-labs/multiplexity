@@ -47,9 +47,9 @@ export interface ProviderProfile {
 export interface Connection { provider: ProviderId; model: string; configured: boolean; saved?: boolean; profile?: ProviderProfile; apiKeyHint: string; cliPath: string; endpoint?: string; available?: boolean; executable?: string }
 export const SKILLS = [
   ...seniorSkills,
-  { id: 'diagnose', label: 'Diagnose', prompt: 'Analisis akar masalah, bukti log, dan langkah verifikasi. Bedakan fakta dan hipotesis.' },
-  { id: 'summarize', label: 'Summarize', prompt: 'Ringkas kejadian penting dan urutan waktunya. Sebut sumber dan timestamp.' },
-  { id: 'explain', label: 'Explain', prompt: 'Jelaskan log atau error secara ringkas dengan konteks teknis.' },
+  { id: 'diagnose', label: 'Diagnose', prompt: 'Analyze root cause, log evidence, and verification steps. Separate facts from hypotheses.' },
+  { id: 'summarize', label: 'Summarize', prompt: 'Summarize key events and their timeline. Cite sources and timestamps.' },
+  { id: 'explain', label: 'Explain', prompt: 'Briefly explain the logs or errors with technical context.' },
 ] as const;
 export function isProvider(value: unknown): value is ProviderId { return PROVIDERS.some(provider => provider.id === value); }
 export function validModel(value: unknown): value is string { return typeof value === 'string' && value.length <= 120 && /^[a-zA-Z0-9._:/-]*$/.test(value); }

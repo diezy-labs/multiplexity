@@ -28,9 +28,10 @@ open -a "$HOME/Applications/FigCraft.app" docs/design/multiplexity-pages-complet
 
 Multiplexity enforces semantic CSS custom properties across Light and Dark modes (with Geist Sans & Geist Mono fonts):
 
-- **Surface & Text Tokens:** `--ui-canvas` (`#faf9f5`), `--ui-surface` (`#ffffff`), `--ui-surface-elevated` (`#f5f4ed`), `--ui-surface-subtle` (`#f0eee6`), `--ui-text` (`#141413`), `--ui-text-secondary` (`#3d3d3a`), `--ui-text-muted` (`#73726c`).
-- **Interactive & Feedback Tokens:** `--ui-brand` (`#c6613f`), `--ui-brand-fg`, `--ui-accent-soft`, `--ui-ring`, `--ui-success` / `--ui-success-soft`, `--ui-warning` / `--ui-warning-soft`, `--ui-danger` / `--ui-danger-soft`.
-- **Layout Discipline:** Single-level scroll inside `SecondarySidebar`, `overflow-x: hidden` inside `.composer-popup` (`max-height: min(410px, 58vh)`), reduced-motion fallbacks (`@media (prefers-reduced-motion: reduce)`), zero duplicated selectors inside popovers.
+- **Surface & Text Tokens:** `--ui-canvas` (`#faf9f5` / `#141413`), `--ui-surface` (`#ffffff` / `#262624`), `--ui-surface-elevated` (`#f5f4ed` / `#30302e`), `--ui-surface-subtle` (`#f0eee6` / `#1f1e1d`), `--ui-text` (`#141413` / `#faf9f5`), `--ui-text-secondary` (`#3d3d3a` / `#c2c0b6`), `--ui-text-muted` (`#5f5e59` / `#9c9a92`).
+- **Interactive & Feedback Tokens:** `--ui-brand` (`#b5502f` / `#d97757`), `--ui-brand-fg`, `--ui-accent-soft`, `--ui-ring`, `--ui-info` / `--ui-info-soft`, `--ui-success` / `--ui-success-soft`, `--ui-warning` / `--ui-warning-soft`, `--ui-danger` / `--ui-danger-soft`.
+- **Layout & Control Discipline:** Single-level scroll inside `SecondarySidebar`, `overflow-x: hidden` inside `.composer-popup` (`max-height: min(410px, 58vh)`), Tympanus **Reveal (`st-effect-2`)** layered push/reveal transitions (`translate3d`, `perspective: 1500px`, `@starting-style`, `visibility` focus gating, `overflow-x: clip`) across primary, 2nd-level, and right-docked sidebars, `@media (prefers-reduced-motion: reduce)` fallbacks, zero duplicated selectors inside popovers.
+- **Seamless Button & Capture Alignment:** Default secondary `.ui-button`, `.composer-pill`, `.composer-menu-item`, `.ui-badge`, `.panel-tab`, and `.ui-icon-btn` remove redundant `1px` borders in favor of soft semantic surface fills (`color-mix(in srgb, var(--ui-text) 6%, transparent)` / `--ui-surface-subtle`), reserving high-contrast strokes strictly for `:focus-visible` rings, forced colors, inputs, and destructive hovers; `.composer-send` uses a borderless circular pill (`border-radius: 999px`) with smooth ambient composer glow (`data-ambient`, `data-busy`), inline Reasoning Effort slider (`supportsEffort`), and macOS `osascript` Terminal login support for `/api/ai/connect`.
 
 ---
 
@@ -40,19 +41,19 @@ Multiplexity enforces semantic CSS custom properties across Light and Dark modes
 
 | Figcraft Page | Target Route / File | Code Parity Status | Concrete Gap / Design Action |
 | :--- | :--- | :--- | :--- |
-| `01 · Tokens & Unified Top Bar` | [`globals.css`](../../src/styles/globals.css), [`DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx) | Aligned | Audit contrast ratios across light/dark semantic warning/muted tokens (`DES-TECH-04`) |
-| `02 · Login (/login)` | [`src/pages/Login.tsx`](../../src/pages/Login.tsx) | Aligned | Add/verify `375px` mobile & high-contrast focus visibility (`QA-TECH-02`) |
-| `03 · Terminal SSH (Main)` | [`src/pages/VirtualMachines.tsx`](../../src/pages/VirtualMachines.tsx) | Aligned | SSH key / passphrase toggle present; verify mobile terminal drawer & keyboard focus (`DES-TECH-04`) |
+| `01 · Tokens & Unified Top Bar` | [`globals.css`](../../src/styles/globals.css), [`DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx) | Aligned | Zero undefined `--ui-*` tokens (`--ui-info-soft` added), `.icon-action { flex-shrink: 0 }` mobile guard (`DES-TECH-04`) |
+| `02 · Login (/login)` | [`src/pages/Login.tsx`](../../src/pages/Login.tsx) | Aligned | Show/Hide password toggle + single-line local setup hint & `(i)` tooltip above password field (`QA-TECH-02`) |
+| `03 · Terminal SSH (Main)` | [`src/pages/VirtualMachines.tsx`](../../src/pages/VirtualMachines.tsx) | Aligned | SSH key/passphrase toggle, `--ui-brand` active split pane, `24×24px` drag handles (`DES-TECH-04`) |
 | `04 · Investigate` | [`src/pages/Investigate.tsx`](../../src/pages/Investigate.tsx) | Implemented | Structured Checkmarx, Jira, and SCM evidence cards are available. Verify the enterprise trace in the pilot. |
-| `05 · Chat & Composer` + `15 · Chat Popovers & Project` | [`ChatWorkspace.tsx`](../../src/components/ChatWorkspace.tsx), [`ChatComposer.tsx`](../../src/components/ChatComposer.tsx), [`ChatProjectModal.tsx`](../../src/components/ChatProjectModal.tsx) | Aligned | `Configure AI Provider` direct link fixed (`cc3032d`); verify popover focus return |
+| `05 · Chat & Composer` + `15 · Chat Popovers & Project` | [`ChatWorkspace.tsx`](../../src/components/ChatWorkspace.tsx), [`ChatComposer.tsx`](../../src/components/ChatComposer.tsx), [`ChatProjectModal.tsx`](../../src/components/ChatProjectModal.tsx) | Aligned | Codex App Server panel, Show tabs split workspace, concise dialogs, `<Checkbox>` controls & semantic evidence tokens |
 | `06 · Workspace & Artifacts` | [`src/pages/Workspace.tsx`](../../src/pages/Workspace.tsx) | Aligned | `Changes` / `Artifacts` / `Toolbox` tabs implemented |
-| `07..09 · Library Directory, Detail, Skills` | [`src/pages/Library.tsx`](../../src/pages/Library.tsx) | Implemented | MCP discovery and the confirmation modal are available. Execution requires read-only tool metadata and a trusted read-only server. |
+| `07..09 · Library Directory, Detail, Skills` | [`src/pages/Library.tsx`](../../src/pages/Library.tsx) | Implemented | MCP discovery, concise read-only confirmation banner, and HITL JSON parameter modal |
 | `10 · Activity` | [`src/pages/Activity.tsx`](../../src/pages/Activity.tsx) | Aligned | Status (`success`/`denied`/`timeout`/`unknown`), environment badges, zero auto-retry button |
-| `11 · Databases` | [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx) | Implemented | PostgreSQL schema selection and read-only status are available. Verify against a non-public staging schema. |
-| `12 · Konga & Confluent` | [`Konga.tsx`](../../src/pages/Konga.tsx), [`Confluent.tsx`](../../src/pages/Confluent.tsx) | Implemented | Confluent shows topics, lag, and schemas, and can save snapshots to a case. Unavailable lag remains visible as a partial result. |
-| `13 · OpenShift & Code Review` | [`Openshift.tsx`](../../src/pages/Openshift.tsx), [`CodeReview.tsx`](../../src/pages/CodeReview.tsx) | Aligned | Events tab & OpsPreviewDialog live; verify CodeReview <-> Investigate bidirectional link (`DES-TECH-02`) |
-| `14 · Settings (Side Menu)` | [`src/pages/Settings.tsx`](../../src/pages/Settings.tsx), [`IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx) | Implemented | Connector setup includes Checkmarx edition and Confluent Cloud/Platform and Schema Registry fields. |
-| `16 · Work Board & Modals` | [`Board.tsx`](../../src/pages/Board.tsx), [`BoardRolesModal.tsx`](../../src/components/BoardRolesModal.tsx), [`BoardSettingsModals.tsx`](../../src/components/BoardSettingsModals.tsx) | Aligned | Verify board horizontal overflow ergonomics on `768px` tablet & diff preview contrast (`DES-TECH-04`) |
+| `11 · Databases` | [`src/pages/Databases.tsx`](../../src/pages/Databases.tsx) | Implemented | PostgreSQL schema selection, keyboard-scrollable `QueryResults` (`tabIndex=0`), concise PK Picker & EN mutation confirm |
+| `12 · Konga & Confluent` | [`Konga.tsx`](../../src/pages/Konga.tsx), [`Confluent.tsx`](../../src/pages/Confluent.tsx) | Implemented | Deduplicated `Metadata Only` badge in header, keyboard-scrollable lag/schema tables, partialErrors & Save to Case |
+| `13 · OpenShift & Code Review` | [`Openshift.tsx`](../../src/pages/Openshift.tsx), [`CodeReview.tsx`](../../src/pages/CodeReview.tsx) | Aligned | Events tab, concise TLS notice, OpsPreviewDialog & CodeReview ↔ Investigate deep links (`DES-TECH-02`) |
+| `14 · Settings (Side Menu)` | [`src/pages/Settings.tsx`](../../src/pages/Settings.tsx), [`IntegrationsSettings.tsx`](../../src/components/IntegrationsSettings.tsx) | Implemented | Vertical side menu matching Library + Checkmarx/Confluent/Schema Registry & MCP HTTP settings |
+| `16 · Work Board & Modals` | [`Board.tsx`](../../src/pages/Board.tsx), [`BoardRolesModal.tsx`](../../src/components/BoardRolesModal.tsx), [`BoardSettingsModals.tsx`](../../src/components/BoardSettingsModals.tsx) | Aligned | Light/Dark `--ui-danger-soft` banners, `<Checkbox size="sm">`, `≥11px` labels & concise inspector empty copy (`DES-TECH-04`) |
 
 ---
 

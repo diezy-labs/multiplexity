@@ -207,11 +207,12 @@ describe('15-Point UIUX Remediation Verification', () => {
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('option', { name: /diezy-labs\/multiplexity/i })).toBeTruthy();
 
-    // AI Provider -> models list cleanly inside one dialog without combobox
+    // AI Provider -> models list + Reasoning effort slider cleanly inside one dialog without combobox
     fireEvent.click(screen.getByRole('button', { name: /^AI Provider:/ }));
     dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('option', { name: /Codex CLI/i })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'gpt-5-mini' })).toBeTruthy();
+    expect(within(dialog).getByRole('slider', { name: 'Reasoning effort' })).toBeTruthy();
     expect(within(dialog).queryByPlaceholderText(/model/i)).toBeNull();
     expect(within(dialog).queryByRole('combobox')).toBeNull();
   });

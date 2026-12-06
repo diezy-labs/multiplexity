@@ -1,7 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import ProviderBrandIcon from './ProviderBrandIcon';
 import { AppIcon, Button, ComposerModeChip, ComposerModeMenu, ProviderLogo, SearchField, SpaLink, Tooltip } from './ui';
-import { PROVIDERS, type ProviderId, type Connection, type Effort, type Permission, type LogSource, type ChatAttachment } from '@/lib/ai/catalog';
+import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type Effort, type Permission, type LogSource, type ChatAttachment } from '@/lib/ai/catalog';
+
+const EFFORT_STEPS: readonly Effort[] = ['default', 'low', 'medium', 'high'];
+const EFFORT_LABELS: Record<Effort, string> = { default: 'Default', low: 'Low', medium: 'Medium', high: 'High' };
 import { enabledProvider } from '@/lib/ai/provider-settings';
 import { COMPOSER_MODES, type ComposerMenu, type ComposerMode, type ComposerModeOption } from '@/lib/ai/composer';
 import { LIBRARY_APPS } from '@/lib/library';
@@ -237,7 +240,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
               aria-expanded={menu === 'work-in'}
               disabled={locked}
               onClick={event => toggle('work-in', event)}
-              className="composer-pill !min-h-[26px]"
+              className="composer-pill composer-pill-soft !min-h-[26px]"
             >
               <AppIcon name={selectedWorkVm ? 'command-line' : 'computer'} size={13} className={selectedWorkVm ? 'text-[var(--ui-brand)]' : ''} />
               <span className="truncate max-w-[11rem] text-[var(--ui-text)]">
@@ -254,7 +257,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
               aria-expanded={menu === 'repos'}
               disabled={locked}
               onClick={event => toggle('repos', event)}
-              className="composer-pill !min-h-[26px]"
+              className="composer-pill composer-pill-soft !min-h-[26px]"
             >
               {selectedRepo ? (
                 <ProviderLogo appId={selectedRepo.kind === 'bitbucket' ? 'bitbucket' : 'code-review'} fallbackIcon="branch" size={13} className="!h-4 !w-4 !rounded" />
@@ -269,7 +272,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
           </Tooltip>
         </div>
       )}
-      <div className="chat-composer" data-embedded={!!embedded}>
+      <div className="chat-composer" data-embedded={!!embedded} data-ambient={mode || busy ? 'true' : undefined} data-busy={busy ? 'true' : undefined}>
       {menu && (
         <div
           ref={popup}
@@ -554,7 +557,7 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                   })}
                 </div>
               ) : (
-                <div className="space-y-2 rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface)] p-3 text-xs">
+                <div className="space-y-2 rounded-xl bg-[var(--ui-surface-subtle)] p-3 text-xs">
                   <p className="text-[var(--ui-text-muted)]">No GitHub or Bitbucket repository connectors configured yet.</p>
                   <div className="flex items-center gap-2">
                     <SpaLink to="/integrations" className="ui-button ui-button-primary ui-button-sm no-underline">
@@ -564,6 +567,17 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                       Open Code Review
                     </SpaLink>
                   </div>
+                </div>
+              )}
+              {selectedRepo && (
+                <div className="pt-1 border-t border-[color-mix(in_srgb,var(--ui-border)_65%,transparent)] flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--ui-text-muted)] truncate">Active: {selectedRepo.label}</span>
+                  <SpaLink
+                    to={`/code-review?provider=${selectedRepo.kind === 'bitbucket' ? 'bitbucket' : 'ghes'}`}
+                    className="ui-button ui-button-sm no-underline"
+                  >
+                    Open PR queue
+                  </SpaLink>
                 </div>
               )}
             </div>
@@ -654,9 +668,30 @@ export default function ChatComposer<T extends string = Exclude<ComposerMode, nu
                       onChange={e => props.onModel(e.target.value)}
                     />
                   )}
+                  {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
+                  {supportsEffort(provider, model) && (
+                    <div className="pt-2 border-t border-[color-mix(in_srgb,var(--ui-border)_65%,transparent)] space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-[var(--ui-text-muted)]">Reasoning effort</span>
+                        <span className="text-[11px] font-medium text-[var(--ui-text)]">{EFFORT_LABELS[props.effort]}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={3}
+                        step={1}
+                        aria-label="Reasoning effort"
+                        value={Math.max(0, EFFORT_STEPS.indexOf(props.effort))}
+                        disabled={locked}
+                        style={{ '--effort-pct': `${Math.max(0, EFFORT_STEPS.indexOf(props.effort)) * 33.33}%` } as React.CSSProperties}
+                        className="composer-effort-slider"
+                        onChange={e => props.onEffort(EFFORT_STEPS[Number(e.target.value)] ?? 'default')}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
-              {props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
+              {!providerReady && props.modelMessage && <p role="status" className="text-[11px] text-[var(--ui-text-muted)]">{props.modelMessage}</p>}
             </div>
           )}
           {menu === 'settings' ? (

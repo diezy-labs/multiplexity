@@ -69,7 +69,7 @@ function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
         type="button"
         onClick={testPort}
         disabled={testing}
-        className="px-1.5 py-0.5 text-[11px] rounded border border-[var(--ui-border)] bg-[var(--ui-surface-muted)] hover:bg-[var(--ui-hover)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] font-medium transition-colors inline-flex items-center gap-1"
+        className="px-1.5 py-0.5 text-[11px] rounded border border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] hover:bg-[var(--ui-hover)] text-[var(--ui-text-muted)] hover:text-[var(--ui-text)] font-medium transition-colors inline-flex items-center gap-1"
         title={`Run HTTP ping test on port :${port}`}
       >
         <AppIcon
@@ -90,7 +90,7 @@ function PortTesterPill({ vmId, port }: { vmId: string; port: string }) {
       {result && (
         <Badge
           tone={result.httpCode >= 200 && result.httpCode < 400 ? 'success' : 'warning'}
-          className="font-mono text-[10px]"
+          className="font-mono text-[11px]"
           title={`Status: ${result.status} (${result.responseTimeMs}ms)`}
         >
           {result.httpCode > 0 ? `${result.httpCode} (${result.responseTimeMs}ms)` : 'Timeout'}
@@ -155,7 +155,7 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
   }
 
   return (
-    <div className="mt-2 p-2 rounded-lg bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] text-xs">
+    <div className="mt-2 p-2 rounded-lg bg-[var(--ui-surface-subtle)] border border-[var(--ui-border)] text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Badge tone="accent" className="font-mono text-[11px]">
@@ -173,7 +173,7 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
             </span>
           )}
           {gitInfo.date && (
-            <span className="text-[var(--ui-text-muted)] text-[10px]">
+            <span className="text-[var(--ui-text-muted)] text-[11px]">
               • {gitInfo.date}
             </span>
           )}
@@ -182,7 +182,7 @@ function GitInfoBlock({ vmId, workingDir }: { vmId: string; workingDir: string }
         <div className="flex items-center gap-2 shrink-0">
           {confirmPull ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-[var(--ui-warn-fg)] font-medium">Pull origin?</span>
+              <span className="text-[11px] text-[var(--ui-warning-fg)] font-medium">Pull origin?</span>
               <Button size="sm" variant="primary" onClick={handlePull} disabled={pulling}>
                 Confirm
               </Button>
@@ -301,22 +301,22 @@ function FolderFilesBrowser({
   const getFileBadge = (f: FileItem) => {
     const lower = f.name.toLowerCase();
     if (lower.endsWith('.go')) {
-      return <Badge tone="accent" className="text-[10px] font-mono">Go</Badge>;
+      return <Badge tone="accent" className="text-[11px] font-mono">Go</Badge>;
     }
     if (f.isConfig) {
-      return <Badge tone="warning" className="text-[10px] font-mono">Config</Badge>;
+      return <Badge tone="warning" className="text-[11px] font-mono">Config</Badge>;
     }
     if (lower === 'dockerfile' || lower.endsWith('.dockerfile')) {
-      return <Badge tone="accent" className="text-[10px] font-mono">Docker</Badge>;
+      return <Badge tone="accent" className="text-[11px] font-mono">Docker</Badge>;
     }
     if (lower.endsWith('.mod') || lower.endsWith('.sum')) {
-      return <Badge tone="neutral" className="text-[10px] font-mono">Module</Badge>;
+      return <Badge tone="neutral" className="text-[11px] font-mono">Module</Badge>;
     }
     return null;
   };
 
   return (
-    <div className="mt-2 p-2.5 rounded-lg bg-[var(--ui-surface-muted)] border border-[var(--ui-border)] text-xs">
+    <div className="mt-2 p-2.5 rounded-lg bg-[var(--ui-surface-subtle)] border border-[var(--ui-border)] text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-[var(--ui-border)]">
         <div className="flex items-center gap-1.5">
           <Button
@@ -395,7 +395,7 @@ function FolderFilesBrowser({
               <span key={segmentPath} className="flex items-center gap-1 shrink-0">
                 <span className="text-[var(--ui-text-muted)]">/</span>
                 {isLast ? (
-                  <span className="font-semibold text-[var(--ui-text)] bg-[var(--ui-info-bg)] px-1.5 py-0.5 rounded">
+                  <span className="font-semibold text-[var(--ui-text)] bg-[var(--ui-info-soft)] px-1.5 py-0.5 rounded">
                     {segment}
                   </span>
                 ) : (
@@ -421,7 +421,7 @@ function FolderFilesBrowser({
       )}
 
       {error && (
-        <div className="p-2 mb-2 rounded bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] text-[var(--ui-danger-fg)] text-xs flex items-center gap-1.5">
+        <div className="p-2 mb-2 rounded bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] text-[var(--ui-danger-fg)] text-xs flex items-center gap-1.5">
           <AppIcon name="warning" size={13} />
           <span>{error}</span>
         </div>
@@ -469,12 +469,13 @@ function FolderFilesBrowser({
                   className="flex items-center gap-2 text-left group hover:text-[var(--ui-accent)] transition-colors w-full min-w-0"
                   title={`Open folder ${f.name}`}
                 >
-                  <AppIcon name="folder" size={14} className="text-[var(--ui-warn-fg)] shrink-0" />
+                  <AppIcon name="folder" size={14} className="text-[var(--ui-warning-fg)] shrink-0" />
                   <span className="font-semibold text-[var(--ui-text)] group-hover:underline truncate">
                     {f.name}
                   </span>
-                  <span className="ml-auto shrink-0 text-[10px] px-2 py-0.5 rounded bg-[var(--ui-surface)] border border-[var(--ui-border)] text-[var(--ui-text-muted)] font-sans font-medium">
-                    Open →
+                  <span className="ml-auto shrink-0 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-[var(--ui-surface)] border border-[var(--ui-border)] text-[var(--ui-text-muted)] font-sans font-medium">
+                    <span>Open</span>
+                    <AppIcon name="caret-right-small" size={11} />
                   </span>
                 </button>
               ) : (
@@ -670,10 +671,10 @@ export default function ServicesModal({
 
       <div className="relative w-full max-w-5xl h-[92vh] bg-[var(--ui-surface)] border border-[var(--ui-border)] rounded-xl shadow-2xl flex flex-col overflow-hidden z-10 text-[var(--ui-text)]">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-muted)]">
+        <div className="flex items-center justify-between px-6 py-3.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface-subtle)]">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-bg)] text-[var(--ui-info-fg)]">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--ui-info-soft)] text-[var(--ui-info-fg)]">
                 <AppIcon name="cache" size={18} />
               </span>
               <h2 className="text-lg font-semibold text-[var(--ui-text)]">
@@ -710,7 +711,7 @@ export default function ServicesModal({
         </div>
 
         {/* Resource Monitoring Banner */}
-        <div className="px-6 py-2.5 bg-[var(--ui-surface-muted)] border-b border-[var(--ui-border)]">
+        <div className="px-6 py-2.5 bg-[var(--ui-surface-subtle)] border-b border-[var(--ui-border)]">
           <VMResourceBar vmId={vmId} isOnline={true} compact={false} />
         </div>
 
@@ -719,8 +720,8 @@ export default function ServicesModal({
           <div
             className={`px-4 py-2 text-xs font-medium flex items-center justify-between border-b ${
               actionMessage.success
-                ? 'bg-[var(--ui-success-bg)] text-[var(--ui-success-fg)] border-[var(--ui-success-border)]'
-                : 'bg-[var(--ui-danger-bg)] text-[var(--ui-danger-fg)] border-[var(--ui-danger-border)]'
+                ? 'bg-[var(--ui-success-soft)] text-[var(--ui-success-fg)] border-[color-mix(in_srgb,var(--ui-success)_35%,transparent)]'
+                : 'bg-[var(--ui-danger-soft)] text-[var(--ui-danger-fg)] border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)]'
             }`}
           >
             <span>{actionMessage.text}</span>
@@ -799,7 +800,7 @@ export default function ServicesModal({
           )}
 
           {!loading && error && (
-            <div className="bg-[var(--ui-danger-bg)] border border-[var(--ui-danger-border)] rounded-lg p-4 text-sm text-[var(--ui-danger-fg)]">
+            <div className="bg-[var(--ui-danger-soft)] border border-[color-mix(in_srgb,var(--ui-danger)_35%,transparent)] rounded-lg p-4 text-sm text-[var(--ui-danger-fg)]">
               <p className="font-semibold">Failed to scan services: {error}</p>
               <Button
                 size="sm"
@@ -813,7 +814,7 @@ export default function ServicesModal({
           )}
 
           {cardOrder.error && (
-            <p role="status" className="text-xs text-[var(--ui-warn-fg)] mb-2">
+            <p role="status" className="text-xs text-[var(--ui-warning-fg)] mb-2">
               {cardOrder.error}
             </p>
           )}
@@ -916,9 +917,9 @@ export default function ServicesModal({
                       <div className="space-y-1.5 text-xs mt-3">
                         {service.workingDir && (
                           <div>
-                            <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--ui-surface-subtle)] p-2 rounded-lg border border-[var(--ui-border)]">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <AppIcon name="folder" size={14} className="text-[var(--ui-warn-fg)] shrink-0" />
+                                <AppIcon name="folder" size={14} className="text-[var(--ui-warning-fg)] shrink-0" />
                                 <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Folder:</span>
                                 <span className="font-mono text-[var(--ui-text)] truncate select-all">
                                   {service.workingDir}
@@ -980,7 +981,7 @@ export default function ServicesModal({
                         )}
 
                         {service.execPath && (
-                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
+                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-subtle)] p-2 rounded-lg border border-[var(--ui-border)]">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <AppIcon name="settings" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
                               <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Binary:</span>
@@ -1001,7 +1002,7 @@ export default function ServicesModal({
                         )}
 
                         {service.unitFile && (
-                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-muted)] p-2 rounded-lg border border-[var(--ui-border)]">
+                          <div className="flex items-center justify-between gap-2 bg-[var(--ui-surface-subtle)] p-2 rounded-lg border border-[var(--ui-border)]">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <AppIcon name="file" size={14} className="text-[var(--ui-text-muted)] shrink-0" />
                               <span className="text-[var(--ui-text-muted)] font-medium shrink-0">Unit File:</span>
@@ -1104,7 +1105,7 @@ export default function ServicesModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3 border-t border-[var(--ui-border)] bg-[var(--ui-surface-muted)] flex items-center justify-between text-xs text-[var(--ui-text-muted)]">
+        <div className="px-6 py-3 border-t border-[var(--ui-border)] bg-[var(--ui-surface-subtle)] flex items-center justify-between text-xs text-[var(--ui-text-muted)]">
           <span>Showing {filteredServices.length} of {services.length} services</span>
           <Button size="sm" onClick={onClose}>
             Close
