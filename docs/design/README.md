@@ -7,6 +7,21 @@
 > - [`docs/design/multiplexity-uiux-redesign.figcraft`](multiplexity-uiux-redesign.figcraft) (`13` pages)  
 > **Codebase Tokens & Primitives:** [`src/styles/globals.css`](../../src/styles/globals.css), [`src/components/ui/`](../../src/components/ui/index.ts), [`src/client/DashboardLayout.tsx`](../../src/client/DashboardLayout.tsx)
 
+## Membuka desain di FigCraft
+
+Pasang [FigCraft Desktop](https://github.com/storytold/figcraft/releases) dan font [Geist Mono](https://github.com/vercel/geist-font/releases) untuk tampilan desain lengkap. Jalankan dari root repo di macOS:
+
+```sh
+open -a FigCraft docs/design/multiplexity-pages-complete.figcraft
+open -a FigCraft docs/design/multiplexity-uiux-redesign.figcraft
+```
+
+Jika FigCraft dipasang di folder Applications akun pengguna, path aplikasi juga bisa disebutkan langsung:
+
+```sh
+open -a "$HOME/Applications/FigCraft.app" docs/design/multiplexity-pages-complete.figcraft
+```
+
 ---
 
 ## 1. Design Token Architecture (`src/styles/globals.css`)
