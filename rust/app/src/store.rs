@@ -465,6 +465,9 @@ impl Store {
             CREATE INDEX IF NOT EXISTS idx_board_card_runs_card ON board_card_runs(card_id, started_at DESC);"
         ).map_err(db_error)?;
         connection
+            .execute_batch(include_str!("notifications/schema.sql"))
+            .map_err(db_error)?;
+        connection
             .execute(
                 "DELETE FROM rust_sessions WHERE expires <= ?",
                 [chrono::Utc::now().timestamp()],

@@ -14,6 +14,7 @@ fn test_app() -> Result<(AppState, Router), AppError> {
         origin: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
         external_open: None,
         review_previews: std::sync::Arc::default(),
+        events: std::sync::Arc::default(),
     };
     let router = super::router().with_state(state.clone());
     Ok((state, router))

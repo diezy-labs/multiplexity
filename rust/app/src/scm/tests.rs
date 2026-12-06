@@ -21,6 +21,7 @@ fn test_state(directory: &std::path::Path) -> AppState {
         origin: Arc::default(),
         external_open: None,
         review_previews: Arc::default(),
+        events: Arc::default(),
     }
 }
 
