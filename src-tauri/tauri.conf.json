@@ -16,7 +16,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["../public/brand/multiplexity.ico"],
+    "icon": ["../public/brand/multiplexity.ico", "../public/brand/multiplexity-mark-small.png"],
     "resources": { "../dist/client/": "frontend/" },
     "windows": {
       "nsis": { "installMode": "currentUser", "compression": "lzma" }
