@@ -238,6 +238,49 @@ pub fn is_env_allowed(state: &AppState, user_id: &str, env: &str) -> bool {
     DEFAULT_ENVS.iter().any(|item| item.eq_ignore_ascii_case(&lower))
 }
 
+// Environment stored on the target row; empty when the row is missing or unscoped.
+pub fn stored_env(state: &AppState, user_id: &str, table: &str, id: &str) -> String {
+    let (sql, params) = match table {
+        "vms" => (
+            "SELECT environment FROM vms WHERE id=? AND user_id=?",
+            vec![json!(id), json!(user_id)],
+        ),
+        "kong_connections" => (
+            "SELECT environment FROM kong_connections WHERE user_id=?",
+            vec![json!(user_id)],
+        ),
+        "openshift_clusters" if id.is_empty() => (
+            "SELECT environment FROM openshift_clusters WHERE user_id=? ORDER BY updated_at DESC LIMIT 1",
+            vec![json!(user_id)],
+        ),
+        "openshift_clusters" => (
+            "SELECT environment FROM openshift_clusters WHERE id=? AND user_id=?",
+            vec![json!(id), json!(user_id)],
+        ),
+        _ => return String::new(),
+    };
+    state
+        .db
+        .one(sql, &params)
+        .ok()
+        .flatten()
+        .and_then(|row| row["environment"].as_str().map(|s| s.trim().to_owned()))
+        .unwrap_or_default()
+}
+
+// Resolves the environment of an ops target from storage, ignoring any client-sent value.
+pub fn op_env(state: &AppState, user_id: &str, op_type: &str, body: &Value) -> String {
+    let field = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_owned();
+    match op_type {
+        "vm_service" | "vm_config" => stored_env(state, user_id, "vms", &field("vmId")),
+        "kong_mutate" => stored_env(state, user_id, "kong_connections", ""),
+        "ocp_rollout" | "ocp_configmap" => {
+            stored_env(state, user_id, "openshift_clusters", &field("clusterId"))
+        }
+        _ => String::new(),
+    }
+}
+
 pub async fn get_policies(
     State(state): State<AppState>,
     Extension(user): Extension<User>,

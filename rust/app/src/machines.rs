@@ -86,6 +86,7 @@ fn public_vm(row: Value) -> Value {
         "port": row["port"],
         "username": row["username"],
         "authType": auth_type,
+        "environment": text(&row, "environment"),
         "hasPrivateKey": !text(&row, "private_key_encrypted").is_empty(),
         "hasPassphrase": !text(&row, "passphrase_encrypted").is_empty(),
         "createdAt": row["created_at"],
@@ -161,7 +162,7 @@ async fn create(
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     state.db.execute(
-        "INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag,auth_type,private_key_encrypted,private_key_iv,private_key_auth_tag,passphrase_encrypted,passphrase_iv,passphrase_auth_tag) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO vms(id,user_id,label,host,port,username,encrypted_password,encryption_iv,encryption_auth_tag,auth_type,private_key_encrypted,private_key_iv,private_key_auth_tag,passphrase_encrypted,passphrase_iv,passphrase_auth_tag,environment) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         &[
             json!(id),
             json!(user.id),
@@ -179,6 +180,7 @@ async fn create(
             json!(pass_enc.ciphertext),
             json!(pass_enc.iv),
             json!(pass_enc.auth_tag),
+            json!(text(&body, "environment").trim()),
         ],
     )?;
     Ok((
@@ -204,6 +206,10 @@ async fn update(
     if body.get("port").is_some() {
         columns.push("port=?".into());
         values.push(json!(port(body.get("port"), 22)?));
+    }
+    if body.get("environment").is_some() {
+        columns.push("environment=?".into());
+        values.push(json!(text(&body, "environment").trim()));
     }
     if body.get("authType").is_some() {
         let kind = auth_type_value(text(&body, "authType"))?;
@@ -584,10 +590,10 @@ async fn service_action(
 ) -> ApiResult {
     let action = text(&body, "action").to_owned();
     let unit = text(&body, "serviceName").trim().to_owned();
-    let env = text(&body, "environment").trim().to_owned();
+    let env = crate::pilot::policies::stored_env(&state, &user.id, "vms", &id);
     let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
     let mutating = matches!(action.as_str(), "start" | "stop" | "restart");
-    if mutating && !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+    if mutating && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
         let _ = crate::pilot::ops::record_receipt(
             &state, &user, None, "vm_service", &id, "vm_service", env_label, &unit, "systemd", env_label,
             "denied", "Target rejected by non-production policy.", "No changes made.",
@@ -772,9 +778,9 @@ async fn save_file(
     Json(body): Json<Value>,
 ) -> ApiResult {
     let path = text(&body, "path").trim().to_owned();
-    let env = text(&body, "environment").trim().to_owned();
+    let env = crate::pilot::policies::stored_env(&state, &user.id, "vms", &id);
     let env_label = if env.is_empty() { "unscoped" } else { env.as_str() };
-    if !env.is_empty() && !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
+    if !crate::pilot::policies::is_env_allowed(&state, &user.id, &env) {
         let _ = crate::pilot::ops::record_receipt(
             &state, &user, None, "vm_config", &id, "vm_config", env_label, &path, "file", env_label,
             "denied", "Target rejected by non-production policy.", "No changes made.",

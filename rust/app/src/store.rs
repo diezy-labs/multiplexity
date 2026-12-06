@@ -72,6 +72,9 @@ impl Store {
             ),
             ("database_connections", "ssl_mode", "TEXT NOT NULL DEFAULT ''"),
             ("openshift_clusters", "ca_pem", "TEXT NOT NULL DEFAULT ''"),
+            ("vms", "environment", "TEXT NOT NULL DEFAULT ''"),
+            ("openshift_clusters", "environment", "TEXT NOT NULL DEFAULT ''"),
+            ("kong_connections", "environment", "TEXT NOT NULL DEFAULT ''"),
             ("ai_conversations", "project_id", "TEXT NOT NULL DEFAULT ''"),
             ("ai_conversations", "pinned", "INTEGER NOT NULL DEFAULT 0"),
         ] {

@@ -26,6 +26,7 @@ interface VM {
   port: number;
   username: string;
   authType?: 'password' | 'key';
+  environment?: string;
   hasPrivateKey?: boolean;
   hasPassphrase?: boolean;
   createdAt: string;
@@ -42,6 +43,7 @@ interface AddVMFormData {
   port: string;
   username: string;
   authType: 'password' | 'key';
+  environment: string;
   password: string;
   privateKey: string;
   passphrase: string;
@@ -53,6 +55,7 @@ const initialFormData: AddVMFormData = {
   port: '22',
   username: '',
   authType: 'password',
+  environment: '',
   password: '',
   privateKey: '',
   passphrase: '',
@@ -281,6 +284,21 @@ function AddVMModal({
           </div>
 
           <div>
+            <label htmlFor="vm-environment" className="block text-sm font-medium mb-1">
+              Environment
+            </label>
+            <input
+              id="vm-environment"
+              type="text"
+              value={formData.environment}
+              onChange={(e) => setFormData({ ...formData, environment: e.target.value })}
+              className="ui-field w-full"
+              placeholder="e.g. staging (mutations are blocked when empty or production)"
+              disabled={isSubmitting}
+            />
+          </div>
+
+          <div>
             <label htmlFor="vm-host" className="block text-sm font-medium mb-1">
               Host
             </label>
@@ -429,6 +447,7 @@ function EditVMModal({
     port: number;
     username: string;
     authType: 'password' | 'key';
+    environment: string;
     password: string;
     privateKey: string;
     passphrase: string;
@@ -439,6 +458,7 @@ function EditVMModal({
   const [port, setPort] = useState(String(vm.port));
   const [username, setUsername] = useState(vm.username);
   const [authType, setAuthType] = useState<'password' | 'key'>(vm.authType || 'password');
+  const [environment, setEnvironment] = useState(vm.environment || '');
   const [password, setPassword] = useState('');
   const [privateKey, setPrivateKey] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -454,6 +474,7 @@ function EditVMModal({
         port: parseInt(port, 10) || 22,
         username: username.trim(),
         authType,
+        environment: environment.trim(),
         password,
         privateKey,
         passphrase,
@@ -487,6 +508,17 @@ function EditVMModal({
               onChange={(e) => setLabel(e.target.value)}
               className="ui-field w-full"
               required
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-vm-environment" className="block text-sm font-medium mb-1">Environment</label>
+            <input
+              id="edit-vm-environment"
+              type="text"
+              value={environment}
+              onChange={(e) => setEnvironment(e.target.value)}
+              className="ui-field w-full"
+              placeholder="e.g. staging (mutations are blocked when empty or production)"
             />
           </div>
           <div>
@@ -892,6 +924,7 @@ export default function DashboardPage() {
     port: number;
     username: string;
     authType: 'password' | 'key';
+    environment: string;
     password: string;
     privateKey: string;
     passphrase: string;
@@ -903,6 +936,7 @@ export default function DashboardPage() {
     if (data.port !== editVm.port) body.port = data.port;
     if (data.username !== editVm.username) body.username = data.username;
     if (data.authType !== (editVm.authType || 'password')) body.authType = data.authType;
+    if (data.environment !== (editVm.environment || '')) body.environment = data.environment;
     if (data.password) body.password = data.password;
     if (data.privateKey.trim()) body.privateKey = data.privateKey.trim();
     if (data.passphrase) body.passphrase = data.passphrase;
@@ -940,6 +974,7 @@ export default function DashboardPage() {
           port: parseInt(formData.port, 10),
           username: formData.username.trim(),
           authType: formData.authType,
+          environment: formData.environment.trim(),
           password: formData.password,
           privateKey: formData.privateKey.trim(),
           passphrase: formData.passphrase,

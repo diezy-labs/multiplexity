@@ -17,7 +17,7 @@ export default function KongaPage() {
   const { notify } = useSnackbar();
   const [entity,setEntity] = useState<Entity>('services'); const [items,setItems] = useState<Item[]>([]); const [services,setServices] = useState<Item[]>([]);
   const [confirmation,setConfirmation]=useState<Confirmation>();
-  const [adminUrl,setAdminUrl] = useState(''); const [token,setToken] = useState(''); const [hasToken,setHasToken] = useState(false); const [clearToken,setClearToken] = useState(false); const [connected,setConnected] = useState(false); const [params] = useSearchParams();
+  const [adminUrl,setAdminUrl] = useState(''); const [environment,setEnvironment] = useState(''); const [token,setToken] = useState(''); const [hasToken,setHasToken] = useState(false); const [clearToken,setClearToken] = useState(false); const [connected,setConnected] = useState(false); const [params] = useSearchParams();
   const connectFromLibrary = params.get('connect') === '1';
   const [connectionOpen,setConnectionOpen] = useState(connectFromLibrary);
   const [busy,setBusy] = useState(false); const [message,setMessage] = useState(''); const [offset,setOffset] = useState<string | null>(null);
@@ -36,14 +36,14 @@ export default function KongaPage() {
   }, [entity,read]);
   useEffect(() => {
     const abort = new AbortController();
-    void fetch('/api/konga?entity=connection',{signal:abort.signal}).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setAdminUrl(data.adminUrl); setHasToken(data.hasToken); setConnected(data.connected); setConnectionOpen(connectFromLibrary || !data.connected); }).catch(error=>{if (!abort.signal.aborted) setMessage(error.message);});
+    void fetch('/api/konga?entity=connection',{signal:abort.signal}).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error); setAdminUrl(data.adminUrl); setEnvironment(data.environment || ''); setHasToken(data.hasToken); setConnected(data.connected); setConnectionOpen(connectFromLibrary || !data.connected); }).catch(error=>{if (!abort.signal.aborted) setMessage(error.message);});
     const query = new URLSearchParams(window.location.search); if (query.get('name')) { setName(query.get('name')!.replace(/[^a-zA-Z0-9._~-]/g,'-')); setUpstream(query.get('upstream') || ''); setEditing(true); }
     return () => abort.abort();
   }, [connectFromLibrary]);
   useEffect(() => { if (connected) void load(); }, [connected,load]);
   async function run(action: () => Promise<void>) { setBusy(true); setMessage(''); try { await action(); } catch (error) { setMessage(error instanceof Error ? error.message : 'Request failed.'); } finally { setBusy(false); } }
   async function connect() {
-    const response = await fetch('/api/konga',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({adminUrl,token,clearToken})}); const data = await response.json(); if (!response.ok) throw new Error(data.error);
+    const response = await fetch('/api/konga',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({adminUrl,token,clearToken,environment})}); const data = await response.json(); if (!response.ok) throw new Error(data.error);
     setToken(''); setHasToken(!!token || hasToken && !clearToken); setClearToken(false); setConnected(true); setConnectionOpen(false); setMessage(`Kong ${data.version}`); notify({ message: `Connected to Kong ${data.version}`, tone: 'success' }); window.dispatchEvent(new Event('library-apps-changed')); await load();
   }
   async function edit(item?: Item) {
@@ -58,7 +58,6 @@ export default function KongaPage() {
       opType: 'kong_mutate',
       target: name,
       kind: entity === 'services' ? 'KongService' : 'KongRoute',
-      environment: 'staging',
       method,
       diffPreview: JSON.stringify(data, null, 2),
       payload: { entity, id, data },
@@ -69,7 +68,7 @@ export default function KongaPage() {
   async function executePreviewedMutation() {
     if (!opsPreview) return;
     await run(async () => {
-      const res = await executeOpsAction(opsPreview.request);
+      const res = await executeOpsAction(opsPreview.request, opsPreview.preview.previewToken);
       const receiptStatus = res.receipt?.status || 'recorded';
       if (res.success === false) {
         throw new Error(res.receipt?.summary || `Gateway action ended with status: ${receiptStatus}`);
@@ -86,7 +85,6 @@ export default function KongaPage() {
         opType: 'kong_mutate',
         target: item.name || item.id,
         kind: entity === 'services' ? 'KongService' : 'KongRoute',
-        environment: 'staging',
         method: 'DELETE',
         diffPreview: `DELETE ${entity}/${item.id} (${item.name || item.id})`,
         payload: { entity, id: item.id },
@@ -103,7 +101,7 @@ export default function KongaPage() {
   const pagedItems = filteredItems.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return <div className="mx-auto max-w-6xl space-y-5">{confirmation&&<ConfirmDialog confirmation={confirmation} onClose={()=>setConfirmation(undefined)}/>}<PageActions><div className="flex flex-wrap items-center gap-1.5">{adminUrl && <Button size="sm" variant="ghost" onClick={() => void openExternalUrl(adminUrl)}>Open Kong Admin <AppIcon name="arrow-up-right" size={13} /></Button>}<Button size="sm" variant="ghost" onClick={()=>setConnectionOpen(value=>!value)}>Connection</Button><Button size="sm" variant="ghost" leadingIcon={<AppIcon name="reload" size={13} className={busy ? 'animate-spin' : ''} />} disabled={busy || !connected} onClick={()=>void load()}>Refresh</Button></div></PageActions>
-    {connectionOpen && <Card as="section" className="p-4 max-w-xl"><form onSubmit={event=>{event.preventDefault();void run(connect);}} className="grid gap-3"><label className="text-sm">Kong Admin URL<input aria-label="Kong Admin URL" type="url" required className={`${field} mt-1`} value={adminUrl} onChange={event=>setAdminUrl(event.target.value)} placeholder="http://host:8001" /></label><label className="text-sm">Admin token<input aria-label="Kong Admin token" type="password" autoComplete="off" className={`${field} mt-1`} value={token} onChange={event=>setToken(event.target.value)} placeholder={hasToken ? 'Saved' : 'Optional'} /></label>{hasToken && <Checkbox size="sm" checked={clearToken} onCheckedChange={setClearToken} label="Clear saved token" />}<Button variant="primary" type="submit" disabled={busy} className="justify-self-start">Connect</Button><p className="text-xs text-[var(--ui-text-muted)]">Use the Admin URL from your Konga connection settings.</p></form></Card>}
+    {connectionOpen && <Card as="section" className="p-4 max-w-xl"><form onSubmit={event=>{event.preventDefault();void run(connect);}} className="grid gap-3"><label className="text-sm">Kong Admin URL<input aria-label="Kong Admin URL" type="url" required className={`${field} mt-1`} value={adminUrl} onChange={event=>setAdminUrl(event.target.value)} placeholder="http://host:8001" /></label><label className="text-sm">Admin token<input aria-label="Kong Admin token" type="password" autoComplete="off" className={`${field} mt-1`} value={token} onChange={event=>setToken(event.target.value)} placeholder={hasToken ? 'Saved' : 'Optional'} /></label><label className="text-sm">Environment<input aria-label="Kong environment" className={`${field} mt-1`} value={environment} onChange={event=>setEnvironment(event.target.value)} placeholder="e.g. staging (mutations blocked when empty or production)" /></label>{hasToken && <Checkbox size="sm" checked={clearToken} onCheckedChange={setClearToken} label="Clear saved token" />}<Button variant="primary" type="submit" disabled={busy} className="justify-self-start">Connect</Button><p className="text-xs text-[var(--ui-text-muted)]">Use the Admin URL from your Konga connection settings.</p></form></Card>}
     <div className="flex flex-wrap gap-3 items-center"><PanelTabs ariaLabel="Gateway entities" size="sm" value={entity} onChange={type=>{setEntity(type);setSearch('');setPage(1);}} tabs={[{id:'services',label:'Services'},{id:'routes',label:'Routes'}]} /><input aria-label="Search gateway" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder="Search…" className={`${field} ui-field-sm max-w-xs`} /><Button variant="primary" size="sm" disabled={!connected || busy} onClick={()=>void edit()} className="ml-auto">Add {entity === 'services' ? 'service' : 'route'}</Button></div>
     {busy ? <Skeleton variant="grid" rows={3} cols={3} label="Loading…" /> : message ? <p role="status" className="text-sm text-[var(--ui-text-muted)]">{message}</p> : null}
     <section aria-label={entity === 'services' ? 'Kong services list' : 'Kong routes list'}>

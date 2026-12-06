@@ -5,7 +5,6 @@ export interface OpsPreviewRequest {
   namespace?: string;
   target: string;
   kind?: string;
-  environment?: string;
   method?: string;
   vmId?: string;
   summary?: string;
@@ -24,6 +23,7 @@ export interface OpsPreviewResponse {
     environment: string;
     impact: string;
     diffPreview?: string;
+    previewToken?: string;
   };
 }
 
@@ -35,10 +35,10 @@ export async function requestOpsPreview(req: OpsPreviewRequest): Promise<OpsPrev
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Policy preview failed.');
-  return data.preview;
+  return { ...data.preview, previewToken: data.previewToken };
 }
 
-export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPreviewRequest): Promise<{
+export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPreviewRequest, previewToken?: string): Promise<{
   receipt?: { id?: string; status?: string; summary?: string };
   result?: T;
   success?: boolean;
@@ -46,7 +46,7 @@ export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPrev
   const res = await fetch('/api/ops/execute', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, previewToken }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Operation execution failed.');
@@ -56,17 +56,24 @@ export async function executeOpsAction<T = Record<string, unknown>>(req: OpsPrev
 export async function openExternalUrl(url: string): Promise<void> {
   const trimmed = url.trim();
   if (!trimmed) return;
+  let res: Response;
   try {
-    const res = await fetch('/api/external/open', {
+    res = await fetch('/api/external/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: trimmed }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Blocked external URL.');
-    if (data.desktop) return;
   } catch {
-    // Fallback to browser window.open for direct web sessions unless explicitly blocked
+    // Network failure only: fall back to the browser for direct web sessions.
+    window.open(trimmed, '_blank', 'noopener,noreferrer');
+    return;
   }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    // Backend rejected the URL: never fall back to window.open.
+    console.warn(data.error || 'Blocked external URL.');
+    return;
+  }
+  if (data.desktop) return;
   window.open(trimmed, '_blank', 'noopener,noreferrer');
 }

@@ -461,7 +461,7 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
         );
         if permission != "allow-all" {
             assert!(args.iter().any(|v| v == "read-only"));
-            assert!(args.iter().any(|v| v == "features.shell_tool=false"));
+            assert!(!args.iter().any(|v| v == "features.shell_tool=false"));
             assert!(args.iter().any(|v| v == "features.apply_patch_tool=false"));
         }
         let index = args

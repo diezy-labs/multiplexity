@@ -554,7 +554,6 @@ export default function ServicesModal({
         clusterLabel: vmLabel,
         target: serviceName,
         kind: 'SystemdUnit',
-        environment: 'staging',
         summary: `Run systemctl ${action} on ${serviceName}`,
         payload: { serviceName, action },
       });
@@ -600,7 +599,7 @@ export default function ServicesModal({
     }
   }, []);
 
-  const handleServiceAction = async (serviceName: string, action: 'restart' | 'stop' | 'start') => {
+  const handleServiceAction = async (serviceName: string, action: 'restart' | 'stop' | 'start', previewToken?: string) => {
     setActionLoading(`${serviceName}:${action}`);
     setOpsPreview(null);
     setActionMessage(null);
@@ -612,9 +611,8 @@ export default function ServicesModal({
         clusterLabel: vmLabel,
         target: serviceName,
         kind: 'SystemdUnit',
-        environment: 'staging',
         payload: { serviceName, action },
-      });
+      }, previewToken);
       const status = res.receipt?.status || (res.success ? 'success' : 'unknown');
       if (res.success) {
         setActionMessage({ text: `Successfully ran ${action} on ${serviceName} (${status})`, success: true });
@@ -1119,7 +1117,7 @@ export default function ServicesModal({
           preview={opsPreview.preview}
           targetLabel={`${vmLabel} · ${opsPreview.serviceName}`}
           busy={Boolean(actionLoading)}
-          onConfirm={() => void handleServiceAction(opsPreview.serviceName, opsPreview.action)}
+          onConfirm={() => void handleServiceAction(opsPreview.serviceName, opsPreview.action, opsPreview.preview.previewToken)}
           onClose={() => setOpsPreview(null)}
         />
       )}
