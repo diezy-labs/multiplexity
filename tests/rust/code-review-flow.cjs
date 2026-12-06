@@ -173,7 +173,7 @@ async function verifyLibrary(evaluate, { capture } = {}) {
     await evaluate("location.assign('/library?app=mcp'); true").catch(() => {});
     await waitFor(evaluate, text('Smoke MCP') + ' && Boolean(' + button('Inspect / Run Tool') + ')', 'Library renders the probed MCP tool');
     await click(evaluate, button('Inspect / Run Tool'), 'open read-only MCP runner');
-    await waitFor(evaluate, text('Run MCP Tool: smoke_inspect'), 'MCP runner opens');
+    await waitFor(evaluate, text('Run MCP Tool (Read-Only)'), 'MCP runner opens');
     await click(evaluate, button('Cancel'), 'close MCP runner without running');
   });
 }

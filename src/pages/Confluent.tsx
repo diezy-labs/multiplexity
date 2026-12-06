@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import Select from '@/components/Select';
 import { AppIcon, Badge, Button, Card, EmptyState, PanelTabs } from '@/components/ui';
 import { openExternalUrl } from '@/lib/ops-preview';
@@ -102,6 +103,25 @@ function lagTone(totalLag: number | null): 'neutral' | 'warning' | 'danger' {
   return 'neutral';
 }
 
+// Lag text carries a !/!! prefix so severity is not colour-only (WCAG 1.4.1).
+function lagLabel(totalLag: number | null): string {
+  if (totalLag === null) return 'Unavailable';
+  const n = formatLag(totalLag);
+  if (totalLag >= 1000) return `!! ${n} lag`;
+  if (totalLag > 0) return `! ${n} lag`;
+  return '0 lag';
+}
+
+function groupStateTone(state: string): 'success' | 'warning' | 'neutral' {
+  switch (state.toUpperCase()) {
+    case 'STABLE': return 'success';
+    case 'REBALANCING': return 'warning';
+    default: return 'neutral';
+  }
+}
+
+const PARTIAL_ERROR_CLASS = 'rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3';
+
 export default function ConfluentPage() {
   const [connectors, setConnectors] = useState<ConfluentConnector[]>([]);
   const [selectedId, setSelectedId] = useState('');
@@ -153,6 +173,9 @@ export default function ConfluentPage() {
   );
   const consoleUrl = typeof connectorConfig.consoleUrl === 'string' ? connectorConfig.consoleUrl.trim() : '';
   const schemaRegistryConfigured = typeof connectorConfig.schemaRegistryUrl === 'string' && connectorConfig.schemaRegistryUrl.trim().length > 0;
+
+  const rawMode = metadata?.mode ?? (typeof connectorConfig.mode === 'string' ? connectorConfig.mode : '');
+  const modeLabel = rawMode === 'cloud' ? 'Confluent Cloud' : rawMode === 'platform' ? 'Platform' : '';
 
   function selectConnector(id: string) {
     request.current?.abort();
@@ -280,7 +303,8 @@ export default function ConfluentPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="text-base font-semibold">Confluent Topics, Lag &amp; Schemas</h2>
-          <Badge tone="neutral" iconName="trust">Metadata Only</Badge>
+          {modeLabel && <Badge tone="accent">{modeLabel}</Badge>}
+          <Badge tone="neutral" iconName="trust">Read-Only</Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {consoleUrl && (
@@ -302,6 +326,11 @@ export default function ConfluentPage() {
           </Button>
         </div>
       </div>
+
+      <p role="note" className="flex items-center gap-1.5 text-xs text-[var(--ui-text-muted)]">
+        <AppIcon name="trust" size={14} className="shrink-0" />
+        <span>Metadata Only — message payloads are never consumed.</span>
+      </p>
 
       {!connectors.length ? (
         <Card as="section" className="p-4">
@@ -360,7 +389,7 @@ export default function ConfluentPage() {
               {activeTab === 'topics' && (
                 <div className="space-y-2">
                   {metadata.partialErrors.topics && (
-                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                    <div role="status" className={PARTIAL_ERROR_CLASS}>
                       {metadata.partialErrors.topics}
                     </div>
                   )}
@@ -384,7 +413,7 @@ export default function ConfluentPage() {
               {activeTab === 'lag' && (
                 <div className="space-y-2">
                   {metadata.partialErrors.consumerGroups && (
-                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                    <div role="status" className={PARTIAL_ERROR_CLASS}>
                       {metadata.partialErrors.consumerGroups}
                     </div>
                   )}
@@ -411,11 +440,11 @@ export default function ConfluentPage() {
                             <tr key={group.groupId}>
                               <td className="px-3 py-2 font-mono">{group.groupId}</td>
                               <td className="px-3 py-2">
-                                <Badge tone={group.state === 'STABLE' ? 'success' : 'warning'}>{group.state}</Badge>
+                                <Badge tone={groupStateTone(group.state)}>{group.state}</Badge>
                               </td>
                               <td className="px-3 py-2">
                                 <Badge tone={lagTone(group.totalLag)} dot>
-                                  {formatLag(group.totalLag)}
+                                  {lagLabel(group.totalLag)}
                                 </Badge>
                               </td>
                               <td className="px-3 py-2 font-mono">{formatLag(group.maxLag)}</td>
@@ -431,18 +460,17 @@ export default function ConfluentPage() {
               {activeTab === 'schemas' && (
                 <div className="space-y-2">
                   {metadata.partialErrors.schemas && (
-                    <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+                    <div role="status" className={PARTIAL_ERROR_CLASS}>
                       {metadata.partialErrors.schemas}
                     </div>
                   )}
                   {metadata.schemas.length === 0 && !metadata.partialErrors.schemas ? (
                     <EmptyState
                       title="No Schema Registry subjects"
-                      description={
-                        schemaRegistryConfigured
-                          ? 'Schema Registry returned zero subjects.'
-                          : 'Configure Schema Registry URL in Settings → Integrations.'
-                      }
+                      description={schemaRegistryConfigured ? 'Schema Registry returned zero subjects.' : undefined}
+                      action={!schemaRegistryConfigured ? (
+                        <Link className="underline" to="/settings?section=integrations">Configure Schema Registry in Settings</Link>
+                      ) : undefined}
                     />
                   ) : metadata.schemas.length > 0 ? (
                     <div

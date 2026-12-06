@@ -69,7 +69,7 @@ async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
   await waitForRouteSettled(evaluate, route);
   if (route === '/library?app=mcp') {
     await page.getByRole('button', { name: 'Inspect / Run Tool' }).click();
-    await page.getByRole('dialog', { name: 'Run MCP Tool: smoke_inspect' }).waitFor();
+    await page.getByRole('dialog', { name: 'Run MCP Tool (Read-Only)' }).waitFor();
   }
   if (route.startsWith('/code-review?')) {
     await page.getByRole('heading', { name: /Use UTC dates in release notes/ }).waitFor();
