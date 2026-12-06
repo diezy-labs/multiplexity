@@ -113,12 +113,12 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
       </SnackbarProvider>,
     );
     fireEvent.change(screen.getByLabelText('Argument service'), { target: { value: 'checkout' } });
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & Run/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Execute/i }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('428 Precondition Required');
 
     callStatus = 200;
-    fireEvent.click(screen.getByRole('button', { name: /Confirm & Run/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm & Execute/i }));
     await waitFor(() => {
       expect(screen.getByText(/checkout healthy \(redacted\)/i)).toBeTruthy();
     });
@@ -175,7 +175,7 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
     const runBtn = await screen.findByRole('button', { name: 'Inspect / Run Tool' });
     fireEvent.click(runBtn);
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByText('Run MCP Tool: smoke_inspect')).toBeTruthy();
+    expect(screen.getByText('Run MCP Tool (Read-Only)')).toBeTruthy();
   });
 
   it('FE-TECH-02: ConfluentPage renders Topics, Lag, and scoped Schema Registry partialError, and saves snapshot to case', async () => {
@@ -244,12 +244,12 @@ describe('FE-TECH-01..06 Contract-First Verification', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Consumer Groups & Lag/i }));
     expect(screen.getByText('billing-consumer')).toBeTruthy();
-    expect(screen.getByText('1,420')).toBeTruthy();
+    expect(screen.getByText('!! 1,420 lag')).toBeTruthy();
     const unavailable = screen.getByRole('row', { name: /lag-unavailable/ });
     expect(within(unavailable).getAllByText('Unavailable')).toHaveLength(2);
 
     fireEvent.click(screen.getByRole('tab', { name: /Schema Registry/i }));
-    expect(screen.getByRole('alert').textContent).toContain('HTTP 403 from Schema Registry');
+    expect(screen.getByRole('status').textContent).toContain('HTTP 403 from Schema Registry');
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Metadata to Evidence Case' }));
     await waitFor(() => {

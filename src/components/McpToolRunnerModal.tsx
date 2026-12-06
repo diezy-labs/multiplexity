@@ -28,6 +28,8 @@ interface CaseOption {
   environment?: string;
 }
 
+const REPROBE_HINT = 'Re-probe server tools in Integrations if the tool list changed.';
+
 function extractSchemaFields(inputSchema?: Record<string, unknown>): {
   properties: Record<string, SchemaProperty>;
   required: Set<string>;
@@ -159,8 +161,9 @@ export default function McpToolRunnerModal({
       if (!res.ok) {
         const msg = data.error || data.detail || `MCP call failed (HTTP ${res.status}).`;
         if (res.status === 428 || res.status === 412) {
-          throw new Error(`${res.status} Precondition Required: ${msg} Review parameters and confirm again.`);
+          throw new Error(`${res.status} Precondition Required: ${msg} Review parameters and confirm again. ${REPROBE_HINT}`);
         }
+        if (res.status === 400) throw new Error(`${msg} ${REPROBE_HINT}`);
         throw new Error(msg);
       }
       setResult({
@@ -246,20 +249,28 @@ export default function McpToolRunnerModal({
   }
 
   return (
-    <Dialog title={`Run MCP Tool: ${tool.name}`} onClose={onClose} className="max-w-2xl">
+    <Dialog title="Run MCP Tool (Read-Only)" onClose={onClose} className="max-w-2xl">
       <div className="space-y-3 text-xs">
         <div className="rounded-xl border border-[var(--ui-border)] bg-[var(--ui-surface-elevated)] p-3 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="accent" iconName="trust">Read-Only MCP Call</Badge>
-            <strong className="text-sm">{server.label}</strong>
-            <span className="font-mono text-[var(--ui-text-muted)] break-all">{server.target}</span>
-          </div>
+          <Badge tone="accent" iconName="trust">Read-Only MCP Call</Badge>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            <dt className="text-[var(--ui-text-muted)]">Server</dt>
+            <dd className="font-semibold">{server.label}</dd>
+            <dt className="text-[var(--ui-text-muted)]">Origin</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <span className="font-mono break-all">{server.target}</span>
+              <Badge>{server.transport}</Badge>
+            </dd>
+            <dt className="text-[var(--ui-text-muted)]">Tool</dt>
+            <dd className="font-mono">{tool.name}</dd>
+          </dl>
           {tool.description && <p className="text-[var(--ui-text-secondary)]">{tool.description}</p>}
-          <p role="note" className="text-[var(--ui-text-muted)] flex items-center gap-1.5">
-            <AppIcon name="info" size={14} className="shrink-0" />
-            <span>Read-only tool · output redacted &amp; capped at 24k chars.</span>
-          </p>
         </div>
+
+        <p role="note" className="flex items-start gap-1.5 rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
+          <AppIcon name="warning" size={14} className="mt-0.5 shrink-0" />
+          <span>The server declares this tool read-only. Confirm that you trust the server and its credentials grant only read access. Text output is capped at 24k characters and redacted.</span>
+        </p>
 
         {serverDisabled && (
           <div role="alert" className="rounded-xl border border-[color-mix(in_srgb,var(--ui-warning)_40%,transparent)] bg-[var(--ui-warning-soft)] text-[var(--ui-warning-fg)] p-3">
@@ -363,18 +374,22 @@ export default function McpToolRunnerModal({
             disabled={!canSubmit}
             onClick={() => void executeToolCall()}
           >
-            {busy ? 'Running Tool…' : 'Confirm & Run (Read-Only)'}
+            {busy ? 'Executing…' : 'Confirm & Execute (Read-Only)'}
           </Button>
         </div>
 
+        <div aria-live="polite" aria-busy={busy} role="status" className="sr-only">
+          {busy ? 'Executing tool…' : result ? (result.isError ? 'Tool returned an error.' : 'Tool call completed.') : ''}
+        </div>
+
         {result && (
-          <div className="border-t border-[var(--ui-border)] pt-3 space-y-2.5">
+          <div aria-busy={busy} className="border-t border-[var(--ui-border)] pt-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold">Redacted Output</span>
                 {result.isError && <Badge tone="danger" iconName="warning">Tool Returned Error (isError)</Badge>}
-                {result.truncated && <Badge tone="warning" iconName="warning">Output Truncated (24k char cap)</Badge>}
-                {!result.isError && <Badge tone="success" dot>Read-Only OK</Badge>}
+                {result.truncated && <Badge tone="warning" iconName="warning">Output truncated at 24k chars</Badge>}
+                {!result.isError && <Badge tone="success" dot>Completed · Read-Only</Badge>}
               </div>
               <Button size="sm" leadingIcon={<AppIcon name="copy" size={13} />} onClick={() => void copyOutput()}>
                 {copied ? 'Copied' : 'Copy Output'}
