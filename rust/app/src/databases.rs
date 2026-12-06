@@ -298,7 +298,17 @@ async fn update(
     values.extend([json!(id), json!(user.id)]);
     state.db.execute(&format!("UPDATE database_connections SET {},updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?",columns.join(",")),&values)?;
     close_pools(&state, &user.id, &id).await;
-    Ok(Json(public(config(&state, &user.id, &id)?, "disconnected")))
+    let updated = config(&state, &user.id, &id)?;
+    crate::pilot::ops::log_env_change(
+        &state,
+        &user,
+        "database connection",
+        &id,
+        text(&updated, "label"),
+        text(&old, "environment"),
+        text(&updated, "environment"),
+    )?;
+    Ok(Json(public(updated, "disconnected")))
 }
 async fn close_pools(state: &AppState, user: &str, id: &str) {
     let prefix = key(state, user, id, "");

@@ -216,7 +216,7 @@ pub fn redact_for_user(state: &AppState, user_id: &str, input: &str) -> String {
 }
 
 // Canonical production rule; the UI renders the classification returned by the API.
-// Matches whole tokens (split on non-alphanumerics), so "nonprod" and "product" are not prod.
+// Matches tokens (split on non-alphanumerics), so "nonprod" and "product" are not prod.
 pub fn is_prod_env(env: &str) -> bool {
     env.trim()
         .to_ascii_lowercase()
@@ -225,9 +225,16 @@ pub fn is_prod_env(env: &str) -> bool {
 }
 
 // "pre" stays blocked on purpose: preprod usually shares prod data paths.
+// Glued labels (prodeu, prodcluster, euprod) count too; "non*" and "product*" (not "production*") do not.
 fn is_prod_token(token: &str) -> bool {
     let word = token.strip_prefix("pre").unwrap_or(token).trim_end_matches(|c: char| c.is_ascii_digit());
-    matches!(word, "prod" | "production" | "prd" | "live")
+    if word == "live" {
+        return true;
+    }
+    if word.starts_with("non") || (word.starts_with("product") && !word.starts_with("production")) {
+        return false;
+    }
+    ["prod", "prd"].iter().any(|p| word.starts_with(p) || word.ends_with(p))
 }
 
 fn is_blocked_prod_env(env: &str) -> bool {
@@ -469,8 +476,15 @@ mod prod_rule_tests {
         ("nonprod-prod", true),
         ("non-prod", true),
         ("eu_production", true),
+        ("prodeu", true),
+        ("prodcluster", true),
+        ("euprod", true),
+        ("eu-prd", true),
+        ("prdeu", true),
         ("nonprod", false),
+        ("nonprodeu", false),
         ("product-demo", false),
+        ("products", false),
         ("reproduce", false),
         ("staging", false),
         ("uat", false),

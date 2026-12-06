@@ -52,8 +52,31 @@ it('does not overwrite text typed after sending when the request fails',async()=
  await waitFor(()=>expect(screen.getByRole('alert')).toBeTruthy());
  expect(input.value).toBe('Second draft');
 });
+async function askWithSource(){
+ window.history.replaceState({},'','/?vm=v1&kind=systemd&target=svc');
+ render(<ChatWorkspace/>);const input=await ready();
+ fireEvent.click(screen.getByLabelText('Read only permission'));
+ fireEvent.click(await screen.findByLabelText('Confirm source sharing'));
+ return input;
+}
+it('clears the composer when Allow approves source sharing, and restores it on failure with Retry clearing again',async()=>{
+ const fail=failLater();
+ const input=await askWithSource();
+ fireEvent.change(input,{target:{value:'Ask with source'}});fireEvent.click(screen.getByLabelText('Send message'));
+ fireEvent.click(await screen.findByRole('button',{name:'Allow'}));
+ await waitFor(()=>expect(input.value).toBe(''));
+ await act(async()=>{fail();});
+ await waitFor(()=>expect(input.value).toBe('Ask with source'));
+ const retry=await screen.findByRole('button',{name:'Retry'});
+ chatPost=()=>new Promise<Response>(()=>{});
+ fireEvent.click(retry);
+ fireEvent.click(screen.getByRole('button',{name:'Allow'}));
+ await waitFor(()=>expect(input.value).toBe(''));
+ window.history.replaceState({},'','/');
+});
 it('hides Summary, Clear history and More only in the embedded chat',async()=>{
  const {unmount}=render(<ChatWorkspace embedded/>);await ready();
+ expect(screen.queryByText('Multiplexity')).toBeNull();
  expect(screen.queryByLabelText('Summary')).toBeNull();
  expect(screen.queryByLabelText('Clear history')).toBeNull();
  expect(screen.queryByLabelText('Conversation actions')).toBeNull();
@@ -108,4 +131,38 @@ it('shows the shared offline indicator only while offline',()=>{
  render(<ConnectionBanner/>);expect(screen.queryByRole('status')).toBeNull();
  act(()=>{vi.spyOn(navigator,'onLine','get').mockReturnValue(false);window.dispatchEvent(new Event('offline'));});
  expect(screen.getByRole('status').textContent).toContain('offline');
+});
+
+function Opener({name}:{name:string}){
+ const [open,setOpen]=React.useState(false);
+ return <><button onClick={()=>setOpen(true)}>Open</button>{open&&<ConfirmDialog confirmation={{title:'Sure',description:'d',action:async()=>{}}} onClose={()=>setOpen(false)}/>}<span>{name}</span></>;
+}
+it.each(['Cancel','Continue','Close'])('returns focus to the opener after closing a ConfirmDialog with %s',async label=>{
+ HTMLDialogElement.prototype.showModal=function(this:HTMLDialogElement){this.setAttribute('open','');};
+ HTMLDialogElement.prototype.close=function(this:HTMLDialogElement){this.removeAttribute('open');this.dispatchEvent(new Event('close'));};
+ render(<Opener name="x"/>);
+ const opener=screen.getByText('Open');opener.focus();fireEvent.click(opener);
+ fireEvent.click(await screen.findByRole('button',{name:label,hidden:true}));
+ await waitFor(()=>expect(document.querySelector('dialog')).toBeNull());
+ expect(document.activeElement).toBe(opener);
+});
+it('returns focus to the opener when the dialog closes with Escape',async()=>{
+ render(<Opener name="x"/>);
+ const opener=screen.getByText('Open');opener.focus();fireEvent.click(opener);
+ const dialog=await waitFor(()=>{const d=document.querySelector('dialog');if(!d)throw new Error('none');return d;});
+ act(()=>{(dialog as HTMLDialogElement).close();});
+ await waitFor(()=>expect(document.querySelector('dialog')).toBeNull());
+ expect(document.activeElement).toBe(opener);
+});
+it('routes markdown link activation through the guard and gives non-http schemes no href',async()=>{
+ const {default:MarkdownOutput}=await import('@/components/MarkdownOutput');
+ const opened:string[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(_u:string,o?:RequestInit)=>{opened.push(String(o?.body));return {ok:true,json:async()=>({desktop:true})} as Response;}));
+ render(<MarkdownOutput content={'[web](https://example.com) [bad](javascript:alert(1))'}/>);
+ const web=screen.getByText('web') as HTMLAnchorElement;const bad=screen.getByText('bad') as HTMLAnchorElement;
+ expect(bad.getAttribute('href')).toBeNull();
+ fireEvent(web,new MouseEvent('auxclick',{bubbles:true,cancelable:true,button:1}));
+ fireEvent.click(bad);
+ await waitFor(()=>expect(opened.length).toBe(1));
+ expect(opened[0]).toContain('https://example.com');
 });

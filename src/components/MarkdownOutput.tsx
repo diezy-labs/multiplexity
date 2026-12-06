@@ -103,21 +103,15 @@ export default function MarkdownOutput({
           skipHtml
           components={{
             pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-            a: ({ children, href }) => (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={e => {
-                  if (href && /^https?:\/\//i.test(href)) {
-                    e.preventDefault();
-                    void openExternalUrl(href);
-                  }
-                }}
-              >
-                {children}
-              </a>
-            ),
+            a: ({ children, href }) => {
+              // Every activation (click, middle click, modifier click) goes through the guard; non-http(s) schemes get no href and never open.
+              const safe = href && /^https?:\/\//i.test(href) ? href : undefined;
+              const open = (e: { preventDefault(): void }) => {
+                e.preventDefault();
+                if (safe) void openExternalUrl(safe);
+              };
+              return <a href={safe} rel="noopener noreferrer" onClick={open} onAuxClick={open}>{children}</a>;
+            },
             img: ({ alt }) => <span className="text-xs opacity-70">{alt || 'Image'}</span>,
           }}
         >

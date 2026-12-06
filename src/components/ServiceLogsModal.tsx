@@ -135,6 +135,7 @@ export default function ServiceLogsModal({
 
             <Button
               size="sm"
+              variant="ghost"
               leadingIcon={<AppIcon name={copied ? 'check' : 'copy'} size={14} />}
               onClick={handleCopy}
               title="Copy all logs"
@@ -144,7 +145,7 @@ export default function ServiceLogsModal({
 
             <Button
               size="sm"
-              variant="secondary"
+              variant="ghost"
               leadingIcon={<AppIcon name="lightbulb" size={14} />}
               onClick={() => {
                 setSelectedLogText(logs.slice(-2000));
