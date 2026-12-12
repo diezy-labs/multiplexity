@@ -20,6 +20,7 @@ fn test_state(directory: &std::path::Path) -> AppState {
         client: reqwest::Client::new(),
         origin: Arc::default(),
         external_open: None,
+        host_notify: None,
         review_previews: Arc::default(),
         events: Arc::default(),
     }

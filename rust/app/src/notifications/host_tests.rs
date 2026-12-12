@@ -142,17 +142,17 @@ async fn unfocused_flag_is_read_per_event_and_passed_through() -> Result<(), App
     let _task = spawn_subscriber(&state, hook);
     os_on(&state, &user, "ops");
     publish(&state, &user, input(Category::Ops, Severity::Info, "a"));
-    state.db.execute(
-        "INSERT INTO notification_settings(user_id,os_only_when_unfocused) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET os_only_when_unfocused=0",
-        &[json!(user)],
-    )?;
-    // The first call may already have run; wait for it before changing the setting again.
+    // Let the first event be handled before the setting changes.
     for _ in 0..200 {
         if !calls.lock().unwrap().is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    state.db.execute(
+        "INSERT INTO notification_settings(user_id,os_only_when_unfocused) VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET os_only_when_unfocused=0",
+        &[json!(user)],
+    )?;
     publish(&state, &user, input(Category::Ops, Severity::Info, "b"));
     let seen = settle(&state, &user, &calls).await;
     assert_eq!(seen.len(), 2);
