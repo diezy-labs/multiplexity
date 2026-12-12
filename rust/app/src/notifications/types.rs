@@ -1,3 +1,4 @@
+use super::stage_prefs::Delivery;
 use serde_json::{Value, json};
 
 // Variants without a source yet (agent/board in 1b, more in Phase 4) are part of the frozen schema enum.
@@ -119,4 +120,11 @@ pub fn to_api(row: &Value) -> Value {
         "doneAt": row["done_at"],
         "saved": row["saved"].as_i64().unwrap_or(0) != 0,
     })
+}
+
+/// Live (SSE) payload: `N` plus what this event may do outside the inbox. Replay and list rows have no `delivery`.
+pub fn to_api_live(row: &Value, delivery: Delivery) -> Value {
+    let mut payload = to_api(row);
+    payload["delivery"] = json!({"toast": delivery.toast, "os": delivery.os});
+    payload
 }

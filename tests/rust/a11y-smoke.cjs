@@ -34,6 +34,7 @@ const AUTHENTICATED_ROUTES = [
   '/openshift',
   '/confluent',
   '/settings',
+  '/settings?section=notifications',
 ];
 
 async function setTheme(evaluate, theme, authenticated) {
