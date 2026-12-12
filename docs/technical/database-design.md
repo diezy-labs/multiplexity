@@ -81,11 +81,20 @@ erDiagram
 | `jira_drafts` | `id`, `case_id` FK, `user_id` | `idempotency_key`, `status`, `issue_key` | Complete | [`store.rs`](../../rust/app/src/store.rs) |
 | `operation_receipts` | `id`, `user_id` | `status IN ('success','denied','timeout','unknown')`, `INDEX (user_id, created_at DESC)` | `cluster_label` = stored target label, `namespace_name` = real namespace only, `environment` = stored env; `action_type` also covers `ocp_exec`, `db_write`, `db_query`, `mcp_call`, `env_relabel`. Add index on `(user_id, environment, status, created_at DESC)` if activity volume grows | [`store.rs`](../../rust/app/src/store.rs) |
 | `ai_provider_profiles`, `board_roles`, `boards`, `board_stages`, `board_cards`, `board_card_runs` | `user_id` scoped | `UNIQUE(board_id, issue_key)`, `priority IN ('low','medium','high','urgent')`, run `status` CHECK constraint | Complete in `store.rs` | [`store.rs`](../../rust/app/src/store.rs) |
-| `notifications` | `seq` AUTOINCREMENT (ordering and `Last-Event-ID`), `id` uuid UNIQUE, `user_id` FK `ON DELETE CASCADE` | `category IN ('ops','guard','agent','board','job','connection','system')`, `severity IN ('info','success','warning','critical')`, `INDEX (user_id, seq DESC)`, `INDEX (user_id, read_at)`, partial `UNIQUE (user_id, dedupe_key) WHERE dedupe_key <> '' AND done_at IS NULL` | Title and body are redacted before insert. `dedupe_key`, `group_key` and `occurrences` are reserved for dedupe (Phase 4); Phase 1a always inserts. Created by `notifications/schema.sql` (idempotent `CREATE ... IF NOT EXISTS`, run from `store.rs`). | [`schema.sql`](../../rust/app/src/notifications/schema.sql) |
+| `notifications` | `seq` AUTOINCREMENT (ordering and `Last-Event-ID`), `id` uuid UNIQUE, `user_id` FK `ON DELETE CASCADE` | `category IN ('ops','guard','agent','board','job','connection','system')`, `severity IN ('info','success','warning','critical')`, `INDEX (user_id, seq DESC)`, `INDEX (user_id, read_at)`, partial `UNIQUE (user_id, dedupe_key) WHERE dedupe_key <> '' AND done_at IS NULL` | Title and body are redacted before insert. `dedupe_key`, `group_key` and `occurrences` drive dedupe (see "Notification dedupe and merge" below); an empty `dedupe_key` always inserts. Created by `notifications/schema.sql` (idempotent `CREATE ... IF NOT EXISTS`, run from `store.rs`). | [`schema.sql`](../../rust/app/src/notifications/schema.sql) |
 | `notification_prefs`, `notification_settings` | `(user_id, category)` and `user_id` | `min_severity` and `os_content_level` CHECK constraints; `os` defaults to `0` | Created in Phase 1a, read and written from Phase 2. Until then `GET /api/notifications/prefs` returns fixed defaults. | [`schema.sql`](../../rust/app/src/notifications/schema.sql) |
 | `ai_connections_v2` and `ai_settings_v2` | `(user_id, provider)` and `user_id` respectively | Runtime reads are account-scoped. | Legacy rows are copied only for a workspace with one account. | [Migration and schema](../../rust/app/src/store.rs) |
 
 ---
+
+### Notification dedupe and merge (`NOTIF-4A`)
+
+- A publish with a non-empty `dedupe_key` merges into the open row with the same `(user_id, dedupe_key)`. Open means `done_at IS NULL`; the row may be unread or read. Rows of other users never match.
+- A merge sets a fresh `seq` (above every existing `seq`), adds 1 to `occurrences`, sets `updated_at` and clears `read_at`. The new `seq` is what lets the SSE stream, `Last-Event-ID` replay and the list cursor deliver the row again. Title, body and severity keep the first occurrence's values.
+- A row with `done_at` set is never reopened. The next publish with the same key inserts a new row.
+- If an insert loses a race on `notifications_dedupe_idx`, `publish()` looks the row up again and merges. It is not an error.
+- Key convention: `{category}:{event_type}:{source_id}`, for example `connection:vm.offline:<vmId>`. Only connection events set a key (Phase 4c). Receipts, agent and board events keep the empty key.
+- Marking a done row not done while another open row has the same key violates the unique index. This is outside Phase 4a.
 
 ## 3. Schema and query behavior
 
