@@ -1,4 +1,5 @@
 pub mod bus;
+pub mod host;
 pub mod prefs;
 pub mod publish;
 pub mod sources;
@@ -9,6 +10,8 @@ pub mod stage_redact;
 pub mod stage_retention;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(test)]
+mod host_tests;
 #[cfg(test)]
 mod prefs_tests;
 #[cfg(test)]

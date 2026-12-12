@@ -102,6 +102,7 @@ pub struct AppState {
     pub client: reqwest::Client,
     pub origin: Arc<RwLock<String>>,
     pub(crate) external_open: Option<fn(&str) -> std::io::Result<()>>,
+    pub(crate) host_notify: Option<notifications::host::NotifyHook>,
     pub(crate) review_previews: Arc<scm::Previews>,
     pub(crate) events: Arc<notifications::bus::EventBus>,
 }
@@ -172,6 +173,7 @@ impl AppState {
             client,
             origin: Arc::new(RwLock::new(String::new())),
             external_open: None,
+            host_notify: None,
             review_previews: Arc::default(),
             events: Arc::default(),
         })
@@ -239,6 +241,8 @@ pub async fn serve(
     serve_with_external_open(data_dir, frontend_dir, port, ready, shutdown, None).await
 }
 
+pub use notifications::host::{HostHooks, HostNotification};
+
 pub async fn serve_with_external_open(
     data_dir: PathBuf,
     frontend_dir: PathBuf,
@@ -247,8 +251,24 @@ pub async fn serve_with_external_open(
     shutdown: CancellationToken,
     external_open: Option<fn(&str) -> std::io::Result<()>>,
 ) -> Result<(), AppError> {
+    let hooks = HostHooks {
+        external_open,
+        notify: None,
+    };
+    serve_with_host(data_dir, frontend_dir, port, ready, shutdown, hooks).await
+}
+
+pub async fn serve_with_host(
+    data_dir: PathBuf,
+    frontend_dir: PathBuf,
+    port: u16,
+    ready: std::sync::mpsc::Sender<String>,
+    shutdown: CancellationToken,
+    hooks: HostHooks,
+) -> Result<(), AppError> {
     let mut state = AppState::new(data_dir)?;
-    state.external_open = external_open;
+    state.external_open = hooks.external_open;
+    state.host_notify = hooks.notify.clone();
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|_| AppError::internal("Cannot bind local HTTP server"))?;
@@ -272,6 +292,9 @@ pub async fn serve_with_external_open(
         .origin
         .write()
         .map_err(|_| AppError::internal("Origin lock unavailable"))? = origin.clone();
+    if let Some(notify) = hooks.notify {
+        notifications::host::spawn_subscriber(&state, notify);
+    }
     let shutdown_state = state.clone();
     let app = router(state, frontend_dir);
     ready

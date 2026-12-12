@@ -13,6 +13,7 @@ fn test_app() -> Result<(AppState, Router), AppError> {
         client: reqwest::Client::new(),
         origin: std::sync::Arc::new(std::sync::RwLock::new(String::new())),
         external_open: None,
+        host_notify: None,
         review_previews: std::sync::Arc::default(),
         events: std::sync::Arc::default(),
     };

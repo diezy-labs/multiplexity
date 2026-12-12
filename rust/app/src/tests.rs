@@ -15,6 +15,7 @@ pub(crate) fn fixture() -> Result<(AppState, tempfile::TempDir), AppError> {
         client: reqwest::Client::new(),
         origin: Arc::new(RwLock::new("http://localhost:3399".into())),
         external_open: None,
+        host_notify: None,
         review_previews: Arc::default(),
         events: Arc::default(),
     };
