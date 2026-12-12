@@ -210,5 +210,5 @@ fn read(state: &AppState, user_id: &str) -> Result<Value, AppError> {
             }
         })
         .collect();
-    Ok(json!({"prefs": prefs, "settings": read_settings(state, user_id)?}))
+    Ok(json!({"prefs": prefs, "settings": read_settings(state, user_id)?, "osAvailable": state.host_notify.is_some()}))
 }

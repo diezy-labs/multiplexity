@@ -100,6 +100,8 @@ export interface NotificationSettingsData {
 export interface NotificationPrefs {
   prefs: CategoryPref[];
   settings: NotificationSettingsData;
+  /** True only when the desktop host can show OS notifications; the web server reports false. */
+  osAvailable: boolean;
 }
 
 export const NOTIFICATION_CATEGORIES = CATEGORIES as readonly NotificationCategory[];
@@ -127,6 +129,7 @@ export function parsePrefs(value: unknown): NotificationPrefs | null {
   const s = settings as Record<string, unknown>;
   return {
     prefs,
+    osAvailable: data.osAvailable === true,
     settings: {
       dndUntil: nullableStr(s.dndUntil),
       toastDurationMs: typeof s.toastDurationMs === 'number' ? s.toastDurationMs : null,
