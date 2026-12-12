@@ -1,5 +1,6 @@
 use super::{
     publish::publish,
+    sources_connection::publish_vm_transition,
     stage_prefs::{CategoryPref, Delivery, decide, dnd_active},
     stage_retention::{RETENTION_MAX_ROWS, purge},
     types::{Category, NotificationInput, Severity},
@@ -253,5 +254,47 @@ async fn put_prefs_rejects_bad_input_and_writes_nothing() -> Result<(), AppError
     assert_eq!(none[0]["n"], 0, "a rejected request stores nothing");
     let anon = request(&app, Method::PUT, "/api/notifications/prefs", "", json!({})).await;
     assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+fn vm_deliveries(state: &AppState, rx: &mut tokio::sync::broadcast::Receiver<super::bus::NotificationEvent>) -> Vec<Value> {
+    let steps = [(Some("online"), "offline"), (Some("offline"), "unreachable"), (Some("unreachable"), "online")];
+    steps
+        .iter()
+        .map(|(old, new)| {
+            publish_vm_transition(state, "u1", "vm-1", "Build box", *old, new);
+            rx.try_recv().map(|e| e.payload["delivery"].clone()).unwrap_or(Value::Null)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn vm_transitions_follow_min_severity_and_dnd() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    add_user(&state, "u1")?;
+    let mut rx = state.events.subscribe();
+    // Default prefs: warning, critical and success all toast.
+    let all = vm_deliveries(&state, &mut rx);
+    assert!(all.iter().all(|d| d["toast"] == true), "{all:?}");
+
+    // min_severity warning: offline (warning) and unreachable (critical) toast, vm.online (success) does not.
+    set_pref(&state, "u1", "connection", 1, 1, "warning");
+    let min = vm_deliveries(&state, &mut rx);
+    assert_eq!(min.iter().map(|d| d["toast"].as_bool()).collect::<Vec<_>>(), [Some(true), Some(true), Some(false)]);
+
+    // DND mutes all three toasts, rows are still stored.
+    let before = count(&state, "u1");
+    let until = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+    set_dnd(&state, "u1", &until);
+    let dnd = vm_deliveries(&state, &mut rx);
+    assert!(dnd.iter().all(|d| d["toast"] == false && d["os"] == false), "{dnd:?}");
+    assert_eq!(count(&state, "u1"), before + 3);
+
+    // Inbox off for connection: nothing stored, no event.
+    state.db.execute("UPDATE notification_prefs SET inbox=0,toast=0 WHERE user_id='u1'", &[])?;
+    let before = count(&state, "u1");
+    publish_vm_transition(&state, "u1", "vm-2", "Other", Some("online"), "offline");
+    assert_eq!(count(&state, "u1"), before);
+    assert!(rx.try_recv().is_err());
     Ok(())
 }
