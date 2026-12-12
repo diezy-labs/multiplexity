@@ -509,3 +509,90 @@ async fn board_roles_reject_allow_all_for_cli_providers() -> Result<(), AppError
     assert_eq!(patch.status(), StatusCode::FORBIDDEN);
     Ok(())
 }
+
+#[tokio::test]
+async fn board_run_outcomes_notify_per_ruling_and_stay_generic() -> Result<(), AppError> {
+    use super::runner::{RunRef, record_outcome};
+    use tokio_util::sync::CancellationToken;
+
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let user_id = state.db.one("SELECT id FROM users WHERE username='testuser'", &[])?.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    state.db.execute(
+        "INSERT INTO users(id,username,password_hash) VALUES('other-user-id','other','fixture-hash')",
+        &[],
+    )?;
+    let board = value(request(&app, Method::POST, "/api/boards", &cookie, json!({"name": "Notify"})).await).await;
+    let board_id = board["board"]["id"].as_str().unwrap().to_owned();
+    let stage = board["stages"][0]["id"].as_str().unwrap().to_owned();
+    let card = value(
+        request(&app, Method::POST, &format!("/api/boards/{board_id}/cards"), &cookie, json!({"title": "Card"})).await,
+    )
+    .await;
+    let card_id = card["card"]["id"].as_str().unwrap().to_owned();
+    let role_id = state.db.one("SELECT id FROM board_roles LIMIT 1", &[])?.unwrap()["id"].as_str().unwrap().to_owned();
+    let timed_out = tokio::time::timeout(std::time::Duration::from_millis(1), std::future::pending::<Result<String, AppError>>())
+        .await
+        .unwrap_err();
+
+    let live = CancellationToken::new();
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let cases = vec![
+        ("run-wait", Ok(Ok("TOP SECRET OUTPUT".into())), true, &live),
+        ("run-done", Ok(Ok("TOP SECRET OUTPUT".into())), false, &live),
+        ("run-fail", Ok(Err(AppError::bad_request("TOP SECRET ERROR"))), true, &live),
+        ("run-cancel", Ok(Err(AppError::bad_request("Request cancelled."))), true, &cancelled),
+        ("run-timeout", Err(timed_out), true, &live),
+    ];
+    for (run_id, outcome, requires_approval, cancel) in cases {
+        state.db.execute(
+            "INSERT INTO board_card_runs(id,card_id,stage_id,role_id,provider,model,status,prompt_snapshot)
+             VALUES(?,?,?,?,'claude','m','running','p')",
+            &[json!(run_id), json!(card_id), json!(stage), json!(role_id)],
+        )?;
+        record_outcome(
+            &state,
+            RunRef { user_id: &user_id, card_id: &card_id, run_id },
+            outcome,
+            requires_approval,
+            cancel,
+            "",
+        );
+    }
+
+    let rows = state.db.query(
+        "SELECT event_type,severity,source_id,target_url,title,body FROM notifications WHERE user_id=? AND category='board' ORDER BY seq",
+        &[json!(user_id)],
+    )?;
+    let got: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|r| (r["event_type"].as_str().unwrap(), r["severity"].as_str().unwrap(), r["source_id"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("board.run.waiting_approval", "warning", "run-wait"),
+            ("board.run.completed", "success", "run-done"),
+            ("board.run.failed", "critical", "run-fail"),
+            ("board.run.failed", "critical", "run-timeout"),
+        ]
+    );
+    // The link survives the redact allowlist; the cancelled run has no row at all.
+    assert_eq!(rows[0]["target_url"], format!("/board?card={card_id}&run=run-wait"));
+    let all = serde_json::to_string(&rows).unwrap();
+    assert!(!all.contains("TOP SECRET") && !all.contains("Card"));
+    let status = |id: &str| state.db.one("SELECT status FROM board_card_runs WHERE id=?", &[json!(id)]).unwrap().unwrap()["status"].clone();
+    assert_eq!(status("run-cancel"), "cancelled");
+    assert_eq!(status("run-timeout"), "failed");
+    // BOLA: another account sees nothing, and the API list shows only the owner's rows.
+    let other: i64 = state.db.one("SELECT COUNT(*) AS n FROM notifications WHERE user_id='other-user-id'", &[])?.unwrap()["n"].as_i64().unwrap();
+    assert_eq!(other, 0);
+    let list = value(request(&app, Method::GET, "/api/notifications", &cookie, Value::Null).await).await;
+    assert_eq!(list["notifications"].as_array().unwrap().len(), 4);
+    Ok(())
+}

@@ -1167,3 +1167,198 @@ async fn cli_stream_timeout_is_reported_as_such() {
             .contains("stream timeout")
     );
 }
+
+fn add_user(state: &AppState, id: &str) {
+    state
+        .db
+        .execute(
+            "INSERT INTO users(id,username,password_hash) VALUES(?,?,'fixture-hash')",
+            &[json!(id), json!(format!("user-{id}"))],
+        )
+        .expect("user row");
+}
+
+fn agent_rows(state: &AppState, user_id: &str) -> Vec<Value> {
+    state
+        .db
+        .query(
+            "SELECT event_type,severity,title,body,source_id,target_url FROM notifications WHERE user_id=? AND category='agent' ORDER BY seq",
+            &[json!(user_id)],
+        )
+        .expect("notifications")
+}
+
+async fn wait_idle(state: &AppState) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while busy(state, &user().id).expect("operation state") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("turn finished");
+}
+
+#[tokio::test]
+async fn wait_for_chat_reports_the_cause_as_a_typed_value() {
+    let finished = wait_for_chat_within(async { Ok(json!({"ok":true})) }, &CancellationToken::new(), Duration::from_secs(5)).await;
+    assert!(matches!(finished, ChatWait::Finished(Ok(_))));
+
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let cancelled = wait_for_chat_within(std::future::pending(), &cancel, Duration::from_secs(5)).await;
+    assert!(matches!(cancelled, ChatWait::Cancelled));
+    assert_eq!(cancelled.into_result().expect_err("cancelled").message, "Request cancelled.");
+
+    // A timeout also cancels the token, yet it must stay distinguishable from a user cancel.
+    let cancel = CancellationToken::new();
+    let timed_out = wait_for_chat_within(std::future::pending(), &cancel, Duration::from_millis(20)).await;
+    assert!(cancel.is_cancelled());
+    assert!(matches!(timed_out, ChatWait::TimedOut));
+    assert_eq!(timed_out.into_result().expect_err("timeout").message, "Chat timeout.");
+}
+
+#[tokio::test]
+async fn agent_turn_notifies_completed_and_failed_but_never_a_cancel() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    add_user(&state, &user().id);
+    add_user(&state, "other-user-id");
+    let live = CancellationToken::new();
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let me = user().id;
+
+    notify_turn(&state, &me, "conv-1", &ChatWait::Finished(Ok(json!({"message":"SECRET ANSWER"}))), &live);
+    notify_turn(&state, &me, "conv-2", &ChatWait::Finished(Err(AppError::bad_request("provider exploded"))), &live);
+    notify_turn(&state, &me, "conv-3", &ChatWait::TimedOut, &cancelled);
+    notify_turn(&state, &me, "conv-4", &ChatWait::Cancelled, &cancelled);
+    // A provider that returns its own error after the user cancelled is still a cancel.
+    notify_turn(&state, &me, "conv-5", &ChatWait::Finished(Err(AppError::bad_request("Request cancelled."))), &cancelled);
+
+    let rows = agent_rows(&state, &me);
+    let got: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|r| (r["event_type"].as_str().unwrap_or(""), r["severity"].as_str().unwrap_or(""), r["source_id"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("agent.turn.completed", "success", "conv-1"),
+            ("agent.turn.failed", "critical", "conv-2"),
+            ("agent.turn.failed", "critical", "conv-3"),
+        ]
+    );
+    assert_eq!(rows[0]["target_url"], "/chat?conversation=conv-1");
+    let all = serde_json::to_string(&rows).expect("json");
+    assert!(!all.contains("SECRET ANSWER") && !all.contains("provider exploded"));
+    assert!(agent_rows(&state, "other-user-id").is_empty());
+}
+
+#[tokio::test]
+async fn agent_turn_target_url_survives_the_redact_allowlist_for_real_ids() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    add_user(&state, &user().id);
+    let id = uuid::Uuid::new_v4().to_string();
+    crate::notifications::sources::publish_agent_turn(&state, &user().id, &id, AgentTurnOutcome::Completed);
+    // An id outside the allowlist charset is stored without a link, never with a bad one.
+    crate::notifications::sources::publish_agent_turn(&state, &user().id, "x?y=<script>", AgentTurnOutcome::Failed);
+    let rows = agent_rows(&state, &user().id);
+    assert_eq!(rows[0]["target_url"], format!("/chat?conversation={id}"));
+    assert_eq!(rows[1]["target_url"], "");
+}
+
+#[tokio::test]
+async fn real_chat_turn_publishes_completed_to_its_owner_only() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    add_user(&state, &user().id);
+    add_user(&state, "other-user-id");
+    let (endpoint, server) = fixture_server().await;
+    configure(&state, &endpoint).await;
+    let response = app(state.clone())
+        .oneshot(
+            Request::post("/api/ai/chat")
+                .header("content-type", "application/json")
+                .body(Body::from(body().to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let done = read_json(response).await;
+    let rows = agent_rows(&state, &user().id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event_type"], "agent.turn.completed");
+    assert_eq!(rows[0]["source_id"], done["conversationId"]);
+    assert!(!rows[0]["body"].as_str().unwrap_or("").contains("Halo"));
+    assert!(agent_rows(&state, "other-user-id").is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn real_streaming_chat_failure_publishes_failed_and_client_drop_publishes_nothing() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    add_user(&state, &user().id);
+    let broken = Router::new().route("/v1/chat/completions", post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "boom") }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let endpoint = format!("http://127.0.0.1:{}/v1", listener.local_addr().expect("addr").port());
+    let server = tokio::spawn(async move { axum::serve(listener, broken).await.expect("serve") });
+    configure(&state, &endpoint).await;
+    let response = app(state.clone())
+        .oneshot(
+            Request::post("/api/ai/chat")
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .body(Body::from(body().to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let mut stream = response.into_body().into_data_stream();
+    while stream.next().await.is_some() {}
+    wait_idle(&state).await;
+    let rows = agent_rows(&state, &user().id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["event_type"], "agent.turn.failed");
+    assert_eq!(rows[0]["severity"], "critical");
+    server.abort();
+
+    // Same stream shape as cancelled_stream_does_not_save_partial_answer: the client drops mid-turn.
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = self::state(directory.path());
+    add_user(&state, &user().id);
+    let slow = Router::new().route("/v1/chat/completions", post(|| async {
+        let stream = async_stream::stream! {
+            yield Ok::<Event, Infallible>(Event::default().data(json!({"choices":[{"delta":{"content":"partial"}}]}).to_string()));
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            yield Ok(Event::default().data("[DONE]"));
+        };
+        Sse::new(stream)
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let endpoint = format!("http://127.0.0.1:{}/v1", listener.local_addr().expect("addr").port());
+    let server = tokio::spawn(async move { axum::serve(listener, slow).await.expect("serve") });
+    configure(&state, &endpoint).await;
+    let response = app(state.clone())
+        .oneshot(
+            Request::post("/api/ai/chat")
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .body(Body::from(body().to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let mut stream = response.into_body().into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        if String::from_utf8_lossy(&chunk.expect("chunk")).contains("partial") {
+            break;
+        }
+    }
+    drop(stream);
+    wait_idle(&state).await;
+    assert!(agent_rows(&state, &user().id).is_empty());
+    server.abort();
+}
