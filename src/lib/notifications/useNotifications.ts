@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  PREFS_UPDATED_EVENT,
   fetchNotifications,
+  fetchPrefs,
   markAllNotificationsRead,
   openNotificationStream,
   patchNotification,
@@ -22,6 +24,8 @@ export interface NotificationsApi {
   items: AppNotification[];
   unreadCount: number;
   status: NotificationsStatus;
+  /** Saved toast duration, or null for the Snackbar default. */
+  toastDurationMs: number | null;
   hasMore: boolean;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
@@ -39,6 +43,7 @@ export function useNotifications({ onIncoming }: UseNotificationsOptions = {}): 
   const [items, setItems] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [status, setStatus] = useState<NotificationsStatus>('loading');
+  const [toastDurationMs, setToastDurationMs] = useState<number | null>(null);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -57,6 +62,23 @@ export function useNotifications({ onIncoming }: UseNotificationsOptions = {}): 
     } catch {
       if (aliveRef.current) setStatus(current => (current === 'ready' ? current : 'error'));
     }
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      fetchPrefs()
+        .then(prefs => {
+          if (alive && prefs) setToastDurationMs(prefs.settings.toastDurationMs);
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener(PREFS_UPDATED_EVENT, load);
+    return () => {
+      alive = false;
+      window.removeEventListener(PREFS_UPDATED_EVENT, load);
+    };
   }, []);
 
   const loadMore = useCallback(async () => {
@@ -167,7 +189,7 @@ export function useNotifications({ onIncoming }: UseNotificationsOptions = {}): 
     }
   }, [refresh]);
 
-  return { items, unreadCount, status, hasMore: nextCursor != null, refresh, loadMore, markRead, markAllRead };
+  return { items, unreadCount, status, toastDurationMs, hasMore: nextCursor != null, refresh, loadMore, markRead, markAllRead };
 }
 
 function parseJson(raw: unknown): Record<string, unknown> | null {

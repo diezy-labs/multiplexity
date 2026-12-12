@@ -1,4 +1,11 @@
-import { parseNotification, parsePage, type AppNotification, type NotificationPage } from './types';
+import {
+  parseNotification,
+  parsePage,
+  parsePrefs,
+  type AppNotification,
+  type NotificationPage,
+  type NotificationPrefs,
+} from './types';
 
 const BASE = '/api/notifications';
 
@@ -38,4 +45,27 @@ export async function markAllNotificationsRead(): Promise<void> {
 /** Single place that opens the stream; same-origin, so the session cookie is sent. */
 export function openNotificationStream(): EventSource | null {
   return typeof EventSource === 'undefined' ? null : new EventSource(`${BASE}/stream`);
+}
+
+/** Fired on `window` after prefs are saved so the layout re-reads the toast duration. */
+export const PREFS_UPDATED_EVENT = 'notification-prefs-updated';
+
+export async function fetchPrefs(signal?: AbortSignal): Promise<NotificationPrefs | null> {
+  return parsePrefs(await request(`${BASE}/prefs`, { signal }));
+}
+
+export async function savePrefs(body: {
+  prefs?: NotificationPrefs['prefs'];
+  settings?: Partial<NotificationPrefs['settings']>;
+}): Promise<NotificationPrefs> {
+  const saved = parsePrefs(
+    await request(`${BASE}/prefs`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  );
+  if (!saved) throw new Error('Unexpected notification settings response.');
+  window.dispatchEvent(new Event(PREFS_UPDATED_EVENT));
+  return saved;
 }

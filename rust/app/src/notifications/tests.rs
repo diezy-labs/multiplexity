@@ -2,7 +2,6 @@ use super::{
     publish::publish,
     sources::publish_receipt,
     stage_redact::valid_target_url,
-    stage_retention::purge,
     types::{Category, NotificationInput, Severity},
 };
 use crate::{
@@ -292,16 +291,6 @@ async fn bad_target_url_is_blanked_but_row_is_kept() -> Result<(), AppError> {
     assert_eq!(rows[0]["title"], "kept");
     assert_eq!(rows[0]["target_url"], "");
     assert_eq!(rows[1]["target_url"], "/activity?id=abc");
-    Ok(())
-}
-
-#[tokio::test]
-async fn purge_stub_is_a_noop() -> Result<(), AppError> {
-    let (state, _dir) = fixture()?;
-    state.db.execute("INSERT INTO users(id,username,password_hash) VALUES('u1','u1','h')", &[])?;
-    publish(&state, "u1", input("a", ""));
-    purge(&state, "u1");
-    assert_eq!(count(&state, "u1"), 1);
     Ok(())
 }
 

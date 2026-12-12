@@ -4,7 +4,7 @@ use super::{
     stage_prefs::resolve_prefs,
     stage_redact::redact,
     stage_retention::purge,
-    types::{COLUMNS, Category, NotificationInput, to_api},
+    types::{COLUMNS, Category, NotificationInput, to_api_live},
 };
 use crate::{AppError, AppState};
 use serde_json::{Value, json};
@@ -40,7 +40,8 @@ fn try_publish(
     mut input: NotificationInput,
 ) -> Result<(), AppError> {
     redact(state, user_id, &mut input);
-    if !resolve_prefs(state, user_id, &input).inbox {
+    let delivery = resolve_prefs(state, user_id, &input);
+    if !delivery.inbox {
         return Ok(());
     }
     let row = write(state, user_id, &mut input)?;
@@ -49,7 +50,7 @@ fn try_publish(
     state.events.publish_event(NotificationEvent {
         user_id: user_id.to_owned(),
         seq,
-        payload: to_api(&row),
+        payload: to_api_live(&row, delivery),
         generic: generic_for(input.category),
     });
     Ok(())

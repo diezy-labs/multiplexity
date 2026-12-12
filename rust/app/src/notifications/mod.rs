@@ -1,10 +1,13 @@
 pub mod bus;
+pub mod prefs;
 pub mod publish;
 pub mod sources;
 pub mod stage_dedupe;
 pub mod stage_prefs;
 pub mod stage_redact;
 pub mod stage_retention;
+#[cfg(test)]
+mod prefs_tests;
 #[cfg(test)]
 mod tests;
 pub mod types;
@@ -37,7 +40,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/notifications", get(list))
         .route("/api/notifications/unread-count", get(unread_count))
         .route("/api/notifications/read-all", post(read_all))
-        .route("/api/notifications/prefs", get(prefs).put(prefs))
+        .route("/api/notifications/prefs", get(prefs::get_prefs).put(prefs::put_prefs))
         .route("/api/notifications/stream", get(stream))
         .route("/api/notifications/{id}", patch(update))
 }
@@ -183,23 +186,6 @@ async fn read_all(
         Some(_) => return Err(AppError::bad_request("Invalid category.")),
     }
     Ok(Json(json!({"updated": state.db.execute(&sql, &params)?})))
-}
-
-// shortcut: fixed defaults and PUT ignores its body; Phase 2 stores and reads notification_prefs/settings.
-async fn prefs(Extension(_user): Extension<User>) -> ApiResult {
-    let prefs: Vec<Value> = CATEGORIES
-        .iter()
-        .map(|category| json!({"category": category, "toast": true, "inbox": true, "os": false, "minSeverity": "info"}))
-        .collect();
-    Ok(Json(json!({
-        "prefs": prefs,
-        "settings": {
-            "dndUntil": null,
-            "toastDurationMs": null,
-            "osOnlyWhenUnfocused": true,
-            "osContentLevel": "generic",
-        },
-    })))
 }
 
 fn sse_event(name: &str, id: Option<i64>, data: &Value) -> Event {
