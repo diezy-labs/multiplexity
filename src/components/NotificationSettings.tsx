@@ -63,12 +63,13 @@ function dndIsActive(dndUntil: string | null): boolean {
   return Number.isFinite(until) && until > Date.now();
 }
 
-// The OS channel column stays hidden until Phase 3 ships OS notifications; `os` is sent back unchanged.
+// The Desktop column and focus switch show only when the host can send OS notifications (`osAvailable`).
 export default function NotificationSettings() {
   const [loaded, setLoaded] = useState<NotificationPrefs | null>(null);
   const [prefs, setPrefs] = useState<CategoryPref[]>([]);
   const [dndUntil, setDndUntil] = useState<string | null>(null);
   const [duration, setDuration] = useState('');
+  const [onlyUnfocused, setOnlyUnfocused] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -79,6 +80,7 @@ export default function NotificationSettings() {
     setPrefs(withAllCategories(next.prefs));
     setDndUntil(next.settings.dndUntil);
     setDuration(next.settings.toastDurationMs == null ? '' : String(next.settings.toastDurationMs));
+    setOnlyUnfocused(next.settings.osOnlyWhenUnfocused);
   }
 
   useEffect(() => {
@@ -105,7 +107,7 @@ export default function NotificationSettings() {
     try {
       apply(await savePrefs({
         prefs,
-        settings: { dndUntil, toastDurationMs: duration ? Number(duration) : null },
+        settings: { dndUntil, toastDurationMs: duration ? Number(duration) : null, osOnlyWhenUnfocused: onlyUnfocused },
       }));
       setMessage('Notification settings saved.');
     } catch (err) {
@@ -119,6 +121,7 @@ export default function NotificationSettings() {
   if (!loaded) return <p role="status" className="text-sm text-[var(--ui-text-muted)]">Loading…</p>;
 
   const paused = dndIsActive(dndUntil);
+  const osAvailable = loaded.osAvailable;
   const durationOptions = DURATION_OPTIONS.some(o => o.value === duration)
     ? DURATION_OPTIONS
     : [...DURATION_OPTIONS, { value: duration, label: `${Number(duration) / 1000} s` }];
@@ -135,6 +138,7 @@ export default function NotificationSettings() {
                 <th scope="col" className="py-2 pr-3 font-medium">Category</th>
                 <th scope="col" className="py-2 pr-3 font-medium">Notification list</th>
                 <th scope="col" className="py-2 pr-3 font-medium">Toast</th>
+                {osAvailable && <th scope="col" className="py-2 pr-3 font-medium">Desktop</th>}
                 <th scope="col" className="py-2 font-medium">Toast and alert level</th>
               </tr>
             </thead>
@@ -159,6 +163,15 @@ export default function NotificationSettings() {
                         onCheckedChange={toast => change(row.category, { toast })}
                       />
                     </td>
+                    {osAvailable && (
+                      <td className="py-2 pr-3">
+                        <Switch
+                          ariaLabel={`${label} desktop`}
+                          checked={row.os}
+                          onCheckedChange={os => change(row.category, { os })}
+                        />
+                      </td>
+                    )}
                     <td className="py-2">
                       <Select
                         aria-label={`${label} minimum severity`}
@@ -178,6 +191,7 @@ export default function NotificationSettings() {
         <p className="text-xs text-[var(--ui-text-muted)]">
           A toast needs the notification list, so turning the list off also turns the toast off. The level only limits toasts;
           every event still reaches the list. Toasts appear only for warning and critical events.
+          {osAvailable && ' Desktop alerts follow the same level and show only a generic title, never the details.'}
         </p>
       </Card>
 
@@ -206,7 +220,7 @@ export default function NotificationSettings() {
           </label>
         )}
         <p className="text-xs text-[var(--ui-text-muted)]">
-          Pausing mutes toasts only. New events still arrive in the notification list.
+          Pausing mutes toasts and desktop alerts. New events still arrive in the notification list.
         </p>
       </Card>
 
@@ -223,6 +237,16 @@ export default function NotificationSettings() {
             {durationOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </Select>
         </label>
+        {osAvailable && (
+          <div className="flex items-center gap-3 text-sm">
+            <Switch
+              ariaLabel="Desktop alerts only when the app is in the background"
+              checked={onlyUnfocused}
+              onCheckedChange={setOnlyUnfocused}
+            />
+            <span>Show desktop alerts only when the app is in the background</span>
+          </div>
+        )}
         <p className="text-xs text-[var(--ui-text-muted)]">
           The list keeps 30 days of history and up to 2000 notifications. Saved notifications are never removed.
         </p>

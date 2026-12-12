@@ -34,7 +34,7 @@ beforeEach(() => {
       if (putStatus !== 200) return json({ error: 'toast requires inbox.' }, putStatus);
       const body = JSON.parse(String(init.body)) as { prefs: ReturnType<typeof row>[]; settings: Record<string, unknown> };
       puts.push(body);
-      return json({ prefs: body.prefs, settings: settings(body.settings) });
+      return json({ ...(getBody as object), prefs: body.prefs, settings: settings(body.settings) });
     }
     if (url === '/api/notifications/prefs') return json(getBody);
     return json({});
@@ -57,12 +57,30 @@ describe('parsePrefs', () => {
 });
 
 describe('NotificationSettings', () => {
-  it('renders every category and no OS channel column', async () => {
+  it('renders every category and no Desktop column in the web build', async () => {
     mount();
     expect(await screen.findByRole('switch', { name: 'Operations notification list' })).toBeTruthy();
     expect(screen.getAllByRole('row')).toHaveLength(8);
-    expect(screen.queryByRole('columnheader', { name: /OS|desktop/i })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Desktop' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /desktop/i })).toBeNull();
     expect(screen.getByText('Toasts show only for warning and critical notifications.')).toBeTruthy();
+  });
+
+  it('shows the Desktop column and focus switch when the host can notify, and saves them', async () => {
+    getBody = { prefs: CATEGORIES.map(c => row(c)), settings: settings(), osAvailable: true };
+    mount();
+    expect(await screen.findByRole('columnheader', { name: 'Desktop' })).toBeTruthy();
+    const ops = screen.getByRole('switch', { name: 'Operations desktop' }) as HTMLInputElement;
+    expect(ops.checked).toBe(false);
+    fireEvent.click(ops);
+    fireEvent.click(screen.getByRole('switch', { name: 'Desktop alerts only when the app is in the background' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save notification settings' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    const saved = puts[0].prefs as ReturnType<typeof row>[];
+    expect(saved.find(p => p.category === 'ops')?.os).toBe(true);
+    expect(saved.filter(p => p.os)).toHaveLength(1);
+    expect((puts[0].settings as { osOnlyWhenUnfocused: boolean }).osOnlyWhenUnfocused).toBe(false);
+    expect(await screen.findByRole('columnheader', { name: 'Desktop' })).toBeTruthy();
   });
 
   it('locks the toast to the list and saves the rows with os unchanged', async () => {
