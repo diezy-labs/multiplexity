@@ -1104,3 +1104,31 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
     transform: none;
   }
 }
+
+/* Notification center (NOTIF-1C): bell, count badge and dock panel. Reuses existing tokens only. */
+.ui-notif-bell { position: relative; display: inline-flex; }
+.ui-notif-bell-badge { position: absolute; top: -4px; right: -4px; padding: 0 5px; min-width: 16px; justify-content: center; font-size: 10px; line-height: 16px; pointer-events: none; }
+.ui-notif-panel { min-height: 0; }
+.ui-notif-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.ui-notif-list { list-style: none; margin: 0; padding: 4px 0; }
+.ui-notif-item + .ui-notif-item { border-top: 1px solid color-mix(in srgb, var(--ui-border) 58%, transparent); }
+.ui-notif-item-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; padding: 10px 14px; text-align: left; background: transparent; border: 0; border-radius: 0; color: var(--ui-text); transition: background-color var(--duration-fast) var(--ease-out); }
+.ui-notif-item-btn:hover { background: var(--ui-hover); }
+.ui-notif-item-btn:focus-visible { outline: 2px solid var(--custom-focus, var(--ui-ring)); outline-offset: -2px; }
+.ui-notif-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; font-size: 11px; color: var(--ui-text-muted); }
+.ui-notif-dot { width: 8px; height: 8px; border-radius: var(--ui-radius-full); background: var(--custom-accent, var(--ui-brand)); flex-shrink: 0; }
+.ui-notif-time { margin-left: auto; }
+.ui-notif-title { max-width: 100%; font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.ui-notif-item[data-unread="true"] .ui-notif-title { font-weight: 600; }
+.ui-notif-body { max-width: 100%; font-size: 12px; color: var(--ui-text-muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+@media (min-width: 900px) {
+  .dock-reveal-stage[data-dock-open="notifications"] .dock-reveal-panel { position: relative; z-index: 10; top: auto; right: auto; bottom: auto; flex: none; width: min(21rem, 34vw); height: calc(100% - 1.5rem); max-height: none; margin: 0.75rem 0.75rem 0.75rem 0; border-radius: 16px; border: 1px solid var(--ui-border-strong); background: color-mix(in srgb, var(--ui-surface) 92%, transparent); backdrop-filter: blur(16px); box-shadow: 0 14px 36px rgb(0 0 0 / 0.24); }
+  .dock-reveal-stage[data-dock-open="notifications"] .dock-reveal-pusher { transform: none; box-shadow: none; }
+}
+@media (max-width: 899px) {
+  .dock-reveal-stage[data-dock-open="notifications"] .dock-reveal-pusher { transform: translate3d(-2.5rem, 0, 0); box-shadow: 8px 0 24px rgb(0 0 0 / 0.24); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-notif-item-btn, .ui-notif-panel { transition: none; animation: none; }
+  .dock-reveal-stage[data-dock-open="notifications"] .dock-reveal-pusher { transform: none; }
+}

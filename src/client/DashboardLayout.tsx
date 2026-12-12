@@ -1,8 +1,8 @@
 'use client';
 import ActionIcon from '@/components/ActionIcon';
-import { useState, useEffect, lazy, Suspense } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { AppIcon, Skeleton, SnackbarProvider, Tooltip } from '@/components/ui';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AppIcon, Skeleton, SnackbarProvider, Tooltip, useSnackbar, type SnackbarEvictInfo } from '@/components/ui';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { McpIconName } from '@/lib/icons/mcp-icons';
 import { useLibraryApps } from '@/components/LibraryProvider';
@@ -13,6 +13,12 @@ import { announceRightDrawerOpen, RIGHT_DRAWER_OPEN_EVENT, type RightDrawerSourc
 import PageHeader, { PageActionsContext, PageTitleExtraContext } from '@/components/PageHeader';
 import BrandMark from '@/components/BrandMark';
 import ConnectionBanner from '@/components/ConnectionBanner';
+import NotificationBell from '@/components/notifications/NotificationBell';
+import NotificationPanel from '@/components/notifications/NotificationPanel';
+import { useNotifications } from '@/lib/notifications/useNotifications';
+import { isSafeTargetUrl } from '@/lib/notifications/targetUrl';
+import { parseCreatedAt } from '@/components/notifications/NotificationItem';
+import type { AppNotification } from '@/lib/notifications/types';
 
 const ChatWorkspace = lazy(() => import('@/components/ChatWorkspace'));
 const SnippetPanel = lazy(() => import('@/components/SnippetPanel'));
@@ -31,6 +37,17 @@ const activityNav: { href: string; label: string; icon: McpIconName } = {
   icon: 'activity',
 };
 
+const TOAST_MAX_AGE_MS = 60_000;
+
+type NotifyFn = ReturnType<typeof useSnackbar>['notify'];
+
+/** Hands the Snackbar `notify` of the provider below to the layout, which sits above the provider. */
+function ToastBridge({ notifyRef }: { notifyRef: { current: NotifyFn | null } }) {
+  const { notify } = useSnackbar();
+  notifyRef.current = notify;
+  return null;
+}
+
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { pathname, search } = useLocation();
   const { data } = useLibraryApps();
@@ -39,16 +56,60 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeLibraryShortcut = pathname === '/library' && visibleApps.some(app => app.id === libraryAppId && !('href' in app));
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [dock, setDock] = useState<'snippets' | 'chat' | null>(null);
+  const [dock, setDock] = useState<'snippets' | 'chat' | 'notifications' | null>(null);
+  const navigate = useNavigate();
+  const notifyRef = useRef<NotifyFn | null>(null);
+  const toastNotificationIds = useRef(new Map<number, string>());
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const notifications = useNotifications({
+    onIncoming: notification => {
+      // Only background warnings and criticals toast; an agent answer is never toasted while Chat is open.
+      if (notification.severity !== 'warning' && notification.severity !== 'critical') return;
+      if (notification.category === 'agent' && pathnameRef.current === '/chat') return;
+      if (Date.now() - parseCreatedAt(notification.createdAt) > TOAST_MAX_AGE_MS) return;
+      const toastId = notifyRef.current?.({
+        message: notification.title,
+        tone: notification.severity === 'critical' ? 'danger' : 'warning',
+      });
+      if (toastId) toastNotificationIds.current.set(toastId, notification.id);
+    },
+  });
+  const itemsRef = useRef(notifications.items);
+  itemsRef.current = notifications.items;
+  const refreshNotifications = notifications.refresh;
+
+  // An evicted toast must stay findable: reload the inbox if its notification is missing from it.
+  function onEvict(info: SnackbarEvictInfo) {
+    const notificationId = toastNotificationIds.current.get(info.id);
+    toastNotificationIds.current.delete(info.id);
+    if (notificationId && !itemsRef.current.some(item => item.id === notificationId)) void refreshNotifications();
+  }
+
+  function openNotification(notification: AppNotification) {
+    void notifications.markRead(notification.id, true);
+    if (!isSafeTargetUrl(notification.targetUrl)) return;
+    navigate(notification.targetUrl);
+    setDock(null);
+  }
+
+  const unreadCount = notifications.unreadCount;
+  useEffect(() => {
+    const base = document.title.replace(/^\(\d+\+?\) /, '');
+    document.title = unreadCount > 0 ? `(${unreadCount > 99 ? '99+' : unreadCount}) ${base}` : base;
+    return () => {
+      document.title = base;
+    };
+  }, [unreadCount]);
   const isChatPage = pathname === '/chat';
   const activeDock = isChatPage && dock === 'chat' ? null : dock;
   const [actionsTarget, setActionsTarget] = useState<HTMLDivElement | null>(null);
   const [titleExtraTarget, setTitleExtraTarget] = useState<HTMLDivElement | null>(null);
 
-  function toggleDock(next: 'snippets' | 'chat') {
+  function toggleDock(next: 'snippets' | 'chat' | 'notifications') {
     const target = activeDock === next ? null : next;
     setDock(target);
-    if (target) announceRightDrawerOpen(target);
+    if (target && target !== 'notifications') announceRightDrawerOpen(target);
   }
 
   useEffect(() => {
@@ -99,7 +160,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }`;
 
   return (
-    <SnackbarProvider>
+    <SnackbarProvider onEvict={onEvict}>
+      <ToastBridge notifyRef={notifyRef} />
       <PageActionsContext.Provider value={actionsTarget}>
         <PageTitleExtraContext.Provider value={titleExtraTarget}>
         <div
@@ -258,6 +320,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       </button>
                     </Tooltip>
                   )}
+                  <NotificationBell
+                    unreadCount={unreadCount}
+                    open={activeDock === 'notifications'}
+                    onToggle={() => toggleDock('notifications')}
+                  />
                   <Tooltip content="Sign out" side="bottom">
                     <button
                       type="button"
@@ -315,6 +382,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </Suspense>
                   </div>
                 </section>
+              )}
+              {activeDock === 'notifications' && (
+                <NotificationPanel
+                  notifications={notifications}
+                  onClose={() => setDock(null)}
+                  onOpenItem={openNotification}
+                />
               )}
               {activeDock === 'chat' && (
                 <aside
