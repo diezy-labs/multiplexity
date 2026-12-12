@@ -8,6 +8,7 @@ import { signOut } from '@/client/auth';
 import { parse } from 'jsonc-parser';
 import AIProviderSettings from '@/components/AIProviderSettings';
 import IntegrationsSettings from '@/components/IntegrationsSettings';
+import NotificationSettings from '@/components/NotificationSettings';
 import PoliciesSettings from '@/components/PoliciesSettings';
 import { Button, Card, SecondaryShell, SecondarySidebar, useSnackbar, type McpIconName } from '@/components/ui';
 import { FONT_OPTIONS, THEME_KEYS, defaultAppearance, type Appearance } from '@/lib/appearance';
@@ -17,7 +18,7 @@ import '@/styles/library.css';
 
 const field = 'ui-field w-full';
 
-type SettingsSectionId = 'Account' | 'AI' | 'Appearance' | 'Agent' | 'Apps' | 'Integrations' | 'Policies';
+type SettingsSectionId = 'Account' | 'AI' | 'Appearance' | 'Notifications' | 'Agent' | 'Apps' | 'Integrations' | 'Policies';
 
 const SETTINGS_SECTIONS: readonly {
   readonly id: SettingsSectionId;
@@ -28,6 +29,7 @@ const SETTINGS_SECTIONS: readonly {
   { id: 'Account', label: 'Account', icon: 'user', description: 'Manage signed-in account identity and password credentials.' },
   { id: 'AI', label: 'AI Provider', icon: 'agent', description: 'Configure CLI & API AI providers, connection checks, and default models.' },
   { id: 'Appearance', label: 'Appearance', icon: 'sun', description: 'Switch Day/Dark themes, VS Code color presets, fonts, and layout sizing.' },
+  { id: 'Notifications', label: 'Notifications', icon: 'notification', description: 'Choose which events notify you, set do-not-disturb, and tune toasts.' },
   { id: 'Agent', label: 'Agent', icon: 'workspace', description: 'Inspect your shared workspace root across connected AI providers.' },
   { id: 'Apps', label: 'Apps', icon: 'tool', description: 'Choose connected app shortcuts and manage app integration profiles.' },
   { id: 'Integrations', label: 'Integrations', icon: 'connectors', description: 'Configure GitHub Enterprise, Bitbucket, Bamboo, SonarQube, Jira, Checkmarx, Confluent & MCP.' },
@@ -116,7 +118,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <div className={['Apps', 'AI', 'Integrations', 'Policies'].includes(section) ? 'space-y-4' : 'max-w-xl space-y-4'}>
+        <div className={['Apps', 'AI', 'Integrations', 'Policies', 'Notifications'].includes(section) ? 'space-y-4' : 'max-w-xl space-y-4'}>
           {section === 'Apps' && <LibraryApps settings />}
 
           {section === 'Account' && (
@@ -211,6 +213,8 @@ export default function SettingsPage() {
           {section === 'Integrations' && (
             <IntegrationsSettings initialKind={params.get('connector') === 'bitbucket' ? 'bitbucket' : params.get('connector') === 'ghes' ? 'ghes' : undefined} />
           )}
+
+          {section === 'Notifications' && <NotificationSettings />}
 
           {section === 'Policies' && <PoliciesSettings />}
 

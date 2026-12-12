@@ -21,6 +21,8 @@ export interface AppNotification {
   readAt: string | null;
   doneAt: string | null;
   saved: boolean;
+  /** Only on live stream events: what the user's prefs allow outside the inbox. Absent on list/replay rows. */
+  delivery?: { toast: boolean; os: boolean };
 }
 
 export interface NotificationPage {
@@ -60,7 +62,14 @@ export function parseNotification(value: unknown): AppNotification | null {
     readAt: nullableStr(n.readAt),
     doneAt: nullableStr(n.doneAt),
     saved: n.saved === true,
+    delivery: parseDelivery(n.delivery),
   };
+}
+
+function parseDelivery(value: unknown): AppNotification['delivery'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const d = value as Record<string, unknown>;
+  return { toast: d.toast === true, os: d.os === true };
 }
 
 export function parsePage(value: unknown): NotificationPage {
@@ -70,5 +79,59 @@ export function parsePage(value: unknown): NotificationPage {
     notifications: rows.map(parseNotification).filter((n): n is AppNotification => n !== null),
     nextCursor: typeof data.nextCursor === 'number' ? data.nextCursor : null,
     unreadCount: typeof data.unreadCount === 'number' ? data.unreadCount : 0,
+  };
+}
+
+export interface CategoryPref {
+  category: NotificationCategory;
+  toast: boolean;
+  inbox: boolean;
+  os: boolean;
+  minSeverity: NotificationSeverity;
+}
+
+export interface NotificationSettingsData {
+  dndUntil: string | null;
+  toastDurationMs: number | null;
+  osOnlyWhenUnfocused: boolean;
+  osContentLevel: 'generic' | 'detailed';
+}
+
+export interface NotificationPrefs {
+  prefs: CategoryPref[];
+  settings: NotificationSettingsData;
+}
+
+export const NOTIFICATION_CATEGORIES = CATEGORIES as readonly NotificationCategory[];
+export const NOTIFICATION_SEVERITIES = SEVERITIES as readonly NotificationSeverity[];
+
+/** Validates GET/PUT /api/notifications/prefs; null when the shape is unusable. */
+export function parsePrefs(value: unknown): NotificationPrefs | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Record<string, unknown>;
+  const settings = data.settings;
+  if (!Array.isArray(data.prefs) || !settings || typeof settings !== 'object') return null;
+  const prefs: CategoryPref[] = [];
+  for (const row of data.prefs) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    if (!CATEGORIES.includes(String(r.category)) || !SEVERITIES.includes(String(r.minSeverity))) continue;
+    prefs.push({
+      category: r.category as NotificationCategory,
+      toast: r.toast === true,
+      inbox: r.inbox === true,
+      os: r.os === true,
+      minSeverity: r.minSeverity as NotificationSeverity,
+    });
+  }
+  const s = settings as Record<string, unknown>;
+  return {
+    prefs,
+    settings: {
+      dndUntil: nullableStr(s.dndUntil),
+      toastDurationMs: typeof s.toastDurationMs === 'number' ? s.toastDurationMs : null,
+      osOnlyWhenUnfocused: s.osOnlyWhenUnfocused !== false,
+      osContentLevel: s.osContentLevel === 'detailed' ? 'detailed' : 'generic',
+    },
   };
 }

@@ -16,7 +16,7 @@ pub struct GenericText {
 pub struct NotificationEvent {
     pub user_id: String,
     pub seq: i64,
-    /// The camelCase notification shape `N`.
+    /// The camelCase notification shape `N` plus `delivery {toast, os}` for this live event.
     pub payload: Value,
     pub generic: GenericText,
 }

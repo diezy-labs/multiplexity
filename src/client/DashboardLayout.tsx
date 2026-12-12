@@ -64,6 +64,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   pathnameRef.current = pathname;
   const notifications = useNotifications({
     onIncoming: notification => {
+      // The server decides per prefs and DND; rows without `delivery` (replay) never toast.
+      if (!notification.delivery?.toast) return;
       // Only background warnings and criticals toast; an agent answer is never toasted while Chat is open.
       if (notification.severity !== 'warning' && notification.severity !== 'critical') return;
       if (notification.category === 'agent' && pathnameRef.current === '/chat') return;
@@ -160,7 +162,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }`;
 
   return (
-    <SnackbarProvider onEvict={onEvict}>
+    <SnackbarProvider onEvict={onEvict} defaultDurationMs={notifications.toastDurationMs ?? undefined}>
       <ToastBridge notifyRef={notifyRef} />
       <PageActionsContext.Provider value={actionsTarget}>
         <PageTitleExtraContext.Provider value={titleExtraTarget}>

@@ -191,7 +191,7 @@ describe('Library teardown directory & detail layout', () => {
     );
 
     const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-    expect(nav.querySelectorAll('a').length).toBe(7);
+    expect(nav.querySelectorAll('a').length).toBe(8);
     expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy();
     expect(screen.getByLabelText('Font size')).toBeTruthy();
   });

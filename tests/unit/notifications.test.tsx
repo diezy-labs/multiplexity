@@ -40,6 +40,8 @@ const note = (over: Record<string, unknown> = {}) => ({
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
 let listBody: unknown;
+let prefsBody: unknown;
+const toastOn = { delivery: { toast: true, os: false } };
 let calls: { url: string; method: string }[];
 
 function Where() {
@@ -61,10 +63,12 @@ beforeEach(() => {
   FakeEventSource.instances = [];
   calls = [];
   listBody = { notifications: [note()], nextCursor: null, unreadCount: 1 };
+  prefsBody = {};
   vi.stubGlobal('EventSource', FakeEventSource);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, method: init?.method ?? 'GET' });
+    if (url === '/api/notifications/prefs' && !init?.method) return json(prefsBody);
     if (url.startsWith('/api/notifications') && !init?.method) return json(listBody);
     if (url.startsWith('/api/notifications/')) return json({ notification: note({ readAt: '2026-12-12 10:00:00' }) });
     if (url === '/api/library/apps') return json({ apps: {} });
@@ -148,13 +152,38 @@ describe('Notification center in DashboardLayout', () => {
     const es = FakeEventSource.instances[0];
     act(() => {
       es.emit('ready', { unreadCount: 1 });
-      es.emit('notification', note({ id: 'w', seq: 5, severity: 'warning', category: 'ops', title: 'Timeout happened' }));
-      es.emit('notification', note({ id: 'g', seq: 6, severity: 'critical', category: 'agent', title: 'Agent done loud' }));
-      es.emit('notification', note({ id: 'i', seq: 7, severity: 'info', category: 'ops', title: 'Just info' }));
+      es.emit('notification', note({ id: 'w', seq: 5, severity: 'warning', category: 'ops', title: 'Timeout happened', ...toastOn }));
+      es.emit('notification', note({ id: 'g', seq: 6, severity: 'critical', category: 'agent', title: 'Agent done loud', ...toastOn }));
+      es.emit('notification', note({ id: 'i', seq: 7, severity: 'info', category: 'ops', title: 'Just info', ...toastOn }));
     });
     expect((await screen.findAllByText('Timeout happened')).length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Agent done loud')).toHaveLength(0);
     expect(screen.queryAllByText('Just info')).toHaveLength(0);
+  });
+
+  it('does not toast when the server says delivery.toast is off, or when there is no delivery (replay)', async () => {
+    mount('/activity');
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const es = FakeEventSource.instances[0];
+    act(() => {
+      es.emit('notification', note({ id: 'd', seq: 8, severity: 'critical', title: 'Muted by DND', delivery: { toast: false, os: false } }));
+      es.emit('notification', note({ id: 'r', seq: 9, severity: 'critical', title: 'Replayed row' }));
+      es.emit('notification', note({ id: 'v', seq: 10, severity: 'critical', title: 'Allowed row', ...toastOn }));
+    });
+    expect((await screen.findAllByText('Allowed row')).length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('Muted by DND')).toHaveLength(0);
+    expect(screen.queryAllByText('Replayed row')).toHaveLength(0);
+  });
+
+  it('uses the saved toast duration for the snackbar', async () => {
+    prefsBody = { prefs: [], settings: { dndUntil: null, toastDurationMs: 1000, osOnlyWhenUnfocused: true, osContentLevel: 'generic' } };
+    mount('/activity');
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    await waitFor(() => expect(calls.some(c => c.url === '/api/notifications/prefs')).toBe(true));
+    await act(async () => { await Promise.resolve(); });
+    act(() => FakeEventSource.instances[0].emit('notification', note({ id: 't', seq: 11, severity: 'warning', title: 'Short toast', ...toastOn })));
+    await screen.findAllByText('Short toast');
+    await waitFor(() => expect(screen.queryAllByText('Short toast')).toHaveLength(0), { timeout: 3000 });
   });
 
   it('merges a re-published id: replaces the row, re-sorts by seq, counts unread only if the old row was read', async () => {
