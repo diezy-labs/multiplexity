@@ -142,17 +142,15 @@ pub async fn tools_issue(executable: &Path) -> Option<String> {
     ))
 }
 
+#[cfg(unix)]
 fn host_runnable(path: &Path) -> bool {
-    if !is_file(path) {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        return std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0);
-    }
-    #[cfg(not(unix))]
-    true
+    use std::os::unix::fs::PermissionsExt;
+    is_file(path) && std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn host_runnable(path: &Path) -> bool {
+    is_file(path)
 }
 
 async fn codex_version(executable: &Path) -> String {
