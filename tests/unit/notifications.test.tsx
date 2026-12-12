@@ -157,6 +157,36 @@ describe('Notification center in DashboardLayout', () => {
     expect(screen.queryAllByText('Just info')).toHaveLength(0);
   });
 
+  it('merges a re-published id: replaces the row, re-sorts by seq, counts unread only if the old row was read', async () => {
+    listBody = {
+      notifications: [
+        note({ id: 'b', seq: 2, title: 'Row B', readAt: null }),
+        note({ id: 'a', seq: 1, title: 'Row A', readAt: '2026-12-12 10:00:00' }),
+      ],
+      nextCursor: null, unreadCount: 1,
+    };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Notification center' }));
+    const panel = await screen.findByRole('complementary', { name: 'Notifications panel' });
+    await screen.findByText('Row A');
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const es = FakeEventSource.instances[0];
+    const titles = () => Array.from(panel.querySelectorAll('.ui-notif-title')).map(el => el.textContent?.replace('Unread: ', ''));
+    expect(titles()).toEqual(['Row B', 'Row A']);
+
+    // Old row was read, merge makes it unread with a larger seq: +1 and moves to the top.
+    act(() => es.emit('notification', note({ id: 'a', seq: 3, title: 'Row A', occurrences: 2, readAt: null })));
+    await waitFor(() => expect(titles()).toEqual(['Row A', 'Row B']));
+    expect(panel.querySelectorAll('li')).toHaveLength(2);
+    expect(panel.textContent).toContain('×2');
+    expect(screen.getByText('2', { selector: '.ui-notif-bell-badge span' })).toBeTruthy();
+
+    // Old row was already unread: no further increment.
+    act(() => es.emit('notification', note({ id: 'b', seq: 4, title: 'Row B', occurrences: 2, readAt: null })));
+    await waitFor(() => expect(titles()).toEqual(['Row B', 'Row A']));
+    expect(screen.getByText('2', { selector: '.ui-notif-bell-badge span' })).toBeTruthy();
+  });
+
   it('closes the one EventSource on unmount, resyncs on `resync`, and backs off after a closed error', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
