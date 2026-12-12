@@ -12,6 +12,7 @@ import ActionIcon from './ActionIcon';
 import { AppIcon, Button, PanelTabs, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
+import { useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type ChatMessage, type LogSource, type ChatAttachment, type Effort, type Permission } from '@/lib/ai/catalog';
 import { CODEX_CHAT_RUNTIME, formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
@@ -57,7 +58,27 @@ interface SurfaceSnapshot {
 const smallControl = 'icon-action text-[var(--ui-text-muted)] disabled:opacity-40';
 const field = 'ui-field w-full';
 
+// Same rule as the BE notification target_url allowlist.
+const LINK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+// Renders nothing; opens /chat?conversation=<id> once per id. Separate so ChatWorkspace still mounts without a Router.
+function ConversationDeepLink({ ready, onOpen }: { ready: boolean; onOpen: (id: string) => void }) {
+  const [params] = useSearchParams();
+  const raw = params.get('conversation');
+  const id = raw && LINK_ID.test(raw) ? raw : '';
+  const { key } = useLocation();
+  const handled = useRef('');
+  useEffect(() => {
+    // location.key changes on every navigation, so re-clicking the same link re-selects.
+    if (!id || !ready || handled.current === `${key}:${id}`) return;
+    handled.current = `${key}:${id}`;
+    onOpen(id);
+  }, [id, key, ready, onOpen]);
+  return null;
+}
+
 export default function ChatWorkspace({ embedded = false }: { embedded?: boolean }) {
+  const inRouter = useInRouterContext();
   const { notify } = useSnackbar();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
@@ -865,6 +886,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
 
   const chatMain = (
     <div className="h-full min-h-0 flex flex-1 flex-col text-[var(--ui-text)]" data-testid="chat-page">
+      {!embedded && inRouter && <ConversationDeepLink ready={!loading} onOpen={openConversation} />}
       {confirmation&&<ConfirmDialog confirmation={confirmation} onClose={()=>setConfirmation(undefined)}/>}
       <ChatProjectModal
         open={projectModalOpen}

@@ -1,6 +1,6 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import BoardRolesModal from '@/components/BoardRolesModal';
 import { BoardSettingsModal, StageSettingsModal } from '@/components/BoardSettingsModals';
 import Dialog from '@/components/Dialog';
@@ -33,7 +33,24 @@ function statusTone(status: string): 'neutral' | 'success' | 'warning' | 'danger
   }
 }
 
+// Same rule as the BE notification target_url allowlist.
+const LINK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const linkParam = (value: string | null) => (value && LINK_ID.test(value) ? value : '');
+
 export default function BoardPage() {
+  const [params] = useSearchParams();
+  const { key: navKey } = useLocation();
+  const linkedCardId = linkParam(params.get('card'));
+  const linkedRunId = linkParam(params.get('run'));
+  const handledLink = useRef('');
+  const handledRun = useRef('');
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [boards, setBoards] = useState<BoardSummary[]>([]);
   const [selectedBoardId, setSelectedBoardId] = useState('');
   const [detail, setDetail] = useState<BoardDetail | null>(null);
@@ -103,6 +120,30 @@ export default function BoardPage() {
     void loadAll();
   }, [loadAll]);
 
+  // Deep link /board?card=&run=: use the loaded board, else find the card's board via existing board reads.
+  useEffect(() => {
+    if (!linkedCardId || loading || handledLink.current === `${navKey}:${linkedCardId}`) return;
+    handledLink.current = `${navKey}:${linkedCardId}`;
+    if (detail?.cards.some(c => c.id === linkedCardId)) {
+      setSelectedCardId(linkedCardId);
+      return;
+    }
+    void (async () => {
+      for (const board of boards) {
+        if (board.id === selectedBoardId) continue;
+        const other = await boardApi.getBoard(board.id).catch(() => null);
+        if (!mounted.current) return;
+        if (other?.cards.some(c => c.id === linkedCardId)) {
+          setSelectedBoardId(board.id);
+          setDetail(other);
+          setSelectedCardId(linkedCardId);
+          return;
+        }
+      }
+      if (mounted.current) setError('Linked card was not found.');
+    })();
+  }, [linkedCardId, navKey, loading, detail, boards, selectedBoardId]);
+
   // Poll gently while any card run is active
   const hasActiveRun = useMemo(
     () => detail?.runs.some(run => run.status === 'running' || run.status === 'queued') ?? false,
@@ -134,6 +175,12 @@ export default function BoardPage() {
     () => (detail?.runs ?? []).filter(r => r.card_id === selectedCardId),
     [detail, selectedCardId]
   );
+
+  useEffect(() => {
+    if (!linkedRunId || handledRun.current === `${navKey}:${linkedRunId}` || !selectedCardRuns.some(r => r.id === linkedRunId)) return;
+    handledRun.current = `${navKey}:${linkedRunId}`;
+    document.getElementById(`run-${linkedRunId}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [linkedRunId, navKey, selectedCardRuns]);
 
   const startEditCard = () => {
     if (!selectedCard) return;
@@ -600,7 +647,10 @@ export default function BoardPage() {
                   {selectedCardRuns.map(run => (
                     <div
                       key={run.id}
-                      className="space-y-2 rounded-lg border border-[var(--ui-border)] p-3 text-xs"
+                      id={`run-${run.id}`}
+                      className={`space-y-2 rounded-lg border p-3 text-xs ${
+                        run.id === linkedRunId ? 'border-[var(--ui-brand)]' : 'border-[var(--ui-border)]'
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium">
