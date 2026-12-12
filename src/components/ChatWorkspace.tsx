@@ -12,7 +12,7 @@ import ActionIcon from './ActionIcon';
 import { AppIcon, Button, PanelTabs, SearchField, SecondaryShell, SecondarySidebar, Skeleton, SpaLink, Tooltip, useSnackbar } from '@/components/ui';
 import Select from '@/components/Select';
 
-import { useInRouterContext, useSearchParams } from 'react-router-dom';
+import { useInRouterContext, useLocation, useSearchParams } from 'react-router-dom';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PROVIDERS, supportsEffort, type ProviderId, type Connection, type ChatMessage, type LogSource, type ChatAttachment, type Effort, type Permission } from '@/lib/ai/catalog';
 import { CODEX_CHAT_RUNTIME, formatMessageTimestamp, type AiProject, type Conversation } from '@/lib/ai/conversations';
@@ -66,12 +66,14 @@ function ConversationDeepLink({ ready, onOpen }: { ready: boolean; onOpen: (id: 
   const [params] = useSearchParams();
   const raw = params.get('conversation');
   const id = raw && LINK_ID.test(raw) ? raw : '';
+  const { key } = useLocation();
   const handled = useRef('');
   useEffect(() => {
-    if (!id || !ready || handled.current === id) return;
-    handled.current = id;
+    // location.key changes on every navigation, so re-clicking the same link re-selects.
+    if (!id || !ready || handled.current === `${key}:${id}`) return;
+    handled.current = `${key}:${id}`;
     onOpen(id);
-  }, [id, ready, onOpen]);
+  }, [id, key, ready, onOpen]);
   return null;
 }
 

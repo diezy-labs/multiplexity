@@ -10,9 +10,9 @@ import BoardPage from '@/pages/Board';
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
 const conv = (id: string) => ({ id, title: `Title ${id}`, runtime: '', archived: false });
 
-function Jump({ to }: { to: string }) {
+function Jump({ to, label = 'jump' }: { to: string; label?: string }) {
   const navigate = useNavigate();
-  return <button type="button" onClick={() => navigate(to)}>jump</button>;
+  return <button type="button" onClick={() => navigate(to)}>{label}</button>;
 }
 
 describe('Chat ?conversation deep link', () => {
@@ -37,7 +37,7 @@ describe('Chat ?conversation deep link', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   const mount = (url: string) => render(
-    <MemoryRouter initialEntries={[url]}><Jump to="/chat?conversation=c2" /><ChatWorkspace /></MemoryRouter>,
+    <MemoryRouter initialEntries={[url]}><Jump to="/chat?conversation=c2" /><Jump to="/chat?conversation=c1" label="again" /><ChatWorkspace /></MemoryRouter>,
   );
   const selectedFetches = () => chatGets.filter(u => u.includes('conversation='));
 
@@ -56,6 +56,16 @@ describe('Chat ?conversation deep link', () => {
     await waitFor(() => expect(selectedFetches()).toHaveLength(2));
     await new Promise(r => setTimeout(r, 50));
     expect(selectedFetches()).toEqual(['/api/ai/chat?conversation=c1', '/api/ai/chat?conversation=c0']);
+  });
+
+  it('re-selects when the same link is clicked again after a manual pick', async () => {
+    mount('/chat?conversation=c1');
+    await waitFor(() => expect(selectedFetches()).toHaveLength(1));
+    fireEvent.click((await screen.findAllByText('Title c0'))[0]);
+    await waitFor(() => expect(selectedFetches()).toHaveLength(2));
+    fireEvent.click(screen.getByText('again'));
+    await waitFor(() => expect(selectedFetches()).toHaveLength(3));
+    expect(selectedFetches()[2]).toBe('/api/ai/chat?conversation=c1');
   });
 
   it('ignores ids that fail the allowlist', async () => {
@@ -95,7 +105,7 @@ describe('Board ?card&run deep link', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   const mount = (url: string) => render(
-    <MemoryRouter initialEntries={[url]}><Jump to="/board?card=card2&run=run-card2" /><BoardPage /></MemoryRouter>,
+    <MemoryRouter initialEntries={[url]}><Jump to="/board?card=card2&run=run-card2" /><Jump to="/board?card=card1" label="again" /><BoardPage /></MemoryRouter>,
   );
 
   it('selects a card and highlights its run on the loaded board', async () => {
@@ -114,6 +124,15 @@ describe('Board ?card&run deep link', () => {
     await header('K-card1');
     fireEvent.click(screen.getByText('jump'));
     await header('K-card2');
+  });
+
+  it('re-selects the card when the same link is clicked again after a manual pick', async () => {
+    mount('/board?card=card1');
+    await header('K-card1');
+    fireEvent.click(screen.getByText('jump'));
+    await header('K-card2');
+    fireEvent.click(screen.getByText('again'));
+    await header('K-card1');
   });
 
   it('shows an alert for an unknown card and ignores bad ids', async () => {

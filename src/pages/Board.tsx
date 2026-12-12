@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import BoardRolesModal from '@/components/BoardRolesModal';
 import { BoardSettingsModal, StageSettingsModal } from '@/components/BoardSettingsModals';
 import Dialog from '@/components/Dialog';
@@ -39,6 +39,7 @@ const linkParam = (value: string | null) => (value && LINK_ID.test(value) ? valu
 
 export default function BoardPage() {
   const [params] = useSearchParams();
+  const { key: navKey } = useLocation();
   const linkedCardId = linkParam(params.get('card'));
   const linkedRunId = linkParam(params.get('run'));
   const handledLink = useRef('');
@@ -121,8 +122,8 @@ export default function BoardPage() {
 
   // Deep link /board?card=&run=: use the loaded board, else find the card's board via existing board reads.
   useEffect(() => {
-    if (!linkedCardId || loading || handledLink.current === linkedCardId) return;
-    handledLink.current = linkedCardId;
+    if (!linkedCardId || loading || handledLink.current === `${navKey}:${linkedCardId}`) return;
+    handledLink.current = `${navKey}:${linkedCardId}`;
     if (detail?.cards.some(c => c.id === linkedCardId)) {
       setSelectedCardId(linkedCardId);
       return;
@@ -141,7 +142,7 @@ export default function BoardPage() {
       }
       if (mounted.current) setError('Linked card was not found.');
     })();
-  }, [linkedCardId, loading, detail, boards, selectedBoardId]);
+  }, [linkedCardId, navKey, loading, detail, boards, selectedBoardId]);
 
   // Poll gently while any card run is active
   const hasActiveRun = useMemo(
@@ -176,10 +177,10 @@ export default function BoardPage() {
   );
 
   useEffect(() => {
-    if (!linkedRunId || handledRun.current === linkedRunId || !selectedCardRuns.some(r => r.id === linkedRunId)) return;
-    handledRun.current = linkedRunId;
+    if (!linkedRunId || handledRun.current === `${navKey}:${linkedRunId}` || !selectedCardRuns.some(r => r.id === linkedRunId)) return;
+    handledRun.current = `${navKey}:${linkedRunId}`;
     document.getElementById(`run-${linkedRunId}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [linkedRunId, selectedCardRuns]);
+  }, [linkedRunId, navKey, selectedCardRuns]);
 
   const startEditCard = () => {
     if (!selectedCard) return;
