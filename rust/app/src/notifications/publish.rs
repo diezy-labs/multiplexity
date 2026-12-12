@@ -55,41 +55,23 @@ fn try_publish(
     Ok(())
 }
 
-// Another publish can move the row's seq between lookup and merge, so retry a few times.
-const MERGE_ATTEMPTS: usize = 5;
-
-fn try_merge(
-    state: &AppState,
-    user_id: &str,
-    input: &mut NotificationInput,
-) -> Result<Option<Value>, AppError> {
-    for _ in 0..MERGE_ATTEMPTS {
-        match dedupe(state, user_id, input) {
-            DedupeOutcome::Merge(seq) => {
-                if let Some(row) = merge(state, user_id, seq)? {
-                    return Ok(Some(row));
-                }
-            }
-            DedupeOutcome::Insert => return Ok(None),
-        }
-    }
-    Ok(None)
-}
-
 fn write(
     state: &AppState,
     user_id: &str,
     input: &mut NotificationInput,
 ) -> Result<Value, AppError> {
-    if let Some(row) = try_merge(state, user_id, input)? {
+    if let DedupeOutcome::Merge(_) = dedupe(state, user_id, input)
+        && let Some(row) = merge(state, user_id, &input.dedupe_key)?
+    {
         return Ok(row);
     }
     match insert(state, user_id, input) {
         Ok(row) => Ok(row),
-        Err(error) => {
-            // A concurrent publish with the same key won the unique index: merge into it.
-            try_merge(state, user_id, input)?.ok_or(error)
+        // A concurrent publish with the same key won the unique index: merge into it.
+        Err(error) if !input.dedupe_key.is_empty() => {
+            merge(state, user_id, &input.dedupe_key)?.ok_or(error)
         }
+        Err(error) => Err(error),
     }
 }
 
@@ -117,13 +99,14 @@ fn insert(state: &AppState, user_id: &str, input: &NotificationInput) -> Result<
     fetch(state, "id=?", user_id, json!(id))
 }
 
-/// Gives the row a fresh seq so SSE, Last-Event-ID replay and list cursors see it again.
-/// Returns None when the row is gone or done (a done row is never reopened).
-fn merge(state: &AppState, user_id: &str, seq: i64) -> Result<Option<Value>, AppError> {
+/// One atomic UPDATE by key (not by seq, which every merge changes). It gives the row a
+/// fresh seq so SSE, replay and list cursors see it again. None when no open row has the
+/// key; a done row is never reopened.
+fn merge(state: &AppState, user_id: &str, dedupe_key: &str) -> Result<Option<Value>, AppError> {
     // sqlite_sequence is not bumped by a rowid UPDATE, so take the larger of both.
     let updated = state.db.query(
-        "UPDATE notifications SET seq=MAX((SELECT COALESCE(MAX(seq),0) FROM notifications),(SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notifications'))+1, occurrences=occurrences+1, updated_at=CURRENT_TIMESTAMP, read_at=NULL WHERE seq=? AND user_id=? AND done_at IS NULL RETURNING id",
-        &[json!(seq), json!(user_id)],
+        "UPDATE notifications SET seq=MAX((SELECT COALESCE(MAX(seq),0) FROM notifications),(SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notifications'))+1, occurrences=occurrences+1, updated_at=CURRENT_TIMESTAMP, read_at=NULL WHERE user_id=? AND dedupe_key=? AND dedupe_key<>'' AND done_at IS NULL RETURNING id",
+        &[json!(user_id), json!(dedupe_key)],
     )?;
     match updated.first().and_then(|row| row["id"].as_str()) {
         Some(id) => fetch(state, "id=?", user_id, json!(id)).map(Some),
