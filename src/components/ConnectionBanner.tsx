@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { IconButton } from '@/components/ui/IconButton';
 
 const PROBE_URL = '/api/notifications/unread-count';
@@ -49,33 +49,52 @@ async function probe(): Promise<Probe> {
 }
 
 /** Polls the lightweight unread-count endpoint; backend is "down" only after consecutive failures. */
-function useBackendState(enabled: boolean): 'up' | 'session' | 'down' {
+function useBackendState(enabled: boolean, onOk: () => void): 'up' | 'session' | 'down' {
   const [state, setState] = useState<'up' | 'session' | 'down'>('up');
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
     let failures = 0;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+    // A hidden tab stops probing; it resumes at once when the tab is shown again.
+    const schedule = () => {
+      if (!stopped && !document.hidden) timer = setTimeout(tick, PROBE_INTERVAL_MS);
+    };
     const tick = async () => {
+      if (running || document.hidden) return;
+      running = true;
       const result = await probe();
+      running = false;
       if (stopped) return;
       failures = result === 'fail' ? failures + 1 : 0;
       if (result === 'unauthorized') setState('session');
-      else if (result === 'ok') setState('up');
+      else if (result === 'ok') { setState('up'); onOk(); }
       else if (failures >= DOWN_AFTER_FAILURES) setState('down');
-      timer = setTimeout(tick, PROBE_INTERVAL_MS);
+      schedule();
     };
+    const onVisibility = () => {
+      if (document.hidden) { clearTimeout(timer); return; }
+      clearTimeout(timer);
+      void tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     void tick();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [enabled]);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [enabled, onOk]);
   return enabled ? state : 'up';
 }
 
 /** Shared offline / session-expired / backend-down indicator. One banner at a time; offline wins. */
 export default function ConnectionBanner() {
   const online = useSyncExternalStore(subscribe, () => navigator.onLine, () => true);
-  const backend = useBackendState(online);
   const [dismissed, setDismissed] = useState<Kind[]>(readDismissed);
+  // A healthy probe ends the incident, so the next one shows its banner again.
+  const resetDismissed = useCallback(() => {
+    setDismissed(current => (current.length ? [] : current));
+    try { sessionStorage.removeItem(DISMISS_KEY); } catch { /* storage unavailable */ }
+  }, []);
+  const backend = useBackendState(online, resetDismissed);
   const kind: Kind | null = !online ? 'offline' : backend === 'up' ? null : backend;
   if (!kind || dismissed.includes(kind)) return null;
   const dismiss = () => {

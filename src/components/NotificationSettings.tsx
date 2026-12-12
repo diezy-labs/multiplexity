@@ -127,6 +127,7 @@ export default function NotificationSettings() {
     <div className="space-y-4">
       <Card tone="default" className="p-5 space-y-3">
         <h3 className="text-sm font-semibold">Categories</h3>
+        <p className="text-xs text-[var(--ui-text-muted)]">Toasts show only for warning and critical notifications.</p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

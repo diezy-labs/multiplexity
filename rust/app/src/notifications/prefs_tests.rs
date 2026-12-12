@@ -241,6 +241,7 @@ async fn put_prefs_rejects_bad_input_and_writes_nothing() -> Result<(), AppError
         json!({"settings": {"toastDurationMs": "slow"}}),
         json!({"settings": {"dndUntil": "tomorrow"}}),
         json!({"settings": {"dndUntil": 5}}),
+        json!({"settings": {"dndUntil": (chrono::Utc::now() + chrono::Duration::days(8)).to_rfc3339()}}),
         json!({"settings": {"osContentLevel": "detailed"}}),
         json!({"settings": {"osOnlyWhenUnfocused": "no"}}),
     ];
@@ -249,7 +250,7 @@ async fn put_prefs_rejects_bad_input_and_writes_nothing() -> Result<(), AppError
         assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
     }
     let huge = json!({"settings": {"dndUntil": "x".repeat(20_000)}});
-    assert_eq!(put(&app, &cookie, huge).await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(put(&app, &cookie, huge).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let none = state.db.query("SELECT COUNT(*) AS n FROM notification_prefs", &[])?;
     assert_eq!(none[0]["n"], 0, "a rejected request stores nothing");
     let anon = request(&app, Method::PUT, "/api/notifications/prefs", "", json!({})).await;
@@ -263,7 +264,8 @@ fn vm_deliveries(state: &AppState, rx: &mut tokio::sync::broadcast::Receiver<sup
         .iter()
         .map(|(old, new)| {
             publish_vm_transition(state, "u1", "vm-1", "Build box", *old, new);
-            rx.try_recv().map(|e| e.payload["delivery"].clone()).unwrap_or(Value::Null)
+            // Closing rows sends done events first; the transition's own event is the last one.
+            std::iter::from_fn(|| rx.try_recv().ok()).last().map_or(Value::Null, |e| e.payload["delivery"].clone())
         })
         .collect()
 }

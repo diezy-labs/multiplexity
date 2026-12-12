@@ -304,7 +304,7 @@ All routes sit behind `require_user`. Every row is scoped to the session user; t
 | `PATCH /api/notifications/{id}` | `{"read"?,"done"?,"saved"?}` booleans, at least one | `200 {"notification":N}`; `404` if not owned |
 | `POST /api/notifications/read-all` | `{"category"?}` (body optional) | `200 {"updated":n}` |
 | `GET /api/notifications/prefs` | | `200 {"prefs":[{category,toast,inbox,os,minSeverity}],"settings":{dndUntil,toastDurationMs,osOnlyWhenUnfocused,osContentLevel}}` |
-| `PUT /api/notifications/prefs` | `{"prefs"?:[{category,toast,inbox,os,minSeverity}],"settings"?:{dndUntil?,toastDurationMs?,osOnlyWhenUnfocused?,osContentLevel?}}`, body max 16 KB | Same as GET, after saving. `400` writes nothing. See "Preferences" below. |
+| `PUT /api/notifications/prefs` | `{"prefs"?:[{category,toast,inbox,os,minSeverity}],"settings"?:{dndUntil?,toastDurationMs?,osOnlyWhenUnfocused?,osContentLevel?}}`, body max 16 KB (`413` above it) | Same as GET, after saving. `400` writes nothing. See "Preferences" below. |
 | `GET /api/notifications/stream` | Optional `Last-Event-ID` (integer `seq`) | `text/event-stream` |
 
 `N` (camelCase): `id, seq, category, eventType, severity, title, body, sourceType, sourceId, targetUrl, caseId, environment, groupKey, occurrences, createdAt, readAt, doneAt, saved`. `unreadCount`, `unread=1` and `read-all` skip rows with `doneAt` set.
@@ -318,7 +318,7 @@ All routes sit behind `require_user`. Every row is scoped to the session user; t
 | `prefs[].category` | One of the seven categories, no duplicates, at most 7 rows |
 | `prefs[].minSeverity` | `info`, `success`, `warning` or `critical` |
 | `prefs[].toast` | `true` needs `inbox` `true`, otherwise `400 toast requires inbox.` |
-| `settings.dndUntil` | `null` or an RFC 3339 time, at most 64 characters. A time in the past means off |
+| `settings.dndUntil` | `null` or an RFC 3339 time, at most 64 characters. A time in the past means off. More than 7 days ahead is `400` |
 | `settings.toastDurationMs` | `null` (Snackbar default) or an integer 1000-60000 |
 | `settings.osContentLevel` | Only `generic`. `detailed` is rejected until the OS channel (Phase 3) exists |
 
@@ -332,7 +332,7 @@ What the preferences do when a notification is published, per category row:
 
 **Retention.** After each stored notification the server runs one `DELETE` for that user: rows whose `updated_at` is older than 30 days, and rows older than the newest 2000 rows. Rows with `saved=1` are never deleted (they still count toward the 2000). No event is sent for a deleted row; a client sees the change on its next list load.
 
-**SSE.** First event `event: ready` with `{"unreadCount":n}`. Then `id: <seq>`, `event: notification`, `data: <N>` plus `delivery`: `{"toast":bool,"os":bool}`, set by the server from the user's preferences and do-not-disturb time. Replayed rows and `GET` list rows carry no `delivery`; the client never toasts a row without it. With `Last-Event-ID`, rows with a higher `seq` for the same user (max 100) are replayed before live events. If more than 100 are missing, or the client falls behind the 256-event buffer, the server sends `event: resync` and closes; the client calls `GET /api/notifications` and reconnects. Keep-alive `: ping` every 15 s. The server closes the stream after 30 minutes and on shutdown. Each event is filtered by the session user before it is sent.
+**SSE.** First event `event: ready` with `{"unreadCount":n}`. Then `id: <seq>`, `event: notification`, `data: <N>` plus `delivery`: `{"toast":bool,"os":bool}`, set by the server from the user's preferences and do-not-disturb time. Replayed rows and `GET` list rows carry no `delivery`; the client never toasts a row without it. With `Last-Event-ID`, rows with a higher `seq` for the same user (max 100) are replayed before live events. If more than 100 are missing, or the client falls behind the 256-event buffer, the server sends `event: resync` and closes; the client calls `GET /api/notifications` and reconnects. Keep-alive `: ping` every 15 s. The server closes the stream after 30 minutes and on shutdown. Each event is filtered by the session user before it is sent. A row closed by the server (a VM back online closes its offline/unreachable rows) is sent again as a normal `notification` event with `doneAt` set, a fresh `seq` and `delivery` `{"toast":false,"os":false}`; the client removes that row from its list, lowers its unread count if the row was unread, and never toasts it. Replay and list carry the same row with `doneAt`.
 
 **Sources.** A receipt notifies only when its status is not `success`: `denied` -> `guard`/`critical`, `timeout` and `unknown` -> `ops`/`warning`, with `targetUrl=/activity?id=<receiptId>`. The publish step runs after the receipt row is saved; a publish failure is logged and never fails the receipt write.
 

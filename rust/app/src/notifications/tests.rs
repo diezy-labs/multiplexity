@@ -36,7 +36,7 @@ fn add_user(state: &AppState, id: &str, username: &str) -> Result<String, AppErr
     Ok(format!("next-auth.session-token={token}"))
 }
 
-fn user_a_id(state: &AppState) -> String {
+pub(super) fn user_a_id(state: &AppState) -> String {
     state
         .db
         .one("SELECT id FROM users WHERE username='testuser'", &[])
@@ -77,7 +77,7 @@ fn input(title: &str, target_url: &str) -> NotificationInput {
     }
 }
 
-async fn open_stream(app: &Router, cookie: &str, last_event_id: Option<&str>) -> Response {
+pub(super) async fn open_stream(app: &Router, cookie: &str, last_event_id: Option<&str>) -> Response {
     let mut builder = Request::builder()
         .method(Method::GET)
         .uri("/api/notifications/stream")
@@ -94,7 +94,7 @@ async fn open_stream(app: &Router, cookie: &str, last_event_id: Option<&str>) ->
 }
 
 /// Reads body chunks until `needle` shows up; returns everything read, or None on timeout.
-async fn read_until(
+pub(super) async fn read_until(
     stream: &mut (impl StreamExt<Item = Result<axum::body::Bytes, axum::Error>> + Unpin),
     needle: &str,
     wait: Duration,

@@ -1,11 +1,14 @@
-use super::sources_connection::publish_vm_transition;
+use super::{
+    sources_connection::publish_vm_transition,
+    tests::{open_stream, read_until, user_a_id},
+};
 use crate::{
     AppError, AppState, router,
     tests::{fixture, request, sign_in, value},
 };
 use axum::http::Method;
 use serde_json::{Value, json};
-use std::net::TcpListener;
+use std::{net::TcpListener, time::Duration};
 
 fn open_port() -> (TcpListener, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -120,4 +123,51 @@ fn transitions_without_a_known_change_publish_nothing() -> Result<(), AppError> 
     }
     assert!(rows(&state).is_empty());
     Ok(())
+}
+
+#[tokio::test]
+async fn closed_rows_reach_live_sse_and_replay_without_delivery() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let uid = user_a_id(&state);
+    publish_vm_transition(&state, &uid, "vm1", "Box", Some("online"), "offline");
+    publish_vm_transition(&state, &uid, "vm1", "Box", Some("offline"), "unreachable");
+    let open_seq = rows_seq(&state);
+    let mut live = open_stream(&app, &cookie, None).await.into_body().into_data_stream();
+    read_until(&mut live, "event: ready", Duration::from_secs(3)).await.unwrap();
+    let mut rx = state.events.subscribe();
+    publish_vm_transition(&state, &uid, "vm1", "Box", Some("unreachable"), "online");
+    let seen = read_until(&mut live, "vm.online", Duration::from_secs(3)).await.unwrap();
+    // Both closed rows were announced with doneAt before the new online row.
+    assert_eq!(seen.matches("\"doneAt\":\"").count(), 2, "{seen}");
+    let mut events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        events.push(event);
+    }
+    assert_eq!(events.len(), 3);
+    let seqs: Vec<i64> = events.iter().map(|e| e.seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]) && seqs[0] > open_seq.into_iter().max().unwrap());
+    for event in &events[..2] {
+        assert!(event.payload["doneAt"].is_string());
+        assert_eq!(event.payload["delivery"], json!({"toast": false, "os": false}));
+    }
+    // Replay from before the close carries the done rows too.
+    let mut replay = open_stream(&app, &cookie, Some("0")).await.into_body().into_data_stream();
+    let seen = read_until(&mut replay, "vm.online", Duration::from_secs(3)).await.unwrap();
+    assert_eq!(seen.matches("\"doneAt\":\"").count(), 2, "{seen}");
+    // The unread badge no longer counts the closed rows.
+    let list = value(request(&app, Method::GET, "/api/notifications", &cookie, Value::Null).await).await;
+    assert_eq!(list["unreadCount"], 1);
+    Ok(())
+}
+
+fn rows_seq(state: &AppState) -> Vec<i64> {
+    state
+        .db
+        .query("SELECT seq FROM notifications", &[])
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["seq"].as_i64())
+        .collect()
 }
