@@ -162,6 +162,9 @@ impl AppState {
     pub fn new(data_dir: PathBuf) -> Result<Self, AppError> {
         std::fs::create_dir_all(&data_dir)
             .map_err(|_| AppError::internal("Cannot create data directory"))?;
+        // Child processes run in other working directories, so a relative data dir breaks their paths.
+        let data_dir = std::path::absolute(&data_dir)
+            .map_err(|_| AppError::internal("Cannot resolve data directory"))?;
         let db = Arc::new(store::Store::open(&data_dir)?);
         let client = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(15))

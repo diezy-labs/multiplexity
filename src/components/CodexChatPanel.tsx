@@ -25,13 +25,17 @@ export interface CodexRuntimeThread {
 }
 
 export function useCodexReadiness(active: boolean, prerequisite: CodexReadiness, revision: number) {
-  const [probe, setProbe] = useState<{ revision: number; status: CodexReadiness }>();
+  const [probe, setProbe] = useState<{ revision: number; status: CodexReadiness; toolsIssue?: string }>();
   useEffect(() => {
     if (!active || prerequisite !== 'checking') return;
     const abort = new AbortController();
-    void providerWrite<{ signedIn: boolean }>('/api/ai/runtime/probe', { provider: 'codex' }, 'POST', abort.signal)
+    void providerWrite<{ signedIn: boolean; tools?: { available: boolean; message?: string } }>('/api/ai/runtime/probe', { provider: 'codex' }, 'POST', abort.signal)
       .then(result => {
-        if (!abort.signal.aborted) setProbe({ revision, status: result.signedIn ? 'ready' : 'signin' });
+        if (!abort.signal.aborted) setProbe({
+          revision,
+          status: result.signedIn ? 'ready' : 'signin',
+          toolsIssue: result.tools && !result.tools.available ? result.tools.message || 'Tool execution is unavailable.' : undefined,
+        });
       })
       .catch(() => {
         if (!abort.signal.aborted) setProbe({ revision, status: 'error' });
@@ -39,7 +43,8 @@ export function useCodexReadiness(active: boolean, prerequisite: CodexReadiness,
     return () => abort.abort();
   }, [active, prerequisite, revision]);
 
-  return prerequisite === 'checking' && probe?.revision === revision ? probe.status : prerequisite;
+  const current = prerequisite === 'checking' && probe?.revision === revision ? probe : undefined;
+  return { status: current?.status ?? prerequisite, toolsIssue: current?.status === 'ready' ? current.toolsIssue : undefined };
 }
 
 const setup = {
@@ -52,6 +57,7 @@ const setup = {
 
 export default function CodexChatPanel({
   readiness,
+  toolsIssue,
   empty,
   resumable,
   sessions = [],
@@ -63,6 +69,7 @@ export default function CodexChatPanel({
   onImportThread,
 }: {
   readiness: CodexReadiness;
+  toolsIssue?: string;
   empty: boolean;
   resumable?: Conversation;
   sessions?: Conversation[];
@@ -98,7 +105,11 @@ export default function CodexChatPanel({
         <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] px-2.5 py-1.5">
           <AppIcon name="hand" size={13} /> Read-only
         </span>
+        {toolsIssue && <span className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--ui-warning-soft)] px-2.5 py-1.5 text-[var(--ui-warning-fg)]">
+          Tools unavailable
+        </span>}
       </div>
+      {toolsIssue && <p role="note" className="mt-3 break-words text-sm text-[var(--ui-text-secondary)]">{toolsIssue}</p>}
     </section>
 
     {guidance && <section className="rounded-[var(--ui-radius-lg)] border border-[var(--ui-border)] bg-[var(--ui-surface)] p-5">

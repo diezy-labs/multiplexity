@@ -273,6 +273,16 @@ pub(crate) async fn complete_in_dir(
             connection.key.as_str(),
         ))
     };
+    if provider == "codex"
+        && let Some(message) = super::installer::tools_issue(executable).await
+    {
+        // Chat can still answer; only tool execution is lost.
+        emit(
+            &observer,
+            json!({"type":"activity","activity":{"id":"tools-unavailable","kind":"tool","status":"failed","title":"Tools unavailable","detail":message}}),
+        )
+        .await;
+    }
     emit(
         &observer,
         json!({"type":"status","stage":if provider=="kiro" {"buffered"} else {"thinking"}}),

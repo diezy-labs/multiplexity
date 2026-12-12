@@ -229,7 +229,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
     else if (!agentRuntime.codexExecutable) codexPrerequisite = 'install';
     else if (!codexConnection?.configured || !enabledProvider(codexConnection)) codexPrerequisite = 'configure';
   }
-  const codexReadiness = useCodexReadiness(codexPanel, codexPrerequisite, probeRevision);
+  const { status: codexReadiness, toolsIssue: codexToolsIssue } = useCodexReadiness(codexPanel, codexPrerequisite, probeRevision);
 
   useEffect(() => {
     if (!codexPanel || codexReadiness !== 'ready') {
@@ -1154,7 +1154,7 @@ export default function ChatWorkspace({ embedded = false }: { embedded?: boolean
         <div className="chat-summary-pusher flex-1 min-w-0 min-h-0 flex flex-col">
           <div ref={scrollContainerRef} className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden ${embedded ? 'px-3' : 'px-4 md:px-8'}`} aria-busy={busy} onScroll={event=>{const node=event.currentTarget;followOutput.current=node.scrollHeight-node.scrollTop-node.clientHeight<160;}}>
             <div className="max-w-3xl mx-auto py-6 space-y-6">
-              {codexPanel && <CodexChatPanel readiness={codexReadiness}
+              {codexPanel && <CodexChatPanel readiness={codexReadiness} toolsIssue={codexToolsIssue}
                 empty={!loading && !messages.length} resumable={resumable}
                 sessions={codexSessions}
                 runtimeThreads={codexThreads}
