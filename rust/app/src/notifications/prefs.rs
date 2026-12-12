@@ -6,7 +6,8 @@ use crate::{ApiResult, AppError, AppState, User};
 use axum::{Extension, Json, body::Bytes, extract::State};
 use serde_json::{Value, json};
 
-const BODY_MAX_BYTES: usize = 16 * 1024;
+pub const BODY_MAX_BYTES: usize = 16 * 1024;
+const DND_MAX_DAYS: i64 = 7;
 const DND_MAX_LEN: usize = 64;
 pub const TOAST_MIN_MS: i64 = 1_000;
 pub const TOAST_MAX_MS: i64 = 60_000;
@@ -21,9 +22,6 @@ pub async fn put_prefs(
     Extension(user): Extension<User>,
     body: Bytes,
 ) -> ApiResult {
-    if body.len() > BODY_MAX_BYTES {
-        return Err(AppError::bad_request("Request body too large."));
-    }
     let body: Value =
         serde_json::from_slice(&body).map_err(|_| AppError::bad_request("Invalid JSON body."))?;
     // Validate everything first so a bad request writes nothing.
@@ -102,7 +100,12 @@ fn validate_prefs(body: &Value) -> Result<Vec<PrefRow>, AppError> {
 fn validate_dnd(value: &Value) -> Result<Option<String>, AppError> {
     match value {
         Value::Null => Ok(None),
-        Value::String(text) if text.len() <= DND_MAX_LEN && chrono::DateTime::parse_from_rfc3339(text).is_ok() => {
+        Value::String(text) if text.len() <= DND_MAX_LEN => {
+            let until = chrono::DateTime::parse_from_rfc3339(text)
+                .map_err(|_| AppError::bad_request("dndUntil must be null or an RFC 3339 time."))?;
+            if until > chrono::Utc::now() + chrono::Duration::days(DND_MAX_DAYS) {
+                return Err(AppError::bad_request("dndUntil must be within 7 days."));
+            }
             Ok(Some(text.clone()))
         }
         _ => Err(AppError::bad_request("dndUntil must be null or an RFC 3339 time.")),

@@ -1,7 +1,7 @@
 use super::{
     bus::{GenericText, NotificationEvent},
     stage_dedupe::{DedupeOutcome, dedupe},
-    stage_prefs::resolve_prefs,
+    stage_prefs::{Delivery, resolve_prefs},
     stage_redact::redact,
     stage_retention::purge,
     types::{COLUMNS, Category, NotificationInput, to_api_live},
@@ -123,4 +123,36 @@ fn fetch(state: &AppState, key: &str, user_id: &str, value: Value) -> Result<Val
             &[value, json!(user_id)],
         )?
         .ok_or_else(|| AppError::internal("Notification row missing after write"))
+}
+
+/// Marks an open row done with a fresh seq and sends it on the bus without delivery (no toast, no OS),
+/// so live clients drop it and replay/list cursors see it. Errors are logged like `publish`.
+pub fn publish_done(state: &AppState, user_id: &str, id: &str, category: Category) {
+    if let Err(error) = try_publish_done(state, user_id, id, category) {
+        tracing::warn!(error = %error, "notification done publish failed");
+    }
+}
+
+fn try_publish_done(
+    state: &AppState,
+    user_id: &str,
+    id: &str,
+    category: Category,
+) -> Result<(), AppError> {
+    // Same seq rule as `merge`: sqlite_sequence is not bumped by a rowid UPDATE.
+    let updated = state.db.query(
+        "UPDATE notifications SET done_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP, seq=MAX((SELECT COALESCE(MAX(seq),0) FROM notifications),(SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notifications'))+1 WHERE id=? AND user_id=? AND done_at IS NULL RETURNING id",
+        &[json!(id), json!(user_id)],
+    )?;
+    if updated.is_empty() {
+        return Ok(());
+    }
+    let row = fetch(state, "id=?", user_id, json!(id))?;
+    state.events.publish_event(NotificationEvent {
+        user_id: user_id.to_owned(),
+        seq: row["seq"].as_i64().unwrap_or(0),
+        payload: to_api_live(&row, Delivery { toast: false, inbox: true, os: false }),
+        generic: generic_for(category),
+    });
+    Ok(())
 }

@@ -1,5 +1,5 @@
 use super::{
-    publish::publish,
+    publish::{publish, publish_done},
     types::{Category, NotificationInput, Severity},
 };
 use crate::AppState;
@@ -75,17 +75,22 @@ fn dedupe_key(event_type: &str, vm_id: &str) -> String {
     format!("connection:{event_type}:{vm_id}")
 }
 
-/// Marks the VM's open offline/unreachable rows done so a later outage starts a fresh row.
+/// Marks the VM's open offline/unreachable rows done so a later outage starts a fresh row,
+/// then announces each closed row (doneAt set, fresh seq) so live inboxes drop it.
 fn close_open(state: &AppState, user_id: &str, vm_id: &str) {
-    let result = state.db.execute(
-        "UPDATE notifications SET done_at=CURRENT_TIMESTAMP WHERE user_id=? AND done_at IS NULL AND dedupe_key IN (?,?)",
+    let closed = state.db.query(
+        "SELECT id FROM notifications WHERE user_id=? AND done_at IS NULL AND dedupe_key IN (?,?)",
         &[
             json!(user_id),
             json!(dedupe_key(EVENT_VM_OFFLINE, vm_id)),
             json!(dedupe_key(EVENT_VM_UNREACHABLE, vm_id)),
         ],
     );
-    if let Err(error) = result {
-        tracing::warn!(error = %error, "closing vm notifications failed");
+    match closed {
+        Ok(rows) => rows
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .for_each(|id| publish_done(state, user_id, id, Category::Connection)),
+        Err(error) => tracing::warn!(error = %error, "closing vm notifications failed"),
     }
 }

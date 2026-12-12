@@ -81,6 +81,39 @@ describe('ConnectionBanner', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('clears the dismissal when the probe is ok again, so the next outage shows', async () => {
+    const f = vi.fn().mockRejectedValue(new TypeError('network'));
+    vi.stubGlobal('fetch', f);
+    render(<ConnectionBanner />);
+    await tick(15_000 * DOWN_AFTER_FAILURES);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss connection banner' }));
+    expect(sessionStorage.getItem('mx.connection-banner.dismissed')).not.toBeNull();
+    f.mockResolvedValue(reply(200));
+    await tick(15_000);
+    expect(sessionStorage.getItem('mx.connection-banner.dismissed')).toBeNull();
+    f.mockRejectedValue(new TypeError('network'));
+    await tick(15_000 * DOWN_AFTER_FAILURES);
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('pauses the probe while the tab is hidden and resumes when shown', async () => {
+    const f = vi.fn().mockResolvedValue(reply(200));
+    vi.stubGlobal('fetch', f);
+    let hidden = false;
+    vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    render(<ConnectionBanner />);
+    await tick(0);
+    expect(f).toHaveBeenCalledTimes(1);
+    act(() => { hidden = true; document.dispatchEvent(new Event('visibilitychange')); });
+    await tick(60_000);
+    expect(f).toHaveBeenCalledTimes(1);
+    act(() => { hidden = false; document.dispatchEvent(new Event('visibilitychange')); });
+    await tick(0);
+    expect(f).toHaveBeenCalledTimes(2);
+    await tick(15_000);
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
   it('renders nothing extra with no props while online', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(200)));
     render(<ConnectionBanner />);

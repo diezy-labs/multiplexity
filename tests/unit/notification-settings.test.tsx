@@ -62,6 +62,7 @@ describe('NotificationSettings', () => {
     expect(await screen.findByRole('switch', { name: 'Operations notification list' })).toBeTruthy();
     expect(screen.getAllByRole('row')).toHaveLength(8);
     expect(screen.queryByRole('columnheader', { name: /OS|desktop/i })).toBeNull();
+    expect(screen.getByText('Toasts show only for warning and critical notifications.')).toBeTruthy();
   });
 
   it('locks the toast to the list and saves the rows with os unchanged', async () => {

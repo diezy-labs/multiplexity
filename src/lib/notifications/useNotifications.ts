@@ -128,6 +128,15 @@ export function useNotifications({ onIncoming }: UseNotificationsOptions = {}): 
         const notification = parseNotification(parseJson((event as MessageEvent).data));
         if (!notification) return;
         const known = itemsRef.current.find(item => item.id === notification.id);
+        // A done row (e.g. a VM that came back) leaves the list; it never toasts.
+        if (notification.doneAt) {
+          if (!known) void refresh();
+          else {
+            setItems(current => current.filter(item => item.id !== notification.id));
+            if (!known.readAt) setUnreadCount(count => Math.max(0, count - 1));
+          }
+          return;
+        }
         setItems(current => upsert(current, notification));
         if (!notification.readAt && !notification.doneAt && (!known || known.readAt)) {
           setUnreadCount(count => count + 1);

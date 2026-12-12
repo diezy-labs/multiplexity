@@ -216,6 +216,31 @@ describe('Notification center in DashboardLayout', () => {
     expect(screen.getByText('2', { selector: '.ui-notif-bell-badge span' })).toBeTruthy();
   });
 
+  it('drops a row announced as done, lowers the unread count and never toasts it', async () => {
+    listBody = {
+      notifications: [
+        note({ id: 'off', seq: 2, severity: 'warning', title: 'Box is offline', readAt: null }),
+        note({ id: 'keep', seq: 1, title: 'Other row', readAt: null }),
+      ],
+      nextCursor: null, unreadCount: 2,
+    };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Notification center' }));
+    const panel = await screen.findByRole('complementary', { name: 'Notifications panel' });
+    await screen.findByText('Box is offline');
+    await waitFor(() => expect(FakeEventSource.instances.length).toBe(1));
+    const es = FakeEventSource.instances[0];
+    expect(screen.getByText('2', { selector: '.ui-notif-bell-badge span' })).toBeTruthy();
+    act(() => es.emit('notification', note({
+      id: 'off', seq: 3, severity: 'warning', title: 'Box is offline', readAt: null,
+      doneAt: '2026-12-12 10:00:00', delivery: { toast: false, os: false },
+    })));
+    await waitFor(() => expect(screen.queryByText('Box is offline')).toBeNull());
+    expect(panel.querySelectorAll('li')).toHaveLength(1);
+    expect(screen.getByText('1', { selector: '.ui-notif-bell-badge span' })).toBeTruthy();
+    expect(screen.queryByText('Box is offline', { selector: '[role="status"] *' })).toBeNull();
+  });
+
   it('closes the one EventSource on unmount, resyncs on `resync`, and backs off after a closed error', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

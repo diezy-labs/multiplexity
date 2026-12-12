@@ -19,7 +19,7 @@ use crate::{ApiResult, AppError, AppState, User};
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::HeaderMap,
     response::{
         IntoResponse, Response,
@@ -43,7 +43,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/notifications", get(list))
         .route("/api/notifications/unread-count", get(unread_count))
         .route("/api/notifications/read-all", post(read_all))
-        .route("/api/notifications/prefs", get(prefs::get_prefs).put(prefs::put_prefs))
+        .route("/api/notifications/prefs", get(prefs::get_prefs).put(prefs::put_prefs).layer(DefaultBodyLimit::max(prefs::BODY_MAX_BYTES)))
         .route("/api/notifications/stream", get(stream))
         .route("/api/notifications/{id}", patch(update))
 }
