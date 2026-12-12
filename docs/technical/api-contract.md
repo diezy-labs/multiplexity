@@ -315,5 +315,19 @@ All routes sit behind `require_user`. Every row is scoped to the session user; t
 
 **Sources.** A receipt notifies only when its status is not `success`: `denied` -> `guard`/`critical`, `timeout` and `unknown` -> `ops`/`warning`, with `targetUrl=/activity?id=<receiptId>`. The publish step runs after the receipt row is saved; a publish failure is logged and never fails the receipt write.
 
+**Events.** `title` and `body` are fixed generic text; they never carry answer text, prompt text, the conversation title, run output or an error message. `dedupe_key` is empty for all rows below.
+
+| `eventType` | `category` / `severity` | `sourceType` / `sourceId` | `targetUrl` | When |
+| :--- | :--- | :--- | :--- | :--- |
+| `receipt.denied` | `guard` / `critical` | `operation_receipt` / receipt id | `/activity?id=<receiptId>` | Receipt saved as `denied` |
+| `receipt.timeout`, `receipt.unknown` | `ops` / `warning` | `operation_receipt` / receipt id | `/activity?id=<receiptId>` | Receipt saved as `timeout` or `unknown` |
+| `agent.turn.completed` | `agent` / `success` | `conversation` / conversation id | `/chat?conversation=<id>` | `POST /api/ai/chat` turn finished (streaming or not) |
+| `agent.turn.failed` | `agent` / `critical` | `conversation` / conversation id | `/chat?conversation=<id>` | Turn failed or hit the 180 s timeout |
+| `board.run.waiting_approval` | `board` / `warning` | `board_run` / run id | `/board?card=<cardId>&run=<runId>` | Role run finished and the stage requires approval |
+| `board.run.completed` | `board` / `success` | `board_run` / run id | `/board?card=<cardId>&run=<runId>` | Role run finished and the stage needs no approval |
+| `board.run.failed` | `board` / `critical` | `board_run` / run id | `/board?card=<cardId>&run=<runId>` | Role run failed or hit its run timeout |
+
+Not published: a user cancel or a dropped chat stream (`Request cancelled.`), a cancelled board run, `POST /api/board-runs/{id}/approve` and `.../cancel`.
+
 **Content safety.** `title` (200 chars) and `body` (500 chars) pass the account redaction policy before storage. `targetUrl` must be an internal path: one leading `/`, an allowlisted path (`/activity`, `/chat`, `/board`, `/settings`, `/investigate`, `/openshift`, `/konga`, `/`), and only the query keys `id, c, conversation, card, run, section, caseId` with values `[A-Za-z0-9_-]{1,64}`. An invalid value is stored as an empty string.
 

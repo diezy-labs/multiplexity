@@ -53,6 +53,26 @@ pub const SEVERITIES: [&str; 4] = ["info", "success", "warning", "critical"];
 pub const EVENT_RECEIPT_DENIED: &str = "receipt.denied";
 pub const EVENT_RECEIPT_TIMEOUT: &str = "receipt.timeout";
 pub const EVENT_RECEIPT_UNKNOWN: &str = "receipt.unknown";
+pub const EVENT_AGENT_TURN_COMPLETED: &str = "agent.turn.completed";
+pub const EVENT_AGENT_TURN_FAILED: &str = "agent.turn.failed";
+pub const EVENT_BOARD_RUN_WAITING_APPROVAL: &str = "board.run.waiting_approval";
+pub const EVENT_BOARD_RUN_COMPLETED: &str = "board.run.completed";
+pub const EVENT_BOARD_RUN_FAILED: &str = "board.run.failed";
+
+/// How an agent turn ended. A user cancel is not an outcome: callers publish nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentTurnOutcome {
+    Completed,
+    Failed,
+}
+
+/// Board run statuses that notify. `cancelled` is deliberately absent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoardRunOutcome {
+    WaitingApproval,
+    Completed,
+    Failed,
+}
 
 pub const TITLE_MAX: usize = 200;
 pub const BODY_MAX: usize = 500;

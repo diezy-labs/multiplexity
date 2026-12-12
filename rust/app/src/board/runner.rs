@@ -2,9 +2,11 @@ use super::worktree;
 use crate::{
     AppError, AppState,
     ai::{self, provider, settings},
+    notifications::types::BoardRunOutcome,
 };
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const MAX_CONCURRENT_BOARD_RUNS: usize = 4;
@@ -238,6 +240,7 @@ pub(crate) async fn start_card_run(
     let state_bg = state.clone();
     let user_owned = user_id.to_owned();
     let run_id_bg = run_id.clone();
+    let card_id_bg = card_id.to_owned();
 
     tokio::spawn(async move {
         let _operation = operation;
@@ -263,39 +266,14 @@ pub(crate) async fn start_card_run(
             String::new()
         };
 
-        match outcome {
-            Ok(Ok(output)) => {
-                let next_status = if requires_approval {
-                    "waiting_approval"
-                } else {
-                    "completed"
-                };
-                let _ = state_bg.db.execute(
-                    "UPDATE board_card_runs
-                     SET status=?, output_markdown=?, diff_patch=?, completed_at=CURRENT_TIMESTAMP
-                     WHERE id=?",
-                    &[json!(next_status), json!(output), json!(diff_patch), json!(run_id_bg)],
-                );
-            }
-            Ok(Err(err)) => {
-                let status = if cancel.is_cancelled() { "cancelled" } else { "failed" };
-                let _ = state_bg.db.execute(
-                    "UPDATE board_card_runs
-                     SET status=?, diff_patch=?, error_message=?, completed_at=CURRENT_TIMESTAMP
-                     WHERE id=?",
-                    &[json!(status), json!(diff_patch), json!(err.message), json!(run_id_bg)],
-                );
-            }
-            Err(_) => {
-                cancel.cancel();
-                let _ = state_bg.db.execute(
-                    "UPDATE board_card_runs
-                     SET status='failed', diff_patch=?, error_message='Role run timed out.', completed_at=CURRENT_TIMESTAMP
-                     WHERE id=?",
-                    &[json!(diff_patch), json!(run_id_bg)],
-                );
-            }
-        }
+        record_outcome(
+            &state_bg,
+            RunRef { user_id: &user_owned, card_id: &card_id_bg, run_id: &run_id_bg },
+            outcome,
+            requires_approval,
+            &cancel,
+            &diff_patch,
+        );
     });
 
     Ok(json!({
@@ -304,4 +282,62 @@ pub(crate) async fn start_card_run(
         "provider": response_provider,
         "model": response_model,
     }))
+}
+
+pub(super) struct RunRef<'a> {
+    pub user_id: &'a str,
+    pub card_id: &'a str,
+    pub run_id: &'a str,
+}
+
+/// Saves the final run status, then notifies it. A cancelled run is not notified.
+pub(super) fn record_outcome(
+    state: &AppState,
+    run: RunRef<'_>,
+    outcome: Result<Result<String, AppError>, tokio::time::error::Elapsed>,
+    requires_approval: bool,
+    cancel: &CancellationToken,
+    diff_patch: &str,
+) {
+    let RunRef { user_id, card_id, run_id } = run;
+    let notify = match outcome {
+        Ok(Ok(output)) => {
+            let (status, notice) = if requires_approval {
+                ("waiting_approval", BoardRunOutcome::WaitingApproval)
+            } else {
+                ("completed", BoardRunOutcome::Completed)
+            };
+            let _ = state.db.execute(
+                "UPDATE board_card_runs
+                 SET status=?, output_markdown=?, diff_patch=?, completed_at=CURRENT_TIMESTAMP
+                 WHERE id=?",
+                &[json!(status), json!(output), json!(diff_patch), json!(run_id)],
+            );
+            Some(notice)
+        }
+        Ok(Err(err)) => {
+            let cancelled = cancel.is_cancelled();
+            let status = if cancelled { "cancelled" } else { "failed" };
+            let _ = state.db.execute(
+                "UPDATE board_card_runs
+                 SET status=?, diff_patch=?, error_message=?, completed_at=CURRENT_TIMESTAMP
+                 WHERE id=?",
+                &[json!(status), json!(diff_patch), json!(err.message), json!(run_id)],
+            );
+            (!cancelled).then_some(BoardRunOutcome::Failed)
+        }
+        Err(_) => {
+            cancel.cancel();
+            let _ = state.db.execute(
+                "UPDATE board_card_runs
+                 SET status='failed', diff_patch=?, error_message='Role run timed out.', completed_at=CURRENT_TIMESTAMP
+                 WHERE id=?",
+                &[json!(diff_patch), json!(run_id)],
+            );
+            Some(BoardRunOutcome::Failed)
+        }
+    };
+    if let Some(notice) = notify {
+        crate::notifications::sources::publish_board_run(state, user_id, card_id, run_id, notice);
+    }
 }

@@ -13,7 +13,7 @@ pub mod settings;
 #[cfg(test)]
 mod tests;
 
-use crate::{ApiResult, AppError, AppState, User};
+use crate::{ApiResult, AppError, AppState, User, notifications::types::AgentTurnOutcome};
 use axum::{
     Json, Router,
     extract::{Extension, Query, State},
@@ -1155,8 +1155,9 @@ async fn chat(
                 &cancel,
                 Some(sender.clone()),
             );
-            let result = wait_for_chat(work, &cancel).await;
-            let event = match result {
+            let waited = wait_for_chat(work, &cancel).await;
+            notify_turn(&state, &user.id, text(&current, "id"), &waited, &cancel);
+            let event = match waited.into_result() {
                 Ok(mut result) => {
                     result["type"] = json!("done");
                     result
@@ -1186,25 +1187,68 @@ async fn chat(
         &cancel,
         None,
     );
-    let result = wait_for_chat(work, &cancel).await;
+    let waited = wait_for_chat(work, &cancel).await;
+    notify_turn(&state, &user.id, current_id, &waited, &cancel);
     drop(operation);
-    Ok(Json(result?).into_response())
+    Ok(Json(waited.into_result()?).into_response())
+}
+
+/// Why a chat turn stopped. Typed so a user cancel is never mistaken for a timeout.
+enum ChatWait {
+    Finished(Result<Value, AppError>),
+    Cancelled,
+    TimedOut,
+}
+
+impl ChatWait {
+    fn into_result(self) -> Result<Value, AppError> {
+        match self {
+            Self::Finished(result) => result,
+            Self::Cancelled => Err(AppError::bad_request("Request cancelled.")),
+            Self::TimedOut => Err(AppError::bad_request("Chat timeout.")),
+        }
+    }
+}
+
+/// Notifies completed and failed turns; a cancel (client drop or user) publishes nothing.
+fn notify_turn(
+    state: &AppState,
+    user_id: &str,
+    conversation_id: &str,
+    waited: &ChatWait,
+    cancel: &CancellationToken,
+) {
+    let outcome = match waited {
+        ChatWait::Finished(Ok(_)) => AgentTurnOutcome::Completed,
+        ChatWait::Finished(Err(_)) if cancel.is_cancelled() => return,
+        ChatWait::Finished(Err(_)) | ChatWait::TimedOut => AgentTurnOutcome::Failed,
+        ChatWait::Cancelled => return,
+    };
+    crate::notifications::sources::publish_agent_turn(state, user_id, conversation_id, outcome);
 }
 
 async fn wait_for_chat(
     work: impl Future<Output = Result<Value, AppError>>,
     cancel: &CancellationToken,
-) -> Result<Value, AppError> {
+) -> ChatWait {
+    wait_for_chat_within(work, cancel, Duration::from_secs(180)).await
+}
+
+async fn wait_for_chat_within(
+    work: impl Future<Output = Result<Value, AppError>>,
+    cancel: &CancellationToken,
+    limit: Duration,
+) -> ChatWait {
     tokio::pin!(work);
-    let error = tokio::select! {
-        result = &mut work => return result,
-        _ = cancel.cancelled() => "Request cancelled.",
-        _ = tokio::time::sleep(Duration::from_secs(180)) => "Chat timeout.",
+    let ended = tokio::select! {
+        result = &mut work => return ChatWait::Finished(result),
+        _ = cancel.cancelled() => ChatWait::Cancelled,
+        _ = tokio::time::sleep(limit) => ChatWait::TimedOut,
     };
     cancel.cancel();
     // Let native adapters interrupt the turn before dropping the transport.
     let _ = tokio::time::timeout(Duration::from_millis(700), work).await;
-    Err(AppError::bad_request(error))
+    ended
 }
 
 async fn execute_chat(
