@@ -43,10 +43,7 @@ fn try_publish(
     if !resolve_prefs(state, user_id, &input).inbox {
         return Ok(());
     }
-    let row = match dedupe(state, user_id, &mut input) {
-        DedupeOutcome::Insert => insert(state, user_id, &input)?,
-        DedupeOutcome::Merge(seq) => merge(state, user_id, seq)?,
-    };
+    let row = write(state, user_id, &mut input)?;
     purge(state, user_id);
     let seq = row["seq"].as_i64().unwrap_or(0);
     state.events.publish_event(NotificationEvent {
@@ -56,6 +53,26 @@ fn try_publish(
         generic: generic_for(input.category),
     });
     Ok(())
+}
+
+fn write(
+    state: &AppState,
+    user_id: &str,
+    input: &mut NotificationInput,
+) -> Result<Value, AppError> {
+    if let DedupeOutcome::Merge(_) = dedupe(state, user_id, input)
+        && let Some(row) = merge(state, user_id, &input.dedupe_key)?
+    {
+        return Ok(row);
+    }
+    match insert(state, user_id, input) {
+        Ok(row) => Ok(row),
+        // A concurrent publish with the same key won the unique index: merge into it.
+        Err(error) if !input.dedupe_key.is_empty() => {
+            merge(state, user_id, &input.dedupe_key)?.ok_or(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn insert(state: &AppState, user_id: &str, input: &NotificationInput) -> Result<Value, AppError> {
@@ -82,12 +99,19 @@ fn insert(state: &AppState, user_id: &str, input: &NotificationInput) -> Result<
     fetch(state, "id=?", user_id, json!(id))
 }
 
-fn merge(state: &AppState, user_id: &str, seq: i64) -> Result<Value, AppError> {
-    state.db.execute(
-        "UPDATE notifications SET occurrences=occurrences+1, updated_at=CURRENT_TIMESTAMP, read_at=NULL WHERE seq=? AND user_id=?",
-        &[json!(seq), json!(user_id)],
+/// One atomic UPDATE by key (not by seq, which every merge changes). It gives the row a
+/// fresh seq so SSE, replay and list cursors see it again. None when no open row has the
+/// key; a done row is never reopened.
+fn merge(state: &AppState, user_id: &str, dedupe_key: &str) -> Result<Option<Value>, AppError> {
+    // sqlite_sequence is not bumped by a rowid UPDATE, so take the larger of both.
+    let updated = state.db.query(
+        "UPDATE notifications SET seq=MAX((SELECT COALESCE(MAX(seq),0) FROM notifications),(SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='notifications'))+1, occurrences=occurrences+1, updated_at=CURRENT_TIMESTAMP, read_at=NULL WHERE user_id=? AND dedupe_key=? AND dedupe_key<>'' AND done_at IS NULL RETURNING id",
+        &[json!(user_id), json!(dedupe_key)],
     )?;
-    fetch(state, "seq=?", user_id, json!(seq))
+    match updated.first().and_then(|row| row["id"].as_str()) {
+        Some(id) => fetch(state, "id=?", user_id, json!(id)).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn fetch(state: &AppState, key: &str, user_id: &str, value: Value) -> Result<Value, AppError> {

@@ -458,3 +458,164 @@ async fn free_text_columns_are_length_capped() -> Result<(), AppError> {
     }
     Ok(())
 }
+
+fn seed_user(state: &AppState, id: &str) -> Result<String, AppError> {
+    state.db.execute(
+        "INSERT INTO users(id,username,password_hash) VALUES(?,?,'h')",
+        &[json!(id), json!(id)],
+    )?;
+    Ok(id.to_owned())
+}
+
+fn keyed(title: &str, key: &str) -> NotificationInput {
+    let mut n = input(title, "");
+    n.source_id = "vm-1".into();
+    n.dedupe_key = key.into();
+    n
+}
+
+fn row_by_key(state: &AppState, user_id: &str, key: &str) -> Vec<Value> {
+    state
+        .db
+        .query(
+            "SELECT seq,occurrences,read_at,done_at FROM notifications WHERE user_id=? AND dedupe_key=? ORDER BY seq",
+            &[json!(user_id), json!(key)],
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn merge_raises_occurrences_clears_read_and_takes_a_new_seq() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    let a = seed_user(&state, "user-a-fixture")?;
+    publish(&state, &a, keyed("down", "connection:vm.offline:vm-1"));
+    let first = row_by_key(&state, &a, "connection:vm.offline:vm-1");
+    state.db.execute(
+        "UPDATE notifications SET read_at=CURRENT_TIMESTAMP WHERE user_id=?",
+        &[json!(a)],
+    )?;
+    publish(&state, &a, keyed("down", "connection:vm.offline:vm-1"));
+    let rows = row_by_key(&state, &a, "connection:vm.offline:vm-1");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["occurrences"], 2);
+    assert!(rows[0]["read_at"].is_null());
+    assert!(rows[0]["seq"].as_i64() > first[0]["seq"].as_i64());
+    // A later plain insert still gets a seq above the merged row.
+    publish(&state, &a, input("next", ""));
+    let max = state
+        .db
+        .one("SELECT MAX(seq) AS m FROM notifications", &[])?
+        .unwrap()["m"]
+        .as_i64();
+    assert!(max > rows[0]["seq"].as_i64());
+    Ok(())
+}
+
+#[tokio::test]
+async fn merged_row_reaches_live_sse_and_replay_and_list_cursor() -> Result<(), AppError> {
+    let (state, dir) = fixture()?;
+    let app = router(state.clone(), dir.path().to_owned());
+    let cookie = sign_in(&app).await;
+    let a = user_a_id(&state);
+    publish(&state, &a, keyed("down", "k1"));
+    publish(&state, &a, input("other", ""));
+    let before = row_by_key(&state, &a, "k1")[0]["seq"].as_i64().unwrap();
+    let mut live = open_stream(&app, &cookie, None)
+        .await
+        .into_body()
+        .into_data_stream();
+    read_until(&mut live, "event: ready", Duration::from_secs(3))
+        .await
+        .unwrap();
+    publish(&state, &a, keyed("down", "k1"));
+    let seen = read_until(&mut live, r#""occurrences":2"#, Duration::from_secs(3))
+        .await
+        .unwrap();
+    assert!(seen.contains("event: notification"));
+    // Replay from the old seq includes the merged row.
+    let mut replay = open_stream(&app, &cookie, Some(&before.to_string()))
+        .await
+        .into_body()
+        .into_data_stream();
+    assert!(
+        read_until(&mut replay, r#""occurrences":2"#, Duration::from_secs(3))
+            .await
+            .is_some()
+    );
+    // The list cursor (before=seq) sees the merged row first.
+    let list = value(
+        request(
+            &app,
+            Method::GET,
+            "/api/notifications",
+            &cookie,
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(titles(&list)[0], "down");
+    Ok(())
+}
+
+#[tokio::test]
+async fn done_row_is_not_reopened() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    let a = seed_user(&state, "user-a-fixture")?;
+    publish(&state, &a, keyed("down", "k2"));
+    state.db.execute(
+        "UPDATE notifications SET done_at=CURRENT_TIMESTAMP WHERE user_id=?",
+        &[json!(a)],
+    )?;
+    publish(&state, &a, keyed("down", "k2"));
+    let rows = row_by_key(&state, &a, "k2");
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0]["done_at"].is_string() && rows[0]["occurrences"] == 1);
+    assert!(rows[1]["done_at"].is_null() && rows[1]["occurrences"] == 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_key_for_two_users_stays_apart() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    let a = seed_user(&state, "user-a-fixture")?;
+    seed_user(&state, "user-b-fixture")?;
+    publish(&state, &a, keyed("down", "k3"));
+    publish(&state, "user-b-fixture", keyed("down", "k3"));
+    publish(&state, "user-b-fixture", keyed("down", "k3"));
+    assert_eq!(row_by_key(&state, &a, "k3")[0]["occurrences"], 1);
+    assert_eq!(
+        row_by_key(&state, "user-b-fixture", "k3")[0]["occurrences"],
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn empty_key_never_merges() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    let a = seed_user(&state, "user-a-fixture")?;
+    publish(&state, &a, input("same", ""));
+    publish(&state, &a, input("same", ""));
+    assert_eq!(count(&state, &a), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_same_key_publish_ends_as_one_row() -> Result<(), AppError> {
+    let (state, _dir) = fixture()?;
+    let a = seed_user(&state, "user-a-fixture")?;
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (s, u) = (state.clone(), a.clone());
+            std::thread::spawn(move || publish(&s, &u, keyed("down", "k4")))
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let rows = row_by_key(&state, &a, "k4");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["occurrences"], 8);
+    Ok(())
+}
