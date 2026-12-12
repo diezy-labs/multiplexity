@@ -498,6 +498,8 @@ dialog::backdrop { background: rgb(20 20 19 / 0.42); backdrop-filter: blur(2px);
 .ui-snackbar[data-tone="success"] { background: var(--ui-accent); color: var(--ui-accent-fg); border-color: var(--ui-accent); }
 .ui-snackbar[data-tone="warning"] { background: var(--ui-warning-soft); color: var(--ui-warning-fg); border-color: color-mix(in srgb, var(--ui-warning) 35%, transparent); }
 .ui-snackbar[data-tone="danger"] { background: var(--ui-danger-soft); color: var(--ui-danger-fg); border-color: color-mix(in srgb, var(--ui-danger) 40%, transparent); }
+.ui-snackbar-live { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.ui-snackbar-more { align-self: flex-end; pointer-events: auto; padding: 2px 8px; border-radius: var(--ui-radius-lg); border: 1px solid var(--ui-border-strong); background: var(--ui-surface); color: var(--ui-text-muted); font-size: 11px; font-weight: 600; }
 .ui-snackbar-icon { display: inline-flex; flex: none; }
 .ui-snackbar[data-tone="success"] .ui-snackbar-icon { color: #7ab948; }
 .ui-snackbar-msg { flex: 1; min-width: 0; font-weight: 500; line-height: 1.4; }

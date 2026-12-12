@@ -185,7 +185,7 @@ pub async fn restart_execute(
             &[json!(receipt_id), json!(user.id)],
         )?
         .ok_or_else(|| AppError::internal("Failed to save operation receipt."))?;
-    Ok(Json(json!({ "receipt": receipt })).into_response())
+    Ok(Json(json!({ "receipt": receipt, "success": status == "success" })).into_response())
 }
 
 pub(crate) fn classify_op_error(err: AppError, unknown_check: &str) -> (&'static str, String, String) {
@@ -604,6 +604,15 @@ pub async fn list_activity(
     let env = query.get("environment").map(|s| s.trim()).unwrap_or("");
     let target = query.get("target").map(|s| s.trim()).unwrap_or("");
     let status = query.get("status").map(|s| s.trim()).unwrap_or("");
+
+    // Deep-link lookup by id stays scoped to the caller's own receipts.
+    if let Some(id) = query.get("id").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let receipts = state.db.query(
+            "SELECT * FROM operation_receipts WHERE user_id=? AND id=?",
+            &[json!(user.id), json!(id)],
+        )?;
+        return Ok(Json(json!({ "receipts": receipts })));
+    }
 
     let mut sql = String::from("SELECT * FROM operation_receipts WHERE user_id=?");
     let mut params = vec![json!(user.id)];

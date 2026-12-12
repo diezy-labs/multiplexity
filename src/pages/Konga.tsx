@@ -1,5 +1,5 @@
 'use client';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import ConfirmDialog,{type Confirmation} from '@/components/ConfirmDialog';
 import { PageActions } from '@/components/PageHeader';
 import { executeOpsAction, openExternalUrl, requestOpsPreview, type OpsPreviewRequest, type OpsPreviewResponse } from '@/lib/ops-preview';
@@ -15,6 +15,7 @@ const field = 'ui-field w-full';
 const PAGE_SIZE = 10;
 export default function KongaPage() {
   const { notify } = useSnackbar();
+  const navigate = useNavigate();
   const [entity,setEntity] = useState<Entity>('services'); const [items,setItems] = useState<Item[]>([]); const [services,setServices] = useState<Item[]>([]);
   const [confirmation,setConfirmation]=useState<Confirmation>();
   const [adminUrl,setAdminUrl] = useState(''); const [environment,setEnvironment] = useState(''); const [token,setToken] = useState(''); const [hasToken,setHasToken] = useState(false); const [clearToken,setClearToken] = useState(false); const [connected,setConnected] = useState(false); const [params] = useSearchParams();
@@ -71,11 +72,19 @@ export default function KongaPage() {
       const res = await executeOpsAction(opsPreview.request, opsPreview.preview.previewToken);
       const receiptStatus = res.receipt?.status || 'recorded';
       if (res.success === false) {
-        throw new Error(res.receipt?.summary || `Gateway action ended with status: ${receiptStatus}`);
+        const failure = res.receipt?.summary || `Gateway action ended with status: ${receiptStatus}`;
+        const receiptId = res.receipt?.id;
+        notify({
+          message: failure,
+          tone: receiptStatus === 'timeout' || receiptStatus === 'unknown' ? 'warning' : 'danger',
+          receiptId,
+          action: receiptId ? { label: 'View', onClick: () => navigate(`/activity?id=${encodeURIComponent(receiptId)}`) } : undefined,
+        });
+        throw new Error(failure);
       }
       setOpsPreview(null);
       setEditing(false);
-      notify({ message: `${opsPreview.request.kind} saved (${receiptStatus})`, tone: 'success' });
+      notify({ message: `${opsPreview.request.kind} saved`, tone: 'success' });
       await load();
     });
   }
