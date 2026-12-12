@@ -1,10 +1,13 @@
 pub mod bus;
 pub mod publish;
 pub mod sources;
+pub mod sources_connection;
 pub mod stage_dedupe;
 pub mod stage_prefs;
 pub mod stage_redact;
 pub mod stage_retention;
+#[cfg(test)]
+mod connection_tests;
 #[cfg(test)]
 mod tests;
 pub mod types;
