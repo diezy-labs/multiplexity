@@ -6,6 +6,7 @@ pub mod databases;
 pub mod integrations;
 mod library;
 pub mod machines;
+pub(crate) mod notifications;
 pub mod pilot;
 pub mod scm;
 pub mod store;
@@ -102,6 +103,7 @@ pub struct AppState {
     pub origin: Arc<RwLock<String>>,
     pub(crate) external_open: Option<fn(&str) -> std::io::Result<()>>,
     pub(crate) review_previews: Arc<scm::Previews>,
+    pub(crate) events: Arc<notifications::bus::EventBus>,
 }
 
 #[derive(Clone, Debug)]
@@ -171,6 +173,7 @@ impl AppState {
             origin: Arc::new(RwLock::new(String::new())),
             external_open: None,
             review_previews: Arc::default(),
+            events: Arc::default(),
         })
     }
     pub fn authenticate(&self, headers: &HeaderMap) -> Result<User, AppError> {
@@ -195,6 +198,7 @@ pub fn router(state: AppState, frontend_dir: PathBuf) -> Router {
         .merge(scm::router())
         .merge(board::router())
         .merge(library::router())
+        .merge(notifications::router())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_user,
@@ -277,6 +281,7 @@ pub async fn serve_with_external_open(
         .with_graceful_shutdown(async move {
             shutdown.cancelled().await;
             ai::shutdown();
+            shutdown_state.events.shutdown();
             machines::shutdown(&shutdown_state).await;
             databases::shutdown(&shutdown_state).await;
         })

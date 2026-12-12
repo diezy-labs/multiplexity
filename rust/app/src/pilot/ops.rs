@@ -556,6 +556,11 @@ pub(crate) fn record_receipt(
             json!(redact(post_check)),
         ],
     )?;
+    crate::notifications::sources::publish_receipt(
+        state,
+        &user.id,
+        &json!({"id": id, "case_id": case_id, "action_type": action_type, "environment": env, "status": status, "summary": redact(summary)}),
+    );
     Ok(id)
 }
 

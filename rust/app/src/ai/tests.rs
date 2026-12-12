@@ -16,6 +16,7 @@ fn state(directory: &std::path::Path) -> AppState {
         origin: Arc::new(RwLock::new(String::new())),
         external_open: None,
         review_previews: Arc::default(),
+        events: Arc::default(),
     }
 }
 fn user() -> User {

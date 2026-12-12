@@ -198,6 +198,46 @@ async function loginUser(client, username, password) {
   assert.equal((await client.call('/api/auth/session')).user.name, username);
 }
 
+async function readSse(origin, cookies, headers, needle) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(origin + '/api/notifications/stream', {
+      headers: { Origin: origin, Cookie: cookies, Accept: 'text/event-stream', ...headers },
+      signal: controller.signal,
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') || '', /text\/event-stream/);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    while (!text.includes(needle)) {
+      const { value, done } = await reader.read();
+      assert.ok(!done, `SSE ended before "${needle}": ${text}`);
+      text += decoder.decode(value, { stream: true });
+    }
+    return text;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+async function verifyNotificationsStream(origin, clientA, receiptId) {
+  const list = await clientA.call('/api/notifications');
+  const denied = list.notifications.find(n => n.sourceId === receiptId);
+  assert.ok(denied, 'denied receipt should create a notification');
+  assert.equal(denied.category, 'guard');
+  assert.equal(denied.targetUrl, `/activity?id=${receiptId}`);
+  assert.equal(list.unreadCount, 1);
+  const replay = await readSse(origin, clientA.getCookies(), { 'Last-Event-ID': '0' }, receiptId);
+  assert.ok(replay.includes('event: ready') && replay.includes('event: notification'));
+  const unauth = await fetch(origin + '/api/notifications/stream', { headers: { Origin: origin } });
+  assert.equal(unauth.status, 401);
+  assert.equal((await clientA.call(`/api/notifications/${denied.id}`, 'PATCH', { read: true })).notification.readAt !== null, true);
+  assert.equal((await clientA.call('/api/notifications/unread-count')).unreadCount, 0);
+}
+
 async function verifyMcpHitlAndPagination(clientA) {
   const mcpCalls = [];
   const mcpMock = await startMockServer((req, res, { body }) => {
@@ -839,6 +879,7 @@ async function main() {
     assert.ok(nonExistExec.receiptId && nonExistExec.reason);
     const actCheck = await clientA.call('/api/activity');
     assert.equal(actCheck.receipts.filter(r => r.status === 'success').length, 0);
+    await verifyNotificationsStream(origin, clientA, nonExistExec.receiptId);
 
     await clientA.call('/api/policies', 'PUT', { customRedactionPatterns: ['SMOKE_SECRET_[0-9]+', 'CORP-[0-9]{4}'] });
     const smokeEv = await clientA.call(`/api/cases/${smokeCase.case.id}/evidence`, 'POST', { content: 'failed token SMOKE_SECRET_999 and CORP-4821' });

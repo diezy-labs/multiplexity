@@ -290,3 +290,30 @@ The cluster's stored environment must pass the policy above. A denial emits `ocp
 - `readOnly: false` is accepted only when the environment passes the policy in 2.F. Create or update with an empty or production environment returns `403`.
 - A query on a writable connection re-checks the stored environment. A blocked environment returns `403` and a denied `db_query` receipt; a statement that looks like a write writes a `db_write` receipt (best-effort keyword scan, so some read statements may also be recorded).
 - Existing rows migrate with `read_only = 1` and `environment = ''`.
+
+---
+
+### H. Notifications (`rust/app/src/notifications/`)
+
+All routes sit behind `require_user`. Every row is scoped to the session user; the client never sends a `user_id`. Errors use `{"error":"..."}`: `400` for a bad parameter, `401` without a session, `404` for an id that is not the caller's.
+
+| Method + path | Request | Response |
+| :--- | :--- | :--- |
+| `GET /api/notifications` | Query: `unread=1`, `category`, `severity`, `cursor` (last `seq`, descending), `limit` (1-100, default 30) | `200 {"notifications":[N],"nextCursor":<int>\|null,"unreadCount":<int>}` |
+| `GET /api/notifications/unread-count` | | `200 {"unreadCount":n}` |
+| `PATCH /api/notifications/{id}` | `{"read"?,"done"?,"saved"?}` booleans, at least one | `200 {"notification":N}`; `404` if not owned |
+| `POST /api/notifications/read-all` | `{"category"?}` (body optional) | `200 {"updated":n}` |
+| `GET /api/notifications/prefs` | | `200 {"prefs":[{category,toast,inbox,os,minSeverity}],"settings":{dndUntil,toastDurationMs,osOnlyWhenUnfocused,osContentLevel}}` |
+| `PUT /api/notifications/prefs` | any | Same as GET. Phase 1a returns fixed defaults (`os` off) and stores nothing; Phase 2 persists. |
+| `GET /api/notifications/stream` | Optional `Last-Event-ID` (integer `seq`) | `text/event-stream` |
+
+`N` (camelCase): `id, seq, category, eventType, severity, title, body, sourceType, sourceId, targetUrl, caseId, environment, groupKey, occurrences, createdAt, readAt, doneAt, saved`. `unreadCount`, `unread=1` and `read-all` skip rows with `doneAt` set.
+
+`category` is one of `ops, guard, agent, board, job, connection, system`; `severity` is one of `info, success, warning, critical`.
+
+**SSE.** First event `event: ready` with `{"unreadCount":n}`. Then `id: <seq>`, `event: notification`, `data: <N>`. With `Last-Event-ID`, rows with a higher `seq` for the same user (max 100) are replayed before live events. If more than 100 are missing, or the client falls behind the 256-event buffer, the server sends `event: resync` and closes; the client calls `GET /api/notifications` and reconnects. Keep-alive `: ping` every 15 s. The server closes the stream after 30 minutes and on shutdown. Each event is filtered by the session user before it is sent.
+
+**Sources.** A receipt notifies only when its status is not `success`: `denied` -> `guard`/`critical`, `timeout` and `unknown` -> `ops`/`warning`, with `targetUrl=/activity?id=<receiptId>`. The publish step runs after the receipt row is saved; a publish failure is logged and never fails the receipt write.
+
+**Content safety.** `title` (200 chars) and `body` (500 chars) pass the account redaction policy before storage. `targetUrl` must be an internal path: one leading `/`, an allowlisted path (`/activity`, `/chat`, `/board`, `/settings`, `/investigate`, `/openshift`, `/konga`, `/`), and only the query keys `id, c, conversation, card, run, section, caseId` with values `[A-Za-z0-9_-]{1,64}`. An invalid value is stored as an empty string.
+

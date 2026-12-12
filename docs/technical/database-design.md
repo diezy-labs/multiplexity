@@ -27,6 +27,9 @@ erDiagram
     users ||--o{ ai_provider_profiles : owns
     users ||--o{ board_roles : defines
     users ||--o{ boards : manages
+    users ||--o{ notifications : receives
+    users ||--o{ notification_prefs : configures
+    users ||--o| notification_settings : configures
 
     vms ||--o| vm_status : tracks
     vms ||--o{ database_connections : tunnels
@@ -78,6 +81,8 @@ erDiagram
 | `jira_drafts` | `id`, `case_id` FK, `user_id` | `idempotency_key`, `status`, `issue_key` | Complete | [`store.rs`](../../rust/app/src/store.rs) |
 | `operation_receipts` | `id`, `user_id` | `status IN ('success','denied','timeout','unknown')`, `INDEX (user_id, created_at DESC)` | `cluster_label` = stored target label, `namespace_name` = real namespace only, `environment` = stored env; `action_type` also covers `ocp_exec`, `db_write`, `db_query`, `mcp_call`, `env_relabel`. Add index on `(user_id, environment, status, created_at DESC)` if activity volume grows | [`store.rs`](../../rust/app/src/store.rs) |
 | `ai_provider_profiles`, `board_roles`, `boards`, `board_stages`, `board_cards`, `board_card_runs` | `user_id` scoped | `UNIQUE(board_id, issue_key)`, `priority IN ('low','medium','high','urgent')`, run `status` CHECK constraint | Complete in `store.rs` | [`store.rs`](../../rust/app/src/store.rs) |
+| `notifications` | `seq` AUTOINCREMENT (ordering and `Last-Event-ID`), `id` uuid UNIQUE, `user_id` FK `ON DELETE CASCADE` | `category IN ('ops','guard','agent','board','job','connection','system')`, `severity IN ('info','success','warning','critical')`, `INDEX (user_id, seq DESC)`, `INDEX (user_id, read_at)`, partial `UNIQUE (user_id, dedupe_key) WHERE dedupe_key <> '' AND done_at IS NULL` | Title and body are redacted before insert. `dedupe_key`, `group_key` and `occurrences` are reserved for dedupe (Phase 4); Phase 1a always inserts. Created by `notifications/schema.sql` (idempotent `CREATE ... IF NOT EXISTS`, run from `store.rs`). | [`schema.sql`](../../rust/app/src/notifications/schema.sql) |
+| `notification_prefs`, `notification_settings` | `(user_id, category)` and `user_id` | `min_severity` and `os_content_level` CHECK constraints; `os` defaults to `0` | Created in Phase 1a, read and written from Phase 2. Until then `GET /api/notifications/prefs` returns fixed defaults. | [`schema.sql`](../../rust/app/src/notifications/schema.sql) |
 | `ai_connections_v2` and `ai_settings_v2` | `(user_id, provider)` and `user_id` respectively | Runtime reads are account-scoped. | Legacy rows are copied only for a workspace with one account. | [Migration and schema](../../rust/app/src/store.rs) |
 
 ---
