@@ -173,7 +173,11 @@ async fn codex_version(executable: &Path) -> String {
     output
         .split_whitespace()
         .last()
-        .filter(|v| v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c)))
+        .filter(|v| {
+            v.len() <= 32
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+        })
         .unwrap_or("(unknown version)")
         .to_owned()
 }
@@ -182,7 +186,11 @@ async fn codex_version(executable: &Path) -> String {
 fn redact_path(path: &Path) -> String {
     let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    match home.as_ref().map(PathBuf::from).and_then(|h| absolute.strip_prefix(h).ok().map(Path::to_path_buf)) {
+    match home
+        .as_ref()
+        .map(PathBuf::from)
+        .and_then(|h| absolute.strip_prefix(h).ok().map(Path::to_path_buf))
+    {
         Some(rest) => format!("~/{}", rest.display()),
         None => absolute.display().to_string(),
     }
@@ -313,4 +321,64 @@ fn extract(archive: &Path, binary: &Path, expected: &str) -> io::Result<()> {
 
 fn install_error() -> AppError {
     AppError::bad_request("Cannot prepare the managed Codex runtime.")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write(path: &Path, body: &str, mode: u32) {
+        std::fs::write(path, body).expect("write fixture");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    fn fake_codex(dir: &Path) -> PathBuf {
+        let codex = dir.join("codex");
+        write(&codex, "#!/bin/sh\necho codex-cli 0.174.0\n", 0o755);
+        codex
+    }
+
+    #[tokio::test]
+    async fn host_present_means_tools_available() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let codex = fake_codex(dir.path());
+        write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o755);
+        assert_eq!(tools_issue(&codex).await, None);
+    }
+
+    #[tokio::test]
+    async fn host_missing_names_version_and_path() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let codex = fake_codex(dir.path());
+        let message = tools_issue(&codex).await.expect("issue");
+        assert!(message.contains("0.174.0"), "{message}");
+        assert!(message.contains(host_filename()), "{message}");
+        let leaf = dir.path().file_name().expect("leaf").to_string_lossy();
+        assert!(message.contains(&*leaf), "{message}");
+        assert!(message.contains("Chat still works"), "{message}");
+        // A host that cannot be executed counts as missing.
+        write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o644);
+        assert!(tools_issue(&codex).await.is_some());
+    }
+
+    #[test]
+    fn home_directory_is_redacted_in_paths() {
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let shown = redact_path(&PathBuf::from(&home).join("x").join("codex"));
+        assert_eq!(shown, "~/x/codex");
+    }
+
+    #[test]
+    fn relative_data_dir_becomes_absolute() {
+        let name = format!("relative-data-{}", uuid::Uuid::new_v4());
+        let state = AppState::new(PathBuf::from(&name)).expect("state");
+        let installed = root(&state);
+        let _ = std::fs::remove_dir_all(&name);
+        assert!(state.data_dir.is_absolute());
+        assert!(installed.is_absolute(), "{}", installed.display());
+        assert!(installed.ends_with(format!("agent-tools/codex/{VERSION}")));
+    }
 }
