@@ -311,7 +311,7 @@ async fn status(
     let old = state
         .db
         .one(
-            "SELECT fail_count FROM vm_status WHERE vm_id=?",
+            "SELECT status, fail_count FROM vm_status WHERE vm_id=?",
             &[json!(id)],
         )?
         .unwrap_or(Value::Null);
@@ -329,6 +329,14 @@ async fn status(
     };
     let checked = now();
     state.db.execute("INSERT INTO vm_status(vm_id,status,last_checked,fail_count) VALUES(?,?,?,?) ON CONFLICT(vm_id) DO UPDATE SET status=excluded.status,last_checked=excluded.last_checked,fail_count=excluded.fail_count",&[json!(id),json!(status),json!(checked),json!(count)])?;
+    crate::notifications::sources_connection::publish_vm_transition(
+        &state,
+        &user.id,
+        &id,
+        text(&row, "label"),
+        old["status"].as_str(),
+        status,
+    );
     Ok(Json(
         json!({"vmId":id,"status":status,"lastChecked":checked,"failCount":count}),
     ))
