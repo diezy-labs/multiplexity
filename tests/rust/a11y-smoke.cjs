@@ -63,7 +63,7 @@ async function waitForRouteSettled(evaluate, route) {
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 }
 
-async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
+async function scanRoute({ page, evaluate, analyze, route, theme, viewport, openNotifications = false }) {
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.goto(`${page.url().split('/').slice(0, 3).join('/')}${route}`, { waitUntil: 'domcontentloaded' });
   await waitForRouteSettled(evaluate, route);
@@ -73,6 +73,10 @@ async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
   }
   if (route.startsWith('/code-review?')) {
     await page.getByRole('heading', { name: /Use UTC dates in release notes/ }).waitFor();
+  }
+  if (openNotifications) {
+    await page.getByRole('button', { name: 'Notification center' }).click();
+    await page.getByRole('complementary', { name: 'Notifications panel' }).waitFor();
   }
   await evaluate(`(() => {
     document.documentElement.classList.toggle('dark', ${JSON.stringify(theme === 'dark')});
@@ -104,7 +108,7 @@ async function scanRoute({ page, evaluate, analyze, route, theme, viewport }) {
   const blocking = violations.filter(v => v.impact === 'critical' || v.impact === 'serious');
 
   return {
-    route,
+    route: openNotifications ? `${route} (notifications panel open)` : route,
     theme,
     viewport: `${viewport.width}x${viewport.height}`,
     scrollWidth: overflow.scrollWidth,
@@ -242,6 +246,20 @@ async function verifyKeyboardNavigation(page, evaluate, origin) {
 
   await verifyDialogKeyboard(page, evaluate, origin, results);
 
+  // Notification panel is non-modal: Escape closes it and focus returns to the bell.
+  await page.goto(`${origin}/activity`, { waitUntil: 'domcontentloaded' });
+  await waitForRouteSettled(evaluate, '/activity');
+  await page.getByRole('button', { name: 'Notification center' }).click();
+  await page.getByRole('complementary', { name: 'Notifications panel' }).waitFor();
+  await page.keyboard.press('Escape');
+  await waitFor(evaluate, "!document.querySelector('aside[aria-label=\"Notifications panel\"]')", 'notification panel close via Escape');
+  const bellFocused = await evaluate("document.activeElement?.getAttribute('aria-label') || ''");
+  results.push({
+    check: 'notification-panel-escape-focus-restore',
+    passed: bellFocused === 'Notification center',
+    detail: `restored=${bellFocused}`,
+  });
+
   return results;
 }
 
@@ -302,6 +320,8 @@ async function main() {
           for (const route of AUTHENTICATED_ROUTES) {
             checks.push(await scanRoute({ page, evaluate, analyze: axe.analyze, route, theme, viewport }));
           }
+          // Open-panel scenario: the fixture has no notifications, so this scans the empty state.
+          checks.push(await scanRoute({ page, evaluate, analyze: axe.analyze, route: '/activity', theme, viewport, openNotifications: true }));
         }
       }
     });
