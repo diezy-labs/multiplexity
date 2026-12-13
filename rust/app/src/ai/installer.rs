@@ -18,29 +18,58 @@ struct Artifact {
     entry: &'static str,
     bytes: u64,
     digest: &'static str,
+    host: Part,
+}
+
+/// One pinned release archive holding a single executable.
+#[derive(Clone, Copy)]
+struct Part {
+    entry: &'static str,
+    bytes: u64,
+    digest: &'static str,
 }
 
 fn artifact() -> Option<Artifact> {
-    let (entry, bytes, digest) = match (std::env::consts::OS, std::env::consts::ARCH) {
+    let (entry, bytes, digest, host) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "x86_64") => (
             "codex-x86_64-apple-darwin",
             121_166_866,
             "aa52912c59d71e6bfd61ec8af2b5da193a36a333fb54bb81cc2a51da45d5957c",
+            Part {
+                entry: "codex-code-mode-host-x86_64-apple-darwin",
+                bytes: 22_621_184,
+                digest: "782174065dfcc0f995354207a3c2f164071754d9550f2ff83277bd9a01c9d7d6",
+            },
         ),
         ("macos", "aarch64") => (
             "codex-aarch64-apple-darwin",
             111_757_402,
             "129aec211a2fcaffc7292fca4b7d9a413daa87b1cb562b83b31ed3058bb222d0",
+            Part {
+                entry: "codex-code-mode-host-aarch64-apple-darwin",
+                bytes: 21_021_134,
+                digest: "d4d09c74f279325169f886aff4d0e0640a2131ce23d6d473be8fc9ea5409f058",
+            },
         ),
         ("windows", "x86_64") => (
             "codex-x86_64-pc-windows-msvc.exe",
             128_149_324,
             "be31880752bd4c4936beb41cd803794f664a608e4f6e0a20a696e5c75dbb7ebc",
+            Part {
+                entry: "codex-code-mode-host-x86_64-pc-windows-msvc.exe",
+                bytes: 26_373_652,
+                digest: "b6cee815de047a422ad0f1e1b467a5a295bd5bd92fce898cbad2ae19dea98e7f",
+            },
         ),
         ("windows", "aarch64") => (
             "codex-aarch64-pc-windows-msvc.exe",
             117_762_805,
             "21698b13d7d478f9e37eee875c8e1a2089077909d5362f01407f1b69333318dc",
+            Part {
+                entry: "codex-code-mode-host-aarch64-pc-windows-msvc.exe",
+                bytes: 25_127_141,
+                digest: "3ad4dfb1658dbfa12514e09186d8ddc84c0d3e14d784fb77469e12e4c0243ab7",
+            },
         ),
         _ => return None,
     };
@@ -48,7 +77,18 @@ fn artifact() -> Option<Artifact> {
         entry,
         bytes,
         digest,
+        host,
     })
+}
+
+impl Artifact {
+    fn part(&self) -> Part {
+        Part {
+            entry: self.entry,
+            bytes: self.bytes,
+            digest: self.digest,
+        }
+    }
 }
 
 pub fn available() -> bool {
@@ -67,12 +107,94 @@ fn filename() -> &'static str {
     if cfg!(windows) { "codex.exe" } else { "codex" }
 }
 
+fn host_filename() -> &'static str {
+    if cfg!(windows) {
+        "codex-code-mode-host.exe"
+    } else {
+        "codex-code-mode-host"
+    }
+}
+
+fn is_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+}
+
+pub fn host_path(state: &AppState) -> Option<PathBuf> {
+    let path = root(state).join(host_filename());
+    is_file(&path).then_some(path)
+}
+
 pub fn path(state: &AppState) -> Option<PathBuf> {
     let path = root(state).join(filename());
-    std::fs::symlink_metadata(&path)
-        .ok()
-        .filter(|metadata| metadata.file_type().is_file())?;
-    Some(path)
+    is_file(&path).then_some(path)
+}
+
+/// Codex finds its tool host next to its own executable; report when that file is missing.
+pub async fn tools_issue(executable: &Path) -> Option<String> {
+    let host = executable.with_file_name(host_filename());
+    if host_runnable(&host) {
+        return None;
+    }
+    let version = codex_version(executable).await;
+    Some(format!(
+        "Codex tools are unavailable: the code-mode host for Codex {version} was not found at {}. Chat still works. Reinstall the managed runtime in AI Provider settings.",
+        redact_path(&host)
+    ))
+}
+
+#[cfg(unix)]
+fn host_runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    is_file(path) && std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn host_runnable(path: &Path) -> bool {
+    is_file(path)
+}
+
+async fn codex_version(executable: &Path) -> String {
+    let output = process::run(
+        executable,
+        &["--version".to_owned()],
+        &std::env::temp_dir(),
+        "",
+        None,
+        &tokio_util::sync::CancellationToken::new(),
+        None,
+        "",
+        Duration::from_secs(8),
+        false,
+    )
+    .await
+    .unwrap_or_default();
+    output
+        .split_whitespace()
+        .last()
+        .filter(|v| {
+            v.len() <= 32
+                && v.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+        })
+        .unwrap_or("(unknown version)")
+        .to_owned()
+}
+
+/// Absolute path with the home directory shown as `~`.
+fn redact_path(path: &Path) -> String {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    match home
+        .as_ref()
+        .map(PathBuf::from)
+        .and_then(|h| absolute.strip_prefix(h).ok().map(Path::to_path_buf))
+    {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => absolute.display().to_string(),
+    }
+    .chars()
+    .filter(|c| !c.is_control())
+    .collect()
 }
 
 pub async fn install(state: &AppState) -> Result<(), AppError> {
@@ -82,7 +204,7 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
     let _install = INSTALL
         .try_lock()
         .map_err(|_| AppError::bad_request("A runtime installation is already in progress."))?;
-    if path(state).is_some() {
+    if path(state).is_some() && host_path(state).is_some() {
         return Ok(());
     }
     let destination = root(state);
@@ -90,14 +212,47 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
         .await
         .map_err(|_| install_error())?;
     let stage = tempfile::tempdir_in(&destination).map_err(|_| install_error())?;
-    let archive = stage.path().join("download.tar.gz");
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(240))
         .build()
         .map_err(|_| install_error())?;
+    if path(state).is_none() {
+        let candidate = fetch(&client, stage.path(), spec.part(), filename()).await?;
+        let mut rpc = process::Rpc::spawn(
+            &candidate,
+            &["app-server"],
+            stage.path(),
+            Some(("CODEX_HOME", stage.path())),
+        )?;
+        tokio::time::timeout(Duration::from_secs(15), runtime::initialize_codex(&mut rpc))
+            .await
+            .map_err(|_| AppError::bad_request("The downloaded runtime did not respond."))??;
+        rpc.stop().await;
+        tokio::fs::rename(&candidate, destination.join(filename()))
+            .await
+            .map_err(|_| install_error())?;
+    }
+    // Codex looks for this executable next to itself when it runs tools.
+    if host_path(state).is_none() {
+        let host = fetch(&client, stage.path(), spec.host, host_filename()).await?;
+        tokio::fs::rename(&host, destination.join(host_filename()))
+            .await
+            .map_err(|_| install_error())?;
+    }
+    Ok(())
+}
+
+/// Download one pinned archive, verify size and digest, and extract its executable into `stage`.
+async fn fetch(
+    client: &reqwest::Client,
+    stage: &Path,
+    part: Part,
+    name: &'static str,
+) -> Result<PathBuf, AppError> {
+    let archive = stage.join(format!("{name}.tar.gz"));
     let mut response = client
-        .get(format!("{RELEASE}/{}.tar.gz", spec.entry))
+        .get(format!("{RELEASE}/{}.tar.gz", part.entry))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
@@ -111,7 +266,7 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
     let mut size = 0u64;
     while let Some(chunk) = response.chunk().await.map_err(|_| install_error())? {
         size += chunk.len() as u64;
-        if size > spec.bytes {
+        if size > part.bytes {
             return Err(AppError::bad_request(
                 "The download exceeds the pinned release size.",
             ));
@@ -121,31 +276,18 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
     }
     file.flush().await.map_err(|_| install_error())?;
     drop(file);
-    if size != spec.bytes || hex::encode(hash.finalize()) != spec.digest {
+    if size != part.bytes || hex::encode(hash.finalize()) != part.digest {
         return Err(AppError::bad_request(
             "The download does not match the pinned Codex release digest.",
         ));
     }
-    let candidate = stage.path().join(filename());
+    let candidate = stage.join(name);
     let binary = candidate.clone();
-    tokio::task::spawn_blocking(move || extract(&archive, &binary, spec.entry))
+    tokio::task::spawn_blocking(move || extract(&archive, &binary, part.entry))
         .await
         .map_err(|_| install_error())?
         .map_err(|_| install_error())?;
-    let mut rpc = process::Rpc::spawn(
-        &candidate,
-        &["app-server"],
-        stage.path(),
-        Some(("CODEX_HOME", stage.path())),
-    )?;
-    tokio::time::timeout(Duration::from_secs(15), runtime::initialize_codex(&mut rpc))
-        .await
-        .map_err(|_| AppError::bad_request("The downloaded runtime did not respond."))??;
-    rpc.stop().await;
-    tokio::fs::rename(&candidate, destination.join(filename()))
-        .await
-        .map_err(|_| install_error())?;
-    Ok(())
+    Ok(candidate)
 }
 
 fn extract(archive: &Path, binary: &Path, expected: &str) -> io::Result<()> {
@@ -177,4 +319,64 @@ fn extract(archive: &Path, binary: &Path, expected: &str) -> io::Result<()> {
 
 fn install_error() -> AppError {
     AppError::bad_request("Cannot prepare the managed Codex runtime.")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write(path: &Path, body: &str, mode: u32) {
+        std::fs::write(path, body).expect("write fixture");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    fn fake_codex(dir: &Path) -> PathBuf {
+        let codex = dir.join("codex");
+        write(&codex, "#!/bin/sh\necho codex-cli 0.174.0\n", 0o755);
+        codex
+    }
+
+    #[tokio::test]
+    async fn host_present_means_tools_available() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let codex = fake_codex(dir.path());
+        write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o755);
+        assert_eq!(tools_issue(&codex).await, None);
+    }
+
+    #[tokio::test]
+    async fn host_missing_names_version_and_path() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let codex = fake_codex(dir.path());
+        let message = tools_issue(&codex).await.expect("issue");
+        assert!(message.contains("0.174.0"), "{message}");
+        assert!(message.contains(host_filename()), "{message}");
+        let leaf = dir.path().file_name().expect("leaf").to_string_lossy();
+        assert!(message.contains(&*leaf), "{message}");
+        assert!(message.contains("Chat still works"), "{message}");
+        // A host that cannot be executed counts as missing.
+        write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o644);
+        assert!(tools_issue(&codex).await.is_some());
+    }
+
+    #[test]
+    fn home_directory_is_redacted_in_paths() {
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let shown = redact_path(&PathBuf::from(&home).join("x").join("codex"));
+        assert_eq!(shown, "~/x/codex");
+    }
+
+    #[test]
+    fn relative_data_dir_becomes_absolute() {
+        let name = format!("relative-data-{}", uuid::Uuid::new_v4());
+        let state = AppState::new(PathBuf::from(&name)).expect("state");
+        let installed = root(&state);
+        let _ = std::fs::remove_dir_all(&name);
+        assert!(state.data_dir.is_absolute());
+        assert!(installed.is_absolute(), "{}", installed.display());
+        assert!(installed.ends_with(format!("agent-tools/codex/{VERSION}")));
+    }
 }

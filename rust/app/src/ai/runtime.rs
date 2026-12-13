@@ -101,7 +101,11 @@ pub async fn probe(
             let account = rpc
                 .call(2, "account/read", json!({"refreshToken":false}))
                 .await?;
-            return Ok(json!({"runtime":CODEX,"signedIn":account["account"].is_object()}));
+            let tools = super::installer::tools_issue(executable).await;
+            return Ok(json!({
+                "runtime":CODEX,"signedIn":account["account"].is_object(),
+                "tools":{"available":tools.is_none(),"message":tools.unwrap_or_default()}
+            }));
         }
         let mut rpc = process::Rpc::spawn(executable, &["acp"], &cwd, None)?;
         let result = rpc

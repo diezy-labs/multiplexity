@@ -12,6 +12,7 @@ function fixture(signedIn = true, setup: {
   executable?: string | null;
   configured?: boolean;
   probeFails?: boolean;
+  tools?: { available: boolean; message?: string };
 } = {}) {
   const sent: Record<string, unknown>[] = [];
   const chat = { id: 'plain', title: 'Generic chat', runtime: '', archived: 0 };
@@ -28,7 +29,7 @@ function fixture(signedIn = true, setup: {
     if (url === '/api/ai/conversations') return Response.json({ conversations: [chat, agent] });
     if (url === '/api/ai/runtime/probe') return setup.probeFails
       ? Response.json({ error: 'Fixture probe failure' }, { status: 503 })
-      : Response.json({ signedIn });
+      : Response.json({ signedIn, tools: setup.tools });
     if (url === '/api/ai/chat' && init?.method === 'POST') {
       sent.push(JSON.parse(String(init.body)));
       return Response.json({ message: 'Codex answer' });
@@ -114,4 +115,27 @@ it.each([
   expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
   expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/api/ai/runtime/probe')).toBe(probes);
   expect(sent).toHaveLength(0);
+});
+
+it('shows tools unavailable while Codex stays ready for chat', async () => {
+  const message = 'Codex tools are unavailable: the code-mode host for Codex 0.174.0 was not found at ~/x/codex-code-mode-host.';
+  fixture(true, { tools: { available: false, message } });
+  render(<ChatWorkspace />);
+  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Chat message' }) as HTMLTextAreaElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('tab', { name: 'Codex App Server' }));
+  const runtime = screen.getByRole('region', { name: 'Codex runtime' });
+  expect(await within(runtime).findByText('Ready')).toBeTruthy();
+  expect(within(runtime).getByText('Tools unavailable')).toBeTruthy();
+  expect(within(runtime).getByRole('note').textContent).toBe(message);
+  expect((screen.getByPlaceholderText('Message Codex…') as HTMLTextAreaElement).disabled).toBe(false);
+});
+
+it('hides the tools notice when the tool host is present', async () => {
+  fixture(true, { tools: { available: true, message: '' } });
+  render(<ChatWorkspace />);
+  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Chat message' }) as HTMLTextAreaElement).disabled).toBe(false));
+  fireEvent.click(screen.getByRole('tab', { name: 'Codex App Server' }));
+  const runtime = screen.getByRole('region', { name: 'Codex runtime' });
+  expect(await within(runtime).findByText('Ready')).toBeTruthy();
+  expect(within(runtime).queryByText('Tools unavailable')).toBeNull();
 });
