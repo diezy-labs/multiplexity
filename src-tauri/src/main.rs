@@ -1,11 +1,71 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::{path::PathBuf, sync::mpsc, time::Duration};
+use multiplexity_backend::{HostHooks, HostNotification};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, mpsc,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::Duration,
+};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_notification::NotificationExt;
 use tokio_util::sync::CancellationToken;
 
 fn open_external(url: &str) -> std::io::Result<()> {
     open::that_detached(url)
+}
+
+/// Alerts shown while the window was in the background; cleared when it regains focus.
+static MISSED: AtomicI64 = AtomicI64::new(0);
+
+/// Shows one OS banner. Text comes only from the backend's generic title and category.
+fn notify_hook(app: tauri::AppHandle) -> Arc<dyn Fn(&HostNotification) + Send + Sync> {
+    Arc::new(move |notice: &HostNotification| {
+        let window = app.get_webview_window("main");
+        // No window, or a focus read error, counts as in the background.
+        let focused = window
+            .as_ref()
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false);
+        if notice.only_when_unfocused && focused {
+            return;
+        }
+        if let Err(error) = app
+            .notification()
+            .builder()
+            .title(&notice.title)
+            .body(&notice.category)
+            .show()
+        {
+            eprintln!("OS notification failed: {error}");
+            return;
+        }
+        if focused {
+            return;
+        }
+        let missed = MISSED.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some(window) = window {
+            // set_badge_count works on macOS only; Windows gets a taskbar flash without an overlay icon.
+            #[cfg(target_os = "macos")]
+            let _ = window.set_badge_count(Some(missed));
+            #[cfg(windows)]
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            #[cfg(not(any(target_os = "macos", windows)))]
+            let _ = (window, missed);
+        }
+    })
+}
+
+fn clear_badge(app: &tauri::AppHandle) {
+    MISSED.store(0, Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_badge_count(None);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 fn is_safe_external_popup(url: &tauri::Url) -> bool {
@@ -50,7 +110,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = CancellationToken::new();
     let setup_shutdown = shutdown.clone();
     let application = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
+            let hooks = HostHooks {
+                external_open: Some(open_external),
+                notify: Some(notify_hook(app.handle().clone())),
+            };
             let data_dir = if smoke {
                 PathBuf::from(
                     std::env::var_os("MULTIPLEXITY_SMOKE_DATA_DIR")
@@ -74,13 +139,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     match runtime {
                         Ok(runtime) => {
                             if let Err(error) =
-                                runtime.block_on(multiplexity_backend::serve_with_external_open(
+                                runtime.block_on(multiplexity_backend::serve_with_host(
                                     data_dir,
                                     frontend_dir,
                                     0,
                                     ready,
                                     worker_shutdown,
-                                    Some(open_external),
+                                    hooks,
                                 ))
                             {
                                 eprintln!("Backend stopped: {error}");
@@ -119,7 +184,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })
         .build(tauri::generate_context!())?;
-    application.run(move |_app, event| {
+    application.run(move |app, event| {
+        if let tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } = &event
+            && label == "main"
+        {
+            clear_badge(app);
+        }
         if matches!(
             event,
             tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
