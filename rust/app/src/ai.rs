@@ -6,7 +6,7 @@ mod installer;
 
 /// Repair a partial managed Codex install in the background after startup.
 pub fn spawn_runtime_repair(state: &crate::AppState) {
-    if !runtime::enabled(state) || !installer::available() || installer::complete(state) {
+    if !runtime::enabled(state) || !installer::available() || !installer::started(state) {
         return;
     }
     let state = state.clone();

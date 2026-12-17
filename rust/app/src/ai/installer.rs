@@ -138,7 +138,7 @@ pub fn path(state: &AppState) -> Option<PathBuf> {
 /// Codex finds its tool host next to its own executable; report when that file is missing.
 pub async fn tools_issue(executable: &Path) -> Option<String> {
     let host = executable.with_file_name(host_filename());
-    if host_runnable(&host) {
+    if usable(&host) {
         return None;
     }
     let version = codex_version(executable).await;
@@ -204,6 +204,10 @@ fn redact_path(path: &Path) -> String {
 }
 
 /// Both executables are present and runnable.
+pub fn started(state: &AppState) -> bool {
+    root(state).is_dir()
+}
+
 pub fn complete(state: &AppState) -> bool {
     path(state).is_some() && host_path(state).is_some()
 }
@@ -319,14 +323,13 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
 /// Repair a partial managed install, then report the remaining tools problem (None when tools work).
 /// Other executables (a user-selected Codex) are only inspected, never modified.
 pub async fn ensure_tools(state: &AppState, executable: &Path) -> Option<String> {
-    let managed = path(state).is_some_and(|managed| managed == executable);
-    let issue = tools_issue(executable).await;
-    if issue.is_none() || !managed || !available() {
-        return issue;
+    let managed = root(state).join(filename()) == executable;
+    if !managed || !available() {
+        return tools_issue(executable).await;
     }
-    tracing::info!("managed Codex tools are incomplete; repairing");
+    // install() is a cheap no-op when complete, and it also catches files whose size changed.
     match tokio::time::timeout(Duration::from_secs(600), install(state)).await {
-        Ok(Ok(())) => tracing::info!("managed Codex tools repaired"),
+        Ok(Ok(())) => tracing::debug!("managed Codex runtime verified"),
         Ok(Err(error)) => tracing::warn!(error = %error.message, "managed Codex repair failed"),
         Err(_) => tracing::warn!("managed Codex repair timed out"),
     }
@@ -447,6 +450,9 @@ mod tests {
         assert!(message.contains("Chat still works"), "{message}");
         // A host that cannot be executed counts as missing.
         write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o644);
+        assert!(tools_issue(&codex).await.is_some());
+        // An empty host (truncated download) also counts as missing.
+        write(&dir.path().join(host_filename()), "", 0o755);
         assert!(tools_issue(&codex).await.is_some());
     }
 
