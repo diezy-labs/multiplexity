@@ -71,12 +71,17 @@ fn codex_args(cache: Option<&Path>) -> Vec<String> {
     .map(String::from)
     .to_vec();
     if let Some(cache) = cache {
-        // A JSON string is a valid TOML basic string, so quoting and escapes are handled.
-        let value = json!(cache.to_string_lossy());
         args.push("-c".into());
-        args.push(format!("shell_environment_policy.set={{xcrun_db={value}}}"));
+        args.push(xcrun_policy_override(cache));
     }
     args
+}
+
+/// The `-c` value that puts `xcrun_db` into every Codex tool process (app-server and `codex exec`).
+pub(super) fn xcrun_policy_override(cache: &Path) -> String {
+    // A JSON string is a valid TOML basic string, so quoting and escapes are handled.
+    let value = json!(cache.to_string_lossy());
+    format!("shell_environment_policy.set={{xcrun_db={value}}}")
 }
 
 /// `scratch` is the per-turn directory with the warmed git cache (see `scratch.rs`).

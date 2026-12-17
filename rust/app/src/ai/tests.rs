@@ -565,6 +565,21 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
             assert!(!args.iter().any(|v| v == "features.shell_tool=false"));
             assert!(args.iter().any(|v| v == "features.apply_patch_tool=false"));
         }
+        // The Chat page's `codex exec` path must carry the warmed git cache like app-server does.
+        let policy = args
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|v| v.starts_with("shell_environment_policy.set="));
+        match (permission != "allow-all" && cfg!(target_os = "macos"), policy) {
+            (true, Some(policy)) => {
+                let start = format!("{{xcrun_db=\"{}/agent-tmp/", directory.path().display());
+                assert!(policy.contains(&start), "{policy}");
+                assert!(policy.ends_with("/xcrun_db\"}"), "{policy}");
+                assert!(directory.path().join("agent-tmp").is_dir());
+            }
+            (false, None) => {}
+            (expected, found) => panic!("permission {permission}: expected={expected} found={found:?}"),
+        }
         let index = args
             .iter()
             .position(|v| v == "--image")
@@ -1178,6 +1193,7 @@ async fn run_fake_agy(
         script
     };
     let result = cli::complete_in_dir(
+        &state(&directory),
         &directory,
         &connection,
         &executable,
