@@ -499,6 +499,7 @@ pub(crate) async fn complete_with_connection(
         }
         if let Some(cwd) = cwd_override {
             return super::cli::complete_in_dir(
+                state,
                 cwd,
                 &connection,
                 &executable,

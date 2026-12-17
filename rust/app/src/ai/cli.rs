@@ -39,15 +39,7 @@ pub async fn complete(
 ) -> Result<String, AppError> {
     let cwd = crate::core::workspace_root(state, user)?;
     complete_in_dir(
-        &cwd,
-        connection,
-        executable,
-        model,
-        effort,
-        permission,
-        prompt,
-        images,
-        cancel,
+        state, &cwd, connection, executable, model, effort, permission, prompt, images, cancel,
         observer,
     )
     .await
@@ -96,6 +88,7 @@ fn kiro_prompt(allow: bool) -> String {
     reason = "Allow isolated git worktree execution without rewriting existing CLI contract"
 )]
 pub(crate) async fn complete_in_dir(
+    state: &AppState,
     cwd: &Path,
     connection: &Connection,
     executable: &Path,
@@ -111,6 +104,8 @@ pub(crate) async fn complete_in_dir(
     let provider = connection.provider.as_str();
     let allow = permission == "allow-all";
     let mut temporary = TemporaryFiles(Vec::new());
+    // Held until the process ends; the sandbox cannot write the git tool cache itself.
+    let mut scratch = None;
     let mut args: Vec<String>;
     match provider {
         "codex" => {
@@ -140,6 +135,13 @@ pub(crate) async fn complete_in_dir(
                     ]
                     .map(str::to_owned),
                 );
+                scratch = super::scratch::Scratch::create(state).await;
+                if let Some(scratch) = &scratch {
+                    args.extend([
+                        "-c".to_owned(),
+                        super::runtime::xcrun_policy_override(&scratch.cache_file()),
+                    ]);
+                }
             }
             for image in images {
                 let extension = match text(image, "mediaType") {
@@ -300,6 +302,7 @@ pub(crate) async fn complete_in_dir(
         Duration::from_secs(120),
     )
     .await?;
+    drop(scratch);
     finished.check(provider)?;
     let output = finished.stdout.clone();
     match provider {

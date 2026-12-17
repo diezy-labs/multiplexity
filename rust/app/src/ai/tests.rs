@@ -565,6 +565,26 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
             assert!(!args.iter().any(|v| v == "features.shell_tool=false"));
             assert!(args.iter().any(|v| v == "features.apply_patch_tool=false"));
         }
+        // The Chat page's `codex exec` path must carry the warmed git cache like app-server does.
+        let policy = args
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|v| v.starts_with("shell_environment_policy.set="));
+        match (
+            permission != "allow-all" && cfg!(target_os = "macos"),
+            policy,
+        ) {
+            (true, Some(policy)) => {
+                let start = format!("{{xcrun_db=\"{}/agent-tmp/", directory.path().display());
+                assert!(policy.contains(&start), "{policy}");
+                assert!(policy.ends_with("/xcrun_db\"}"), "{policy}");
+                assert!(directory.path().join("agent-tmp").is_dir());
+            }
+            (false, None) => {}
+            (expected, found) => {
+                panic!("permission {permission}: expected={expected} found={found:?}")
+            }
+        }
         let index = args
             .iter()
             .position(|v| v == "--image")
@@ -876,6 +896,7 @@ async fn codex_native_chat_resumes_and_persists_only_projected_activity() {
     state.external_open = Some(|_| Ok(()));
     let cli = directory.path().join("codex");
     std::fs::write(&cli, r##"#!/bin/sh
+printf '%s\n' "$@" >> "$(dirname "$0")/args.log"
 while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
@@ -948,6 +969,13 @@ done
     let legacy = history::create_in_project(&state, &user().id, "Generic", "", "").unwrap();
     let (status, stream) = send(request.clone(), true).await;
     assert_eq!(status, StatusCode::OK);
+    // The real chat route must hand the warmed cache to the spawned app-server.
+    let spawned = std::fs::read_to_string(directory.path().join("args.log")).unwrap_or_default();
+    assert_eq!(
+        spawned.contains("shell_environment_policy.set={xcrun_db="),
+        cfg!(target_os = "macos"),
+        "{spawned}"
+    );
     assert!(stream.contains("Read the selected evidence"));
     assert!(stream.contains("Action declined by read-only policy"));
     assert!(!stream.contains("codex-private-thread"));
@@ -1178,6 +1206,7 @@ async fn run_fake_agy(
         script
     };
     let result = cli::complete_in_dir(
+        &state(&directory),
         &directory,
         &connection,
         &executable,
