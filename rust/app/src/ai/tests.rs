@@ -310,6 +310,105 @@ async fn ask_permission_requires_approval_before_reading_logs() {
     assert_eq!(value["approvalRequired"], true);
 }
 
+async fn post_status(state: &AppState, request_body: Value) -> StatusCode {
+    app(state.clone())
+        .oneshot(
+            Request::post("/api/ai/chat")
+                .header("content-type", "application/json")
+                .body(Body::from(request_body.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+        .status()
+}
+
+#[tokio::test]
+async fn ask_matrix_gates_sources_before_any_read_or_conversation() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    let source = json!([{"vmId":"missing","kind":"systemd","target":"app.service","label":"t"}]);
+    let conversations = |state: &AppState| {
+        state
+            .db
+            .query("SELECT id FROM ai_conversations", &[])
+            .expect("conversations")
+            .len()
+    };
+    // Reject / cancel: the client never sends approval, so nothing is read (428, not 404) and nothing is created.
+    for approved in [json!(null), json!(false), json!("true"), json!(1)] {
+        let mut request_body = body();
+        request_body["permission"] = json!("ask");
+        request_body["sources"] = source.clone();
+        request_body["approved"] = approved;
+        assert_eq!(
+            post_status(&state, request_body).await,
+            StatusCode::PRECONDITION_REQUIRED
+        );
+    }
+    // An evidence case or evidence ids are sources too.
+    for (name, value) in [("evidenceIds", json!(["e1"])), ("caseId", json!("c1"))] {
+        let mut request_body = body();
+        request_body["permission"] = json!("ask");
+        request_body[name] = value;
+        assert_eq!(
+            post_status(&state, request_body).await,
+            StatusCode::PRECONDITION_REQUIRED
+        );
+    }
+    assert_eq!(conversations(&state), 0, "refusal leaves no conversation behind");
+    // Approve: the backend now tries to read the source (unknown host -> 404).
+    let mut request_body = body();
+    request_body["permission"] = json!("ask");
+    request_body["sources"] = source.clone();
+    request_body["approved"] = json!(true);
+    assert_eq!(post_status(&state, request_body).await, StatusCode::NOT_FOUND);
+    // Ask without a source, and read-only with a source, are not gated.
+    let mut request_body = body();
+    request_body["permission"] = json!("ask");
+    assert_ne!(
+        post_status(&state, request_body).await,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    let mut request_body = body();
+    request_body["sources"] = source;
+    assert_eq!(post_status(&state, request_body).await, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn regenerate_with_ask_gates_restored_sources_before_any_read() {
+    let directory = tempfile::tempdir().expect("temporary workspace");
+    let state = state(directory.path());
+    let conversation = history::create_in_project(&state, &user().id, "Regen", "", "").unwrap();
+    let id = conversation["id"].clone();
+    let meta = json!({"contextSources":[{"vmId":"missing","kind":"systemd","target":"app.service","label":"t"}]});
+    for (role, content, metadata) in [("user", "hello", json!({})), ("assistant", "hi", meta)] {
+        state
+            .db
+            .execute(
+                "INSERT INTO ai_chat_messages(user_id,role,content,created_at,conversation_id,metadata) VALUES(?,?,?,?,?,?)",
+                &[json!(user().id), json!(role), json!(content), json!("2026-01-01T00:00:00Z"), id.clone(), json!(metadata.to_string())],
+            )
+            .expect("seed message");
+    }
+    let reply = state
+        .db
+        .query("SELECT id FROM ai_chat_messages WHERE role='assistant'", &[])
+        .expect("reply")[0]["id"]
+        .clone();
+    let mut request_body = body();
+    request_body["permission"] = json!("ask");
+    request_body["conversationId"] = id;
+    request_body["regenerateFrom"] = reply;
+    // 428 (not 404) proves the restored source was not read before approval.
+    assert_eq!(
+        post_status(&state, request_body.clone()).await,
+        StatusCode::PRECONDITION_REQUIRED
+    );
+    request_body["approved"] = json!(true);
+    assert_eq!(post_status(&state, request_body).await, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn provider_accumulator_preserves_claude_tool_arguments_and_rejects_incomplete_streams() {
     let mut accumulator = provider::Accumulator::new("messages");

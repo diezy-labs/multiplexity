@@ -323,7 +323,7 @@ where
             &candidate,
             &["app-server"],
             stage.path(),
-            Some(("CODEX_HOME", stage.path())),
+            &[("CODEX_HOME", stage.path())],
         )?;
         tokio::time::timeout(Duration::from_secs(15), runtime::initialize_codex(&mut rpc))
             .await
@@ -589,9 +589,109 @@ mod tests {
         let state = state_in(dir.path());
         let codex = fake_codex(dir.path());
         // Not the managed location, so nothing is downloaded and the issue is reported as an error.
-        let error = require_tools(&state, &codex).await.expect_err("unavailable");
+        let error = require_tools(&state, &codex)
+            .await
+            .expect_err("unavailable");
         assert!(error.message.contains("0.174.0"), "{}", error.message);
         assert!(error.message.contains(host_filename()), "{}", error.message);
+    }
+
+    /// A fake Codex that answers the `initialize` handshake used to vet a download.
+    const FAKE_CODEX: &str =
+        "#!/bin/sh\nread l\necho '{\"id\":1,\"result\":{}}'\nread l\nsleep 1\n";
+
+    async fn fixture_get(piece: Piece, stage: PathBuf) -> Result<PathBuf, AppError> {
+        let (name, body) = match piece {
+            Piece::Codex => (filename(), FAKE_CODEX),
+            Piece::Host => (host_filename(), "#!/bin/sh\necho host\n"),
+        };
+        let file = stage.join(name);
+        write(&file, body, 0o755);
+        Ok(file)
+    }
+
+    #[tokio::test]
+    async fn fresh_install_in_an_empty_data_dir_installs_both_and_survives_restart() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        assert!(!started(&state) && !complete(&state));
+        install_with(&state, fixture_get)
+            .await
+            .expect("fresh install");
+        assert!(complete(&state));
+        // "Restart": a second run with a failing downloader must be a no-op on a complete install.
+        let offline = |_: Piece, _: PathBuf| async { Err(AppError::bad_request("offline")) };
+        install_with(&state, offline)
+            .await
+            .expect("complete install needs no network");
+        assert_eq!(tools_issue(&root(&state).join(filename())).await, None);
+    }
+
+    #[tokio::test]
+    async fn corrupted_host_is_replaced_and_a_good_codex_is_kept() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        install_with(&state, fixture_get).await.expect("install");
+        let codex_before = std::fs::read(root(&state).join(filename())).expect("codex");
+        // Truncated host: the size no longer matches the manifest, so it is discarded and fetched again.
+        write(&root(&state).join(host_filename()), "#!/bin", 0o755);
+        assert!(
+            host_path(&state).is_some(),
+            "still looks usable by mode alone"
+        );
+        install_with(&state, fixture_get).await.expect("repair");
+        assert_eq!(
+            std::fs::read(root(&state).join(filename())).expect("codex"),
+            codex_before
+        );
+        assert_eq!(
+            std::fs::read_to_string(root(&state).join(host_filename())).expect("host"),
+            "#!/bin/sh\necho host\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_host_download_leaves_chat_runtime_and_no_stage_directory() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        let get = |piece: Piece, stage: PathBuf| async move {
+            match piece {
+                Piece::Codex => fixture_get(piece, stage).await,
+                Piece::Host => Err(AppError::bad_request("host download failed")),
+            }
+        };
+        install_with(&state, get).await.expect_err("host fails");
+        assert!(path(&state).is_some() && host_path(&state).is_none());
+        let stages = std::fs::read_dir(root(&state))
+            .expect("list")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(STAGE_PREFIX))
+            .count();
+        assert_eq!(stages, 0, "stage directory removed on failure");
+        // Next attempt completes it.
+        install_with(&state, fixture_get).await.expect("retry");
+        assert!(complete(&state));
+    }
+
+    #[test]
+    fn version_change_uses_a_new_directory_and_pinned_artifacts_match_the_architecture() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        assert_eq!(
+            root(&state).file_name().and_then(|n| n.to_str()),
+            Some(VERSION)
+        );
+        let Some(spec) = artifact() else { return };
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "aarch64",
+            _ => "x86_64",
+        };
+        for entry in [spec.entry, spec.host.entry] {
+            assert!(entry.contains(arch), "{entry} must match {arch}");
+        }
+        for digest in [spec.digest, spec.host.digest] {
+            assert_eq!(digest.len(), 64);
+        }
     }
 
     #[test]
