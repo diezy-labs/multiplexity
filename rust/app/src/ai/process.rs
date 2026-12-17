@@ -46,7 +46,7 @@ pub async fn emit(observer: &Option<Observer>, value: Value) {
     }
 }
 
-fn environment(command: &mut tokio::process::Command) {
+pub(super) fn environment(command: &mut tokio::process::Command) {
     let variables = [
         "PATH",
         "Path",
@@ -71,6 +71,27 @@ fn environment(command: &mut tokio::process::Command) {
             command.env(name, value);
         }
     }
+}
+
+/// Fill the `xcrun` cache that `git` needs, so a sandbox that cannot write finds it ready.
+pub async fn warm_git_cache(cache: &Path) {
+    let mut command = tokio::process::Command::new("git");
+    environment(&mut command);
+    command
+        .env("xcrun_db", cache)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let warmed = tokio::time::timeout(Duration::from_secs(10), command.status()).await;
+    let reason = match warmed {
+        Ok(Ok(status)) if status.success() => return,
+        Ok(Ok(status)) => format!("exit status {status}"),
+        Ok(Err(error)) => format!("spawn failed: {:?}", error.kind()),
+        Err(_) => "timed out".to_string(),
+    };
+    tracing::warn!(%reason, "cannot warm the git tool cache; git may print a cache warning in the sandbox");
 }
 
 pub async fn stop_process(child: &mut tokio::process::Child) {
@@ -501,11 +522,11 @@ impl Rpc {
         executable: &Path,
         args: &[&str],
         cwd: &Path,
-        home: Option<(&str, &Path)>,
+        envs: &[(&str, &Path)],
     ) -> Result<Self, AppError> {
         let mut command = tokio::process::Command::new(executable);
         environment(&mut command);
-        if let Some((key, path)) = home {
+        for (key, path) in envs {
             command.env(key, path);
         }
         command

@@ -78,6 +78,13 @@ it('invalidates approval after provider, model, permission, and mode changes; Re
   mode('Service status');expect(screen.queryByLabelText('Log read permission')).toBeNull();
   fireEvent.click(screen.getByLabelText('Send message'));fireEvent.click(screen.getByText('Allow'));await waitFor(()=>expect(bodies).toHaveLength(1));expect(bodies[0]).toMatchObject({permission:'ask',approved:true,provider:'openai',diagnostic:'status'});
 });
+it('cancelling the source-sharing prompt sends nothing and keeps the draft',async()=>{
+  await mount(true);fireEvent.click(screen.getByLabelText(/permission$/i));fireEvent.click(screen.getByLabelText('Confirm source sharing'));
+  fireEvent.change(screen.getByLabelText('Chat message'),{target:{value:'Keep me'}});fireEvent.click(screen.getByLabelText('Send message'));
+  expect(screen.getByLabelText('Log read permission').textContent).toMatch(/Agent tools stay read-only/);
+  fireEvent.click(screen.getByText('Cancel'));expect(screen.queryByLabelText('Log read permission')).toBeNull();
+  expect(bodies).toHaveLength(0);expect((screen.getByLabelText('Chat message') as HTMLTextAreaElement).value).toBe('Keep me');
+});
 it('handles backend approvalRequired and asks again with the failed request snapshot',async()=>{
   const original=fetch;let calls=0;vi.stubGlobal('fetch',vi.fn(async(url:string,options?:RequestInit)=>{
     if(url==='/api/ai/chat'&&options?.method==='POST'&&calls++===0)return new Response(JSON.stringify({approvalRequired:true,error:'Confirm fixture'}),{status:428});return original(url,options);

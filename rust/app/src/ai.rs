@@ -19,6 +19,7 @@ pub fn spawn_runtime_repair(state: &crate::AppState) {
 mod probe;
 mod process;
 mod runtime;
+mod scratch;
 mod side_chat;
 use probe::probe_connection;
 pub(crate) mod provider;
@@ -1065,6 +1066,22 @@ fn validate_chat(body: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Ask mode shares selected sources, evidence items or an evidence case only after approval.
+fn approval_missing(body: &Value) -> bool {
+    let filled = |name: &str| body[name].as_array().is_some_and(|v| !v.is_empty());
+    text(body, "permission") == "ask"
+        && (filled("sources") || filled("evidenceIds") || !text(body, "caseId").trim().is_empty())
+        && body["approved"] != true
+}
+
+fn approval_required() -> Response {
+    (
+        StatusCode::PRECONDITION_REQUIRED,
+        Json(json!({"approvalRequired":true,"error":"Allow reading and sending the selected log sources?"})),
+    )
+        .into_response()
+}
+
 async fn chat(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -1084,6 +1101,10 @@ async fn chat(
     }
 
     settings::reject_cli_allow_all(&connection.provider, text(&body, "permission"))?;
+    // Gate before any lookup or conversation is created, so a refusal leaves nothing behind.
+    if approval_missing(&body) {
+        return Ok(approval_required());
+    }
     let model = text(&body, "model");
     connection.check_enabled(if model.is_empty() {
         &connection.model
@@ -1138,14 +1159,9 @@ async fn chat(
         }
         regenerated_history = Some(history);
     }
-    if text(&body, "permission") == "ask"
-        && (body["sources"].as_array().is_some_and(|v| !v.is_empty())
-            || body["evidenceIds"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty()))
-        && body["approved"] != true
-    {
-        return Ok((StatusCode::PRECONDITION_REQUIRED,Json(json!({"approvalRequired":true,"error":"Allow reading and sending the selected log sources?"}))).into_response());
+    // Regeneration restores the stored sources, so the gate must run again on them.
+    if approval_missing(&body) {
+        return Ok(approval_required());
     }
     let current_id = text(&current, "id");
     let is_side = side_chat::guard_child(&state, &user.id, current_id)?;

@@ -94,8 +94,8 @@ const PERMISSION_OPTIONS: readonly {
   readonly description: string;
   readonly icon: 'hand' | 'command-line' | 'warning';
 }[] = [
-  { id: 'read-only', label: 'Read only', description: 'Use selected context without enabling workspace writes', icon: 'hand' },
-  { id: 'ask', label: 'Confirm source sharing', description: 'Ask before reading and sending selected logs or evidence', icon: 'command-line' },
+  { id: 'read-only', label: 'Read only', description: 'Send selected sources without asking. The agent cannot write files', icon: 'hand' },
+  { id: 'ask', label: 'Confirm source sharing', description: 'Ask before reading and sending selected logs or evidence. Read-only agent tools are not asked', icon: 'command-line' },
 ];
 
 export default function ChatComposer<T extends string = Exclude<ComposerMode, null>>(props: ChatComposerProps<T>) {
