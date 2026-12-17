@@ -487,6 +487,16 @@ pub(crate) async fn complete_with_connection(
                 .collect::<Vec<_>>()
                 .join("\n\n")
         );
+        if provider == "codex"
+            && let Err(error) = super::installer::require_tools(state, &executable).await
+        {
+            emit(
+                &observer,
+                json!({"type":"activity","activity":{"id":"tools-unavailable","kind":"tool","status":"failed","title":"Tools unavailable","detail":&error.message}}),
+            )
+            .await;
+            return Err(error);
+        }
         if let Some(cwd) = cwd_override {
             return super::cli::complete_in_dir(
                 cwd,

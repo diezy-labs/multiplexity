@@ -298,6 +298,7 @@ pub async fn serve_with_host(
     if let Some(notify) = hooks.notify {
         notifications::host::spawn_subscriber(&state, notify);
     }
+    ai::spawn_runtime_repair(&state);
     let shutdown_state = state.clone();
     let app = router(state, frontend_dir);
     ready

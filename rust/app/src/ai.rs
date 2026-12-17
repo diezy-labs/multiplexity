@@ -3,6 +3,19 @@ mod cli;
 pub mod context;
 pub(crate) mod history;
 mod installer;
+
+/// Repair a partial managed Codex install in the background after startup.
+pub fn spawn_runtime_repair(state: &crate::AppState) {
+    if !runtime::enabled(state) || !installer::available() || !installer::started(state) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        if let Some(executable) = installer::path(&state) {
+            installer::ensure_tools(&state, &executable).await;
+        }
+    });
+}
 mod probe;
 mod process;
 mod runtime;
