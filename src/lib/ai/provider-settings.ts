@@ -22,6 +22,7 @@ export interface ProviderSettings {
     managedCodex: boolean;
     managedCodexVersion: string;
     managedCodexInstalled: boolean;
+    managedCodexExecutable?: boolean;
     windows: boolean;
   };
 }

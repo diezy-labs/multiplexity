@@ -414,6 +414,7 @@ pub async fn run_codex(request: Request<'_>) -> Result<CodexTurn, AppError> {
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(&connection.model);
+    let tools_issue = super::installer::ensure_tools(state, &executable).await;
     let mut rpc = codex_process(&executable, &cwd, &home)?;
     let mut thread_params = json!({
         "cwd":cwd, "modelProvider":"openai", "sandbox":"read-only", "approvalPolicy":"never",
@@ -477,6 +478,11 @@ pub async fn run_codex(request: Request<'_>) -> Result<CodexTurn, AppError> {
         .await?;
     let mut turn_id = String::new();
     let mut activity = Vec::new();
+    if let Some(detail) = tools_issue {
+        // Chat still answers; tool calls will fail, so say so instead of hiding it.
+        let item = json!({"id":"tools-unavailable","kind":"tool","status":"failed","title":"Tools unavailable","detail":detail});
+        upsert_activity(&mut activity, observer, item).await;
+    }
     let redactor = crate::pilot::policies::redactor(state, user);
     let mut answer = String::new();
     let mut streamed = false;

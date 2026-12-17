@@ -294,7 +294,8 @@ pub async fn public(state: &AppState, user_id: &str) -> Result<Value, AppError> 
             "codexExecutable":path,
             "managedCodex":super::installer::available(),
             "managedCodexVersion":super::installer::VERSION,
-            "managedCodexInstalled":super::installer::path(state).is_some()
+            "managedCodexInstalled":super::installer::complete(state),
+            "managedCodexExecutable":super::installer::path(state).is_some()
         });
     }
     Ok(result)

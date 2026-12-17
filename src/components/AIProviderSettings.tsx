@@ -126,7 +126,7 @@ export default function AIProviderSettings() {
       </details>}
       <div className="flex flex-wrap gap-2">
         {agentRuntime.managedCodex && <Button type="button" disabled={pending || agentRuntime.managedCodexInstalled} onClick={() => void installAgentRuntime()}>
-          {agentRuntime.managedCodexInstalled ? 'Managed Codex installed' : `Install Codex ${agentRuntime.managedCodexVersion}`}
+          {agentRuntime.managedCodexInstalled ? 'Managed Codex installed' : agentRuntime.managedCodexExecutable ? `Repair Codex ${agentRuntime.managedCodexVersion} tools` : `Install Codex ${agentRuntime.managedCodexVersion}`}
         </Button>}
         <Button type="button" disabled={pending || !agentRuntime.codexExecutable} onClick={() => void checkAgentRuntime('codex')}>Check Codex</Button>
         <Button type="button" disabled={pending || !connections.some(item => item.provider === 'antigravity' && item.available)}

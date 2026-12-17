@@ -11,6 +11,7 @@ use tokio::io::AsyncWriteExt;
 
 pub const VERSION: &str = "0.174.0";
 const RELEASE: &str = "https://github.com/openai/codex/releases/download/rust-v0.174.0";
+const STAGE_PREFIX: &str = "stage-";
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, Copy)]
@@ -119,14 +120,19 @@ fn is_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
+/// A non-empty regular file that can be executed.
+fn usable(path: &Path) -> bool {
+    host_runnable(path) && size_of(path).is_some_and(|size| size > 0)
+}
+
 pub fn host_path(state: &AppState) -> Option<PathBuf> {
     let path = root(state).join(host_filename());
-    is_file(&path).then_some(path)
+    usable(&path).then_some(path)
 }
 
 pub fn path(state: &AppState) -> Option<PathBuf> {
     let path = root(state).join(filename());
-    is_file(&path).then_some(path)
+    usable(&path).then_some(path)
 }
 
 /// Codex finds its tool host next to its own executable; report when that file is missing.
@@ -197,21 +203,87 @@ fn redact_path(path: &Path) -> String {
     .collect()
 }
 
+/// Both executables are present and runnable.
+pub fn complete(state: &AppState) -> bool {
+    path(state).is_some() && host_path(state).is_some()
+}
+
+fn manifest_path(state: &AppState) -> PathBuf {
+    root(state).join("install.json")
+}
+
+fn size_of(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|m| m.len())
+}
+
+fn recorded_size(state: &AppState, key: &str) -> Option<u64> {
+    let text = std::fs::read_to_string(manifest_path(state)).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?[key].as_u64()
+}
+
+/// Remove an executable that is empty, not executable, or differs from the size recorded at install.
+fn discard_if_damaged(state: &AppState, file: &str, key: &str) {
+    let target = root(state).join(file);
+    if !is_file(&target) {
+        return;
+    }
+    let size = size_of(&target).unwrap_or(0);
+    let damaged = size == 0
+        || !host_runnable(&target)
+        || recorded_size(state, key).is_some_and(|expected| expected != size);
+    if damaged {
+        tracing::warn!(file, size, "removing damaged managed Codex file");
+        let _ = std::fs::remove_file(&target);
+    }
+}
+
+/// Delete staging directories that an interrupted install left behind (callers hold INSTALL).
+fn clear_stale_stages(destination: &Path) {
+    let Ok(entries) = std::fs::read_dir(destination) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGE_PREFIX)
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn write_manifest(state: &AppState) {
+    let body = serde_json::json!({
+        "version":VERSION,
+        "codex":size_of(&root(state).join(filename())),
+        "host":size_of(&root(state).join(host_filename())),
+    });
+    if std::fs::write(manifest_path(state), body.to_string()).is_err() {
+        tracing::warn!("cannot write the managed Codex install manifest");
+    }
+}
+
+/// Install or repair the managed runtime. Concurrent callers queue and the later ones find it complete.
 pub async fn install(state: &AppState) -> Result<(), AppError> {
     let spec = artifact().ok_or_else(|| {
         AppError::bad_request("Use the official Codex installer on this platform.")
     })?;
-    let _install = INSTALL
-        .try_lock()
-        .map_err(|_| AppError::bad_request("A runtime installation is already in progress."))?;
-    if path(state).is_some() && host_path(state).is_some() {
-        return Ok(());
-    }
+    let _install = INSTALL.lock().await;
     let destination = root(state);
     tokio::fs::create_dir_all(&destination)
         .await
         .map_err(|_| install_error())?;
-    let stage = tempfile::tempdir_in(&destination).map_err(|_| install_error())?;
+    discard_if_damaged(state, filename(), "codex");
+    discard_if_damaged(state, host_filename(), "host");
+    if complete(state) {
+        return Ok(());
+    }
+    clear_stale_stages(&destination);
+    let stage = tempfile::Builder::new()
+        .prefix(STAGE_PREFIX)
+        .tempdir_in(&destination)
+        .map_err(|_| install_error())?;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(240))
@@ -240,7 +312,25 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
             .await
             .map_err(|_| install_error())?;
     }
+    write_manifest(state);
     Ok(())
+}
+
+/// Repair a partial managed install, then report the remaining tools problem (None when tools work).
+/// Other executables (a user-selected Codex) are only inspected, never modified.
+pub async fn ensure_tools(state: &AppState, executable: &Path) -> Option<String> {
+    let managed = path(state).is_some_and(|managed| managed == executable);
+    let issue = tools_issue(executable).await;
+    if issue.is_none() || !managed || !available() {
+        return issue;
+    }
+    tracing::info!("managed Codex tools are incomplete; repairing");
+    match tokio::time::timeout(Duration::from_secs(600), install(state)).await {
+        Ok(Ok(())) => tracing::info!("managed Codex tools repaired"),
+        Ok(Err(error)) => tracing::warn!(error = %error.message, "managed Codex repair failed"),
+        Err(_) => tracing::warn!("managed Codex repair timed out"),
+    }
+    tools_issue(executable).await
 }
 
 /// Download one pinned archive, verify size and digest, and extract its executable into `stage`.
@@ -358,6 +448,64 @@ mod tests {
         // A host that cannot be executed counts as missing.
         write(&dir.path().join(host_filename()), "#!/bin/sh\n", 0o644);
         assert!(tools_issue(&codex).await.is_some());
+    }
+
+    fn state_in(dir: &Path) -> AppState {
+        AppState::new(dir.to_path_buf()).expect("state")
+    }
+
+    #[test]
+    fn damaged_files_are_discarded_and_good_ones_kept() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        let root = root(&state);
+        std::fs::create_dir_all(&root).expect("root");
+        write(&root.join(filename()), "#!/bin/sh\necho ok\n", 0o755);
+        write(&root.join(host_filename()), "", 0o755);
+        assert!(!complete(&state));
+        discard_if_damaged(&state, host_filename(), "host");
+        assert!(!root.join(host_filename()).exists(), "empty host removed");
+        discard_if_damaged(&state, filename(), "codex");
+        assert!(root.join(filename()).exists(), "good codex kept");
+        // A recorded size that no longer matches means a truncated or replaced file.
+        std::fs::write(manifest_path(&state), r#"{"codex":1}"#).expect("manifest");
+        discard_if_damaged(&state, filename(), "codex");
+        assert!(!root.join(filename()).exists(), "mismatched codex removed");
+    }
+
+    #[test]
+    fn complete_needs_both_executables() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        let root = root(&state);
+        std::fs::create_dir_all(&root).expect("root");
+        write(&root.join(filename()), "x", 0o755);
+        assert!(!complete(&state));
+        write(&root.join(host_filename()), "x", 0o755);
+        assert!(complete(&state));
+        write(&root.join(host_filename()), "x", 0o644);
+        assert!(!complete(&state));
+    }
+
+    #[test]
+    fn interrupted_install_stages_are_cleared() {
+        let dir = tempfile::tempdir().expect("tmp");
+        std::fs::create_dir_all(dir.path().join("stage-abc")).expect("stage");
+        std::fs::write(dir.path().join("stage-abc/part"), "x").expect("part");
+        write(&dir.path().join("codex"), "x", 0o755);
+        clear_stale_stages(dir.path());
+        assert!(!dir.path().join("stage-abc").exists());
+        assert!(dir.path().join("codex").exists());
+    }
+
+    #[tokio::test]
+    async fn foreign_executable_is_never_repaired() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(&dir.path().join("data"));
+        let codex = fake_codex(dir.path());
+        let issue = ensure_tools(&state, &codex).await.expect("issue");
+        assert!(issue.contains("not found"), "{issue}");
+        assert!(!dir.path().join(host_filename()).exists());
     }
 
     #[test]
