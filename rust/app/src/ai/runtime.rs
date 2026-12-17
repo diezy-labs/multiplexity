@@ -481,7 +481,7 @@ pub async fn run_codex(request: Request<'_>) -> Result<CodexTurn, AppError> {
     if let Some(detail) = tools_issue {
         // Chat still answers; tool calls will fail, so say so instead of hiding it.
         let item = json!({"id":"tools-unavailable","kind":"tool","status":"failed","title":"Tools unavailable","detail":detail});
-        upsert_activity(&mut activity, observer, item).await;
+        process::emit(observer, json!({"type":"activity","activity":item})).await;
     }
     let redactor = crate::pilot::policies::redactor(state, user);
     let mut answer = String::new();
