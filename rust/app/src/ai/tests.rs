@@ -8,9 +8,6 @@ use std::{
 };
 use tower::ServiceExt;
 
-pub(crate) fn state_for_scratch(directory: &std::path::Path) -> AppState {
-    state(directory)
-}
 fn state(directory: &std::path::Path) -> AppState {
     AppState {
         db: Arc::new(crate::store::Store::memory().expect("test database")),
@@ -1464,4 +1461,15 @@ async fn real_streaming_chat_failure_publishes_failed_and_client_drop_publishes_
     wait_idle(&state).await;
     assert!(agent_rows(&state, &user().id).is_empty());
     server.abort();
+}
+
+#[tokio::test]
+async fn scratch_exists_only_on_macos_and_only_readable() {
+    let dir = std::env::temp_dir().join(format!("mx-scratch-{}", uuid::Uuid::new_v4()));
+    let scratch = scratch::Scratch::create(&state(&dir)).await;
+    assert_eq!(scratch.is_some(), cfg!(target_os = "macos"));
+    if let Some(scratch) = scratch {
+        assert!(scratch.cache_file().starts_with(scratch.path()));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -761,16 +761,4 @@ mod tests {
             "shell_environment_policy.set={xcrun_db=\"/a \\\"b\\\"/c\\\\d/xcrun_db\"}"
         );
     }
-
-    #[cfg(not(target_os = "macos"))]
-    #[tokio::test]
-    async fn scratch_is_macos_only() {
-        let dir = std::env::temp_dir().join("mx-scratch-os");
-        let state = crate::ai::tests::state_for_scratch(&dir);
-        assert!(
-            super::super::scratch::Scratch::create(&state)
-                .await
-                .is_none()
-        );
-    }
 }
