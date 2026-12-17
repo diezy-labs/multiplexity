@@ -73,9 +73,19 @@ pub(super) fn environment(command: &mut tokio::process::Command) {
     }
 }
 
-/// Fill the `xcrun` cache that `git` needs, so a sandbox that cannot write finds it ready.
-pub async fn warm_git_cache(cache: &Path) {
-    let mut command = tokio::process::Command::new("git");
+/// `/usr/bin` xcrun shims the agent commonly runs; each needs its own entry in the cache.
+const XCRUN_SHIMS: [&str; 4] = ["git", "python3", "clang", "make"];
+
+/// Fill the `xcrun` cache the shims need, so a sandbox that cannot write finds it ready.
+pub async fn warm_xcrun_cache(cache: &Path) {
+    // Sequential on purpose: xcrun rewrites the one db file with temp file + rename.
+    for tool in XCRUN_SHIMS {
+        warm_shim(tool, cache).await;
+    }
+}
+
+async fn warm_shim(tool: &str, cache: &Path) {
+    let mut command = tokio::process::Command::new(tool);
     environment(&mut command);
     command
         .env("xcrun_db", cache)
@@ -91,7 +101,7 @@ pub async fn warm_git_cache(cache: &Path) {
         Ok(Err(error)) => format!("spawn failed: {:?}", error.kind()),
         Err(_) => "timed out".to_string(),
     };
-    tracing::warn!(%reason, "cannot warm the git tool cache; git may print a cache warning in the sandbox");
+    tracing::warn!(%reason, tool, "cannot warm the tool cache; it may print a cache warning in the sandbox");
 }
 
 pub async fn stop_process(child: &mut tokio::process::Child) {
