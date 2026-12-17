@@ -39,16 +39,7 @@ pub async fn complete(
 ) -> Result<String, AppError> {
     let cwd = crate::core::workspace_root(state, user)?;
     complete_in_dir(
-        state,
-        &cwd,
-        connection,
-        executable,
-        model,
-        effort,
-        permission,
-        prompt,
-        images,
-        cancel,
+        state, &cwd, connection, executable, model, effort, permission, prompt, images, cancel,
         observer,
     )
     .await

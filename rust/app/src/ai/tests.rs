@@ -570,7 +570,10 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
             .iter()
             .filter_map(Value::as_str)
             .find(|v| v.starts_with("shell_environment_policy.set="));
-        match (permission != "allow-all" && cfg!(target_os = "macos"), policy) {
+        match (
+            permission != "allow-all" && cfg!(target_os = "macos"),
+            policy,
+        ) {
             (true, Some(policy)) => {
                 let start = format!("{{xcrun_db=\"{}/agent-tmp/", directory.path().display());
                 assert!(policy.contains(&start), "{policy}");
@@ -578,7 +581,9 @@ async fn codex_permissions_and_image_cleanup_follow_the_requested_mode() {
                 assert!(directory.path().join("agent-tmp").is_dir());
             }
             (false, None) => {}
-            (expected, found) => panic!("permission {permission}: expected={expected} found={found:?}"),
+            (expected, found) => {
+                panic!("permission {permission}: expected={expected} found={found:?}")
+            }
         }
         let index = args
             .iter()
