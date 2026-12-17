@@ -268,11 +268,40 @@ fn write_manifest(state: &AppState) {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Piece {
+    Codex,
+    Host,
+}
+
 /// Install or repair the managed runtime. Concurrent callers queue and the later ones find it complete.
 pub async fn install(state: &AppState) -> Result<(), AppError> {
     let spec = artifact().ok_or_else(|| {
         AppError::bad_request("Use the official Codex installer on this platform.")
     })?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(240))
+        .build()
+        .map_err(|_| install_error())?;
+    install_with(state, |piece, stage| {
+        let client = client.clone();
+        async move {
+            match piece {
+                Piece::Codex => fetch(&client, &stage, spec.part(), filename()).await,
+                Piece::Host => fetch(&client, &stage, spec.host, host_filename()).await,
+            }
+        }
+    })
+    .await
+}
+
+/// Core of install/repair; `get` downloads one verified piece into a staging directory.
+async fn install_with<F, Fut>(state: &AppState, get: F) -> Result<(), AppError>
+where
+    F: Fn(Piece, PathBuf) -> Fut,
+    Fut: std::future::Future<Output = Result<PathBuf, AppError>>,
+{
     let _install = INSTALL.lock().await;
     let destination = root(state);
     tokio::fs::create_dir_all(&destination)
@@ -288,13 +317,8 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
         .prefix(STAGE_PREFIX)
         .tempdir_in(&destination)
         .map_err(|_| install_error())?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(240))
-        .build()
-        .map_err(|_| install_error())?;
     if path(state).is_none() {
-        let candidate = fetch(&client, stage.path(), spec.part(), filename()).await?;
+        let candidate = get(Piece::Codex, stage.path().to_path_buf()).await?;
         let mut rpc = process::Rpc::spawn(
             &candidate,
             &["app-server"],
@@ -311,13 +335,21 @@ pub async fn install(state: &AppState) -> Result<(), AppError> {
     }
     // Codex looks for this executable next to itself when it runs tools.
     if host_path(state).is_none() {
-        let host = fetch(&client, stage.path(), spec.host, host_filename()).await?;
+        let host = get(Piece::Host, stage.path().to_path_buf()).await?;
         tokio::fs::rename(&host, destination.join(host_filename()))
             .await
             .map_err(|_| install_error())?;
     }
     write_manifest(state);
     Ok(())
+}
+
+/// Repair like `ensure_tools`, but a remaining problem becomes an error naming the version and path.
+pub async fn require_tools(state: &AppState, executable: &Path) -> Result<(), AppError> {
+    match ensure_tools(state, executable).await {
+        Some(message) => Err(AppError::bad_request(message)),
+        None => Ok(()),
+    }
 }
 
 /// Repair a partial managed install, then report the remaining tools problem (None when tools work).
@@ -512,6 +544,54 @@ mod tests {
         let issue = ensure_tools(&state, &codex).await.expect("issue");
         assert!(issue.contains("not found"), "{issue}");
         assert!(!dir.path().join(host_filename()).exists());
+    }
+
+    #[tokio::test]
+    async fn concurrent_repairs_download_once_and_leave_no_partial_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        let root = root(&state);
+        std::fs::create_dir_all(&root).expect("root");
+        write(&root.join(filename()), "#!/bin/sh\necho ok\n", 0o755);
+        let downloads = AtomicUsize::new(0);
+        let get = |piece: Piece, stage: PathBuf| {
+            let downloads = &downloads;
+            async move {
+                assert!(matches!(piece, Piece::Host), "codex is already installed");
+                downloads.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let host = stage.join(host_filename());
+                write(&host, "#!/bin/sh\necho host\n", 0o755);
+                Ok(host)
+            }
+        };
+        let (a, b) = tokio::join!(install_with(&state, get), install_with(&state, get));
+        a.expect("first caller");
+        b.expect("second caller");
+        assert_eq!(downloads.load(Ordering::SeqCst), 1);
+        assert!(complete(&state));
+        let codex = root.join(filename());
+        assert_eq!(tools_issue(&codex).await, None);
+        let mut names: Vec<String> = std::fs::read_dir(&root)
+            .expect("list")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        let mut expected = vec![filename(), host_filename(), "install.json"];
+        expected.sort();
+        assert_eq!(names, expected, "no stage or partial files remain");
+    }
+
+    #[tokio::test]
+    async fn failed_repair_returns_error_naming_version_and_path() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let state = state_in(dir.path());
+        let codex = fake_codex(dir.path());
+        // Not the managed location, so nothing is downloaded and the issue is reported as an error.
+        let error = require_tools(&state, &codex).await.expect_err("unavailable");
+        assert!(error.message.contains("0.174.0"), "{}", error.message);
+        assert!(error.message.contains(host_filename()), "{}", error.message);
     }
 
     #[test]
