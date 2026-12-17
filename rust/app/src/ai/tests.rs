@@ -8,6 +8,9 @@ use std::{
 };
 use tower::ServiceExt;
 
+pub(crate) fn state_for_scratch(directory: &std::path::Path) -> AppState {
+    state(directory)
+}
 fn state(directory: &std::path::Path) -> AppState {
     AppState {
         db: Arc::new(crate::store::Store::memory().expect("test database")),

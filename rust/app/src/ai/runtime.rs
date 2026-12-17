@@ -48,6 +48,37 @@ async fn prepare_home(state: &AppState, user: &str) -> Result<PathBuf, AppError>
     Ok(home)
 }
 
+/// Arguments for `codex app-server`. `cache` is the warmed git cache from `scratch.rs`.
+///
+/// Codex builds each tool process env from `shell_environment_policy`, so `xcrun_db` is passed
+/// through its `set` map. A plain env var on the app-server process does not reach the agent shell.
+fn codex_args(cache: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "app-server",
+        "-c",
+        "features.shell_tool=false",
+        "-c",
+        "features.apply_patch_tool=false",
+        "-c",
+        "web_search=\"disabled\"",
+        "-c",
+        "mcp_servers={}",
+        "-c",
+        "features.apps=false",
+        "-c",
+        "cli_auth_credentials_store=\"file\"",
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(cache) = cache {
+        // A JSON string is a valid TOML basic string, so quoting and escapes are handled.
+        let value = json!(cache.to_string_lossy());
+        args.push("-c".into());
+        args.push(format!("shell_environment_policy.set={{xcrun_db={value}}}"));
+    }
+    args
+}
+
 /// `scratch` is the per-turn directory with the warmed git cache (see `scratch.rs`).
 pub fn codex_process(
     executable: &Path,
@@ -56,30 +87,9 @@ pub fn codex_process(
     scratch: Option<&super::scratch::Scratch>,
 ) -> Result<process::Rpc, AppError> {
     let cache = scratch.map(super::scratch::Scratch::cache_file);
-    let mut envs = vec![("CODEX_HOME", home)];
-    if let Some(cache) = &cache {
-        envs.push(("xcrun_db", cache.as_path()));
-    }
-    process::Rpc::spawn(
-        executable,
-        &[
-            "app-server",
-            "-c",
-            "features.shell_tool=false",
-            "-c",
-            "features.apply_patch_tool=false",
-            "-c",
-            "web_search=\"disabled\"",
-            "-c",
-            "mcp_servers={}",
-            "-c",
-            "features.apps=false",
-            "-c",
-            "cli_auth_credentials_store=\"file\"",
-        ],
-        cwd,
-        &envs,
-    )
+    let args = codex_args(cache.as_deref());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    process::Rpc::spawn(executable, &args, cwd, &[("CODEX_HOME", home)])
 }
 
 pub async fn initialize_codex(rpc: &mut process::Rpc) -> Result<Value, AppError> {
@@ -718,4 +728,49 @@ pub fn project_event(method: &str, params: &Value, provider: &str) -> Option<Val
         "title":title.chars().take(120).collect::<String>(),"status":status,
         "detail":detail.chars().take(8_000).collect::<String>()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_args_carry_xcrun_db_only_with_a_scratch_cache() {
+        assert!(!codex_args(None).iter().any(|a| a.contains("xcrun_db")));
+        let cache = Path::new("/data/agent-tmp/abc/xcrun_db");
+        let args = codex_args(Some(cache));
+        let set: Vec<_> = args
+            .iter()
+            .filter(|a| a.contains("shell_environment_policy"))
+            .collect();
+        assert_eq!(
+            set,
+            ["shell_environment_policy.set={xcrun_db=\"/data/agent-tmp/abc/xcrun_db\"}"]
+        );
+        assert!(args.iter().filter(|a| a.contains("xcrun_db")).count() == 1);
+        // Sandbox flags are unchanged by the cache argument.
+        assert_eq!(codex_args(None), args[..args.len() - 2]);
+    }
+
+    #[test]
+    fn codex_args_quote_the_cache_path_as_toml() {
+        let args = codex_args(Some(Path::new("/a \"b\"/c\\d/xcrun_db")));
+        let last = args.last().expect("argument");
+        assert_eq!(
+            last,
+            "shell_environment_policy.set={xcrun_db=\"/a \\\"b\\\"/c\\\\d/xcrun_db\"}"
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn scratch_is_macos_only() {
+        let dir = std::env::temp_dir().join("mx-scratch-os");
+        let state = crate::ai::tests::state_for_scratch(&dir);
+        assert!(
+            super::super::scratch::Scratch::create(&state)
+                .await
+                .is_none()
+        );
+    }
 }
