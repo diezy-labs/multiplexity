@@ -34,7 +34,7 @@ impl Scratch {
             return None;
         }
         let scratch = Self { dir };
-        process::warm_git_cache(&scratch.cache_file()).await;
+        process::warm_xcrun_cache(&scratch.cache_file()).await;
         Some(scratch)
     }
 
@@ -92,20 +92,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn git_is_silent_when_the_warmed_directory_cannot_be_written() {
+    async fn shims_are_silent_when_the_warmed_directory_cannot_be_written() {
         use std::os::unix::fs::PermissionsExt;
         let data = tempfile::tempdir().expect("tmp");
         let state = AppState::new(data.path().to_path_buf()).expect("state");
         let scratch = Scratch::create(&state).await.expect("scratch");
-        let run = |cache: PathBuf| async move {
-            let mut command = tokio::process::Command::new("git");
+        let run = |tool: &'static str, cache: PathBuf| async move {
+            let mut command = tokio::process::Command::new(tool);
             process::environment(&mut command);
             let output = command
                 .env("xcrun_db", cache)
                 .arg("--version")
                 .output()
                 .await
-                .expect("git");
+                .expect("tool");
             assert!(output.status.success());
             String::from_utf8_lossy(&output.stderr).into_owned()
         };
@@ -113,14 +113,16 @@ mod tests {
         let set =
             |mode| std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(mode));
         set(0o500).expect("chmod");
-        let warmed = run(scratch.cache_file()).await;
-        let cold = run(scratch.path().join("never-warmed")).await;
+        for tool in ["git", "python3", "clang", "make"] {
+            let warmed = run(tool, scratch.cache_file()).await;
+            let cold = run(tool, scratch.path().join("never-warmed")).await;
+            assert_eq!(warmed, "", "{tool}: warmed cache needs no write");
+            assert!(
+                cold.contains("couldn't create cache file"),
+                "{tool} control: {cold}"
+            );
+        }
         set(0o700).expect("restore");
-        assert_eq!(warmed, "", "warmed cache needs no write");
-        assert!(
-            cold.contains("couldn't create cache file"),
-            "control: {cold}"
-        );
     }
 
     #[test]
